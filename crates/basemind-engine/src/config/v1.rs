@@ -351,6 +351,13 @@ pub struct CodeIntelConfig {
     /// (re)analyzed after the change; run a full `basemind scan` to apply it to an already-indexed repo.
     #[serde(default)]
     pub lua_resolver: LuaResolver,
+    /// The engine that resolves references in Solidity files. `slang` (default) binds them through
+    /// Slang's binding graph (`code-intel-solidity`), parsing each file under the version its
+    /// `pragma solidity` names; a file Slang cannot parse, or a build without the feature, falls
+    /// back to tree-sitter name matching. `tree-sitter` skips Slang. Inert while
+    /// `precise_resolution` is `false`. Takes effect on the next scan.
+    #[serde(default)]
+    pub solidity_resolver: SolidityResolver,
 }
 
 /// The engine that resolves PHP names; see [`CodeIntelConfig::php_resolver`].
@@ -429,6 +436,17 @@ pub enum LuaResolver {
     Locals,
 }
 
+/// The engine behind Solidity reference resolution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum SolidityResolver {
+    /// Slang's binding graph, with tree-sitter name matching as the fallback for a file it cannot parse.
+    #[default]
+    Slang,
+    /// Tree-sitter name matching only.
+    TreeSitter,
+}
+
 impl CodeIntelConfig {
     fn default_graphql_resolver() -> bool {
         true
@@ -457,6 +475,7 @@ impl Default for CodeIntelConfig {
             python_resolver: PythonResolver::default(),
             proto_resolver: ProtoResolver::default(),
             lua_resolver: LuaResolver::default(),
+            solidity_resolver: SolidityResolver::default(),
         }
     }
 }

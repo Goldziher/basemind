@@ -258,6 +258,7 @@ fn scan_paths_inner(
     retrieval: Retrieval,
     events: &crate::events::Sink,
 ) -> Result<ScanReport, ScanError> {
+    crate::intel::resolve::configure_engines(&config.code_intel);
     // The pass may stop itself at the footprint hard ceiling; that must not trip the caller's token. ~keep
     let cancel = &cancel.child();
     #[cfg(feature = "code-intel-lua")]

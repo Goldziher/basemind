@@ -64,7 +64,7 @@ the rows per grade, before any filter.
   the rules cannot load). A name is visible in the whole of
   its scope, so a use before a later declaration of the same name binds to it, and a member reached
   through a receiver (`a.b`, `a->b`, `a::b`) binds nothing. D and SCSS have no query and resolve
-  nothing; PHP resolves through mago, below.
+  nothing; PHP and Solidity resolve through their own engines, below.
 - **PHP.** In a build with the `code-intel-php` feature (part of `code-intel` and `full`), mago's
   names tier binds every identifier to its fully-qualified name: the namespace, `use` aliases
   (including group and `function`/`const` imports) and a leading `\` are folded in. A class,
@@ -89,6 +89,17 @@ the rows per grade, before any filter.
   reuses the guards of `mago` (size cap, parse errors, panics). `[code_intel] php_resolver = "tree-sitter"`,
   or `precise_resolution = false`, keeps the name-based references; changing it recomputes the PHP
   files on the next scan.
+- **Solidity.** With the `code-intel-solidity` feature (in `code-intel` and `full`), references
+  inside a `.sol` file bind through Slang's binding graph: parameters and locals, state
+  variables, modifiers, events, errors and file-level constants, base contracts in the inheritance
+  list, `super`, `Library.fn` and `using Library for T` calls, and member access. A call of an
+  overloaded name binds to its overloads. Each file is parsed under the latest version its
+  `pragma solidity` admits (the latest Slang supports when it has none), because an older grammar
+  rejects syntax a newer one accepts. A name an `import` brings in does not bind to the imported
+  file's declaration yet. A file that is not UTF-8, is over 2 MiB, whose pragma no supported
+  version satisfies, or that has a parse error is resolved by tree-sitter and reports `non_utf8`,
+  `node_cap`, `unsupported` or `error`. `[code_intel] solidity_resolver = "tree-sitter"` skips
+  Slang; changing it recomputes the Solidity files on the next scan. The engine reports as `slang`.
 - **Python imports and exports.** With `code-intel-python` (in `code-intel` and `full`), a file's
   imports, exports and re-exports come from ruff's scopes and bindings instead of tree-sitter
   queries. A name bound at module level under `if`, `try`/`except ImportError`, `for`, `while`,
@@ -305,7 +316,7 @@ the rows per grade, before any filter.
   or size caps, a source that is not UTF-8, or an engine failure, and oxc on a source that is not
   UTF-8 or a file type it does not recognise. The scan then resolves the file with tree-sitter
   scope binding where the language has it, and records the engine that answered (`oxc`,
-  `stackgraph`, `mago`, `ruff`, `ty`, `ty_stackgraph`, `locals`, `none`) and the reason (`timeout`, `node_cap`, `non_utf8`, `error`,
+  `stackgraph`, `slang`, `mago`, `ruff`, `ty`, `ty_stackgraph`, `locals`, `none`) and the reason (`timeout`, `node_cap`, `non_utf8`, `error`,
   `unsupported`). `relation: "definition"` reports both in its `resolution_note` for such a file,
   so a name that is genuinely ambiguous reads differently from a file the resolver gave up on. A
   file the preferred engine resolved carries no note. The same summary reaches every surface over

@@ -1171,6 +1171,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "slang_solidity",
  "sqlparser",
  "starlark_syntax",
  "streaming-iterator",
@@ -8255,6 +8256,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "lsp-positions"
+version = "0.3.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "562e6bd1c8366ac1cbe8a37057f530c40101eb8f4e98ce005be641c99d7331c8"
+dependencies = [
+ "memchr",
+ "unicode-segmentation",
+]
+
+[[package]]
 name = "lsp-types"
 version = "0.97.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8644,6 +8655,63 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "488016bfae457b036d996092f6cb448677611ce4449e970ceaf42695203f218a"
 dependencies = [
  "autocfg",
+]
+
+[[package]]
+name = "metaslang_bindings"
+version = "1.3.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0e8f604ae7abbfc4f9f2c015c43574760ee3465e570a638a476eddb95e9a8421"
+dependencies = [
+ "metaslang_cst",
+ "metaslang_graph_builder",
+ "metaslang_stack_graphs",
+ "semver",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "metaslang_cst"
+version = "1.3.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "713dec4a2b683ff06651c14a74a3072b6bb03c50473859ab40476a964ba95b25"
+dependencies = [
+ "nom 8.0.0",
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "metaslang_graph_builder"
+version = "1.3.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7be924a2f54f8bfcdd257038a18e534d82458df7bd77a04c5b11d74893252af6"
+dependencies = [
+ "log",
+ "metaslang_cst",
+ "regex",
+ "serde",
+ "serde_json",
+ "smallvec",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "metaslang_stack_graphs"
+version = "1.3.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5cf4de30bf11fd47bd84db77b62cdca126c80d557df43226c8e00337b71580f0"
+dependencies = [
+ "bitvec",
+ "controlled-option",
+ "either",
+ "enumset",
+ "fxhash",
+ "itertools 0.15.0",
+ "libc",
+ "lsp-positions",
+ "smallvec",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -12027,6 +12095,10 @@ name = "semver"
 version = "1.0.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
+dependencies = [
+ "serde",
+ "serde_core",
+]
 
 [[package]]
 name = "seq-macro"
@@ -12417,6 +12489,20 @@ name = "slab"
 version = "0.4.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
+
+[[package]]
+name = "slang_solidity"
+version = "1.3.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c232be1970f47f9280f6eba6db04b169c3ef7b6042cb538a69f5955bc9b05a11"
+dependencies = [
+ "metaslang_bindings",
+ "metaslang_cst",
+ "semver",
+ "serde",
+ "strum 0.28.0",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "smallvec"

@@ -182,8 +182,10 @@ no indexed file matches is unresolved), otherwise the longest matching remapping
 profile), then the path under the project directory, the project's library directories (`libs`, `lib`
 and `node_modules` by default, also through Foundry's `<library>/src/` layout) and the `node_modules`
 of the importer's directory and each ancestor; a path none of them holds, and any URL, is external.
-Changing a remapping re-stitches the importers it governs. References inside a Solidity file are
-still tree-sitter name matches. SQL carries relations too: a query, view or function body is a call site on
+Changing a remapping re-stitches the importers it governs. References inside a Solidity file bind
+through Slang's binding graph (see [resolution](resolution.md)) when the build has
+`code-intel-solidity` and `[code_intel] solidity_resolver` is `"slang"` (the default); otherwise they
+are tree-sitter name matches. SQL carries relations too: a query, view or function body is a call site on
 each table it reads or writes (`FROM`, `JOIN`, `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE`), and
 `ALTER` and `DROP` use the object they name. The callee is the object reference as written, schema
 included, so `code_refs a.users` lists the views and statements that touch `a.users` and none of

@@ -120,7 +120,12 @@ pub use crate::extract::SCHEMA_VER;
 ///   `from m import y as y` is a named [`ReexportEdge`] the join follows, and `[code_intel]
 ///   python_resolver = "ruff"` writes intra-file edges from ruff's scopes and bindings.
 /// - 44: merge of the Python ruff semantic model (34 on its branch) with the epochs above.
-pub const RESOLVE_EPOCH: u16 = 44;
+/// - 32: Solidity files resolve through Slang's binding graph (`[code_intel] solidity_resolver`):
+///   references bind to their definitions across scopes, inheritance and `using for`, and the file
+///   records its top-level declarations as exports and its `import` directives as imports, so cached
+///   Solidity facts are recomputed.
+/// - 45: merge of the Slang Solidity binding graph (32 on its branch) with the epochs above.
+pub const RESOLVE_EPOCH: u16 = 45;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -138,6 +143,8 @@ pub enum ResolveEngine {
     Mago,
     /// ruff's semantic model (Python, `[code_intel] python_resolver = "ruff"`).
     Ruff,
+    /// Slang's Solidity binding graph.
+    Slang,
     /// tree-sitter `locals` scope binding.
     Locals,
     /// `apollo-compiler`'s parser (GraphQL), whose definitions the schema-root join binds across files.
@@ -200,6 +207,7 @@ impl ResolveEngine {
             Self::Protox => "protox",
             Self::Mago => "mago",
             Self::Ruff => "ruff",
+            Self::Slang => "slang",
             Self::Locals => "locals",
             Self::Apollo => "apollo",
             Self::Ty => "ty",

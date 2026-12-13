@@ -220,7 +220,8 @@
         "php_resolver": "mago",
         "python_resolver": "stackgraph",
         "proto_resolver": "protox",
-        "lua_resolver": "emmylua"
+        "lua_resolver": "emmylua",
+        "solidity_resolver": "slang"
       }
     },
     "analysis": {
@@ -998,6 +999,11 @@
           "description": "The engine that resolves Lua references. `emmylua` (default) runs the EmmyLua analyzer\n(feature `code-intel-lua`) and falls back to `locals` for a file it cannot analyze; `locals` is\ntree-sitter scope binding only. Inert in a build without `code-intel-lua`. Takes effect on files\n(re)analyzed after the change; run a full `basemind scan` to apply it to an already-indexed repo.",
           "$ref": "#/$defs/LuaResolver",
           "default": "emmylua"
+        },
+        "solidity_resolver": {
+          "description": "The engine that resolves references in Solidity files. `slang` (default) binds them through\nSlang's binding graph (`code-intel-solidity`), parsing each file under the version its\n`pragma solidity` names; a file Slang cannot parse, or a build without the feature, falls\nback to tree-sitter name matching. `tree-sitter` skips Slang. Inert while\n`precise_resolution` is `false`. Takes effect on the next scan.",
+          "$ref": "#/$defs/SolidityResolver",
+          "default": "slang"
         }
       },
       "additionalProperties": false
@@ -1270,6 +1276,13 @@
           "type": "string",
           "const": "locals"
         }
+      ]
+    },
+    "SolidityResolver": {
+      "type": "string",
+      "enum": [
+        "slang",
+        "tree-sitter"
       ]
     },
     "AnalysisConfig": {

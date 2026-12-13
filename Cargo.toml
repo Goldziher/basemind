@@ -178,6 +178,9 @@ code-intel-php = ["basemind-engine/code-intel-php", "code-intel-stack"]
 # until the release binary's size is measured with it (#773).
 code-intel-ty = ["basemind-engine/code-intel-ty", "code-intel-stack"]
 
+# Solidity references resolved by Slang's binding graph, with tree-sitter extraction as the fallback.
+code-intel-solidity = ["basemind-engine/code-intel-solidity"]
+
 code-intel = [
   "code-intel-js",
   "code-intel-stack",
@@ -186,6 +189,7 @@ code-intel = [
   "code-intel-php",
   "code-intel-proto",
   "code-intel-starlark",
+  "code-intel-solidity",
 ]
 
 # Definition and reference edges from SCIP indexes a language's own indexer wrote (`[code_intel.external_indexes]`).

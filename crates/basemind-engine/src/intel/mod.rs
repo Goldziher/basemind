@@ -65,6 +65,9 @@ pub(crate) mod module_ruby;
 /// Solidity `import` resolution: relative paths, remappings, library directories and `node_modules`.
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 pub(crate) mod module_solidity;
+/// Solidity reference resolution with Slang's binding graph (feature `code-intel-solidity`).
+#[cfg(feature = "code-intel-solidity")]
+pub(crate) mod slang;
 /// Rust file-level module resolution (`mod` and `use` paths → module files), for the import graph.
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 pub(crate) mod module_rust;

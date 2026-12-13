@@ -7,6 +7,8 @@
 //!   files through composer's PSR-4 roots.
 //! - **Lua** (feature `code-intel-lua`, `[code_intel] lua_resolver`) → the EmmyLua analyzer: in-file
 //!   bindings of locals, upvalues, parameters and globals.
+//! - **Solidity** (feature `code-intel-solidity`) → Slang's binding graph, parsed under the version
+//!   the file's `pragma solidity` names.
 //! - **everything else** → tree-sitter `locals`: intra-file scope binding across ~80+ grammars.
 //!
 //! This is the compute half of the scanner's second pass; the pass itself (caching + index
@@ -14,7 +16,12 @@
 
 use std::path::Path;
 
-#[cfg(any(feature = "code-intel-js", feature = "code-intel-stack", feature = "code-intel-lua"))]
+#[cfg(any(
+    feature = "code-intel-js",
+    feature = "code-intel-stack",
+    feature = "code-intel-lua",
+    feature = "code-intel-solidity"
+))]
 use crate::intel::model::DegradedReason;
 use crate::config::ProtoResolver;
 use crate::intel::model::{FileResolvedRefs, ResolveEngine, ResolvedEdge};
@@ -42,6 +49,10 @@ pub fn supports(language: &str) -> bool {
     if lang == "php" {
         return true;
     }
+    #[cfg(feature = "code-intel-solidity")]
+    if lang == "solidity" && crate::intel::slang::selected() {
+        return true;
+    }
     #[cfg(feature = "code-intel-stack")]
     if crate::intel::stackgraph::has_tsg_ruleset(lang) {
         return true;
@@ -53,9 +64,9 @@ pub fn supports(language: &str) -> bool {
 /// empty facts (the caller simply writes no resolved edges for that file).
 ///
 /// `precise` is the `[code_intel] precise_resolution` master switch: when `false`, the precise
-/// engines (oxc for JS/TS, stack-graphs for Python, Java, Bash and C#, EmmyLua for Lua) are skipped and every language falls back
-/// to tree-sitter `locals` scope binding. Under `[code_intel] python_resolver = "ruff"` a Python file
-/// that parses resolves through ruff's semantic model instead of its stack graph.
+/// engines (oxc for JS/TS, stack-graphs for Python, Java, Bash and C#, EmmyLua for Lua, Slang for Solidity) are skipped and
+/// every language falls back to tree-sitter `locals` scope binding. Under `[code_intel] python_resolver = "ruff"` a
+/// Python file that parses resolves through ruff's semantic model instead of its stack graph.
 pub fn resolve_file(lang: LangId, path: &Path, source: &[u8], precise: bool) -> FileResolvedRefs {
     resolve_file_with(lang, path, source, precise, proto_resolver())
 }
@@ -136,6 +147,13 @@ pub(crate) fn resolve_file_with(
             Err(reason) => return degraded(resolve_via_locals(lang, source), reason),
         }
     }
+    #[cfg(feature = "code-intel-solidity")]
+    if precise && lang == "solidity" && crate::intel::slang::selected() {
+        match crate::intel::slang::resolve_solidity(lang, source) {
+            Ok(refs) => return refs,
+            Err(reason) => return degraded(resolve_via_locals(lang, source), reason),
+        }
+    }
     let facts = resolve_via_locals(lang, source);
     #[cfg(feature = "code-intel-graphql")]
     let facts = tag_graphql(facts, source, precise);
@@ -190,8 +208,22 @@ pub fn configure_php_resolver(resolver: crate::config::PhpResolver) {
     crate::intel::php_mago::configure(resolver);
 }
 
+/// Apply the `[code_intel]` choices that pick an engine (`solidity_resolver`). Call before a scan
+/// resolves files; the choice is part of the resolve cache key.
+pub fn configure_engines(config: &crate::config::CodeIntelConfig) {
+    #[cfg(feature = "code-intel-solidity")]
+    crate::intel::slang::configure(config.solidity_resolver);
+    #[cfg(not(feature = "code-intel-solidity"))]
+    let _ = config;
+}
+
 /// Record that a precise engine gave up on the file and `facts` are the fallback's.
-#[cfg(any(feature = "code-intel-js", feature = "code-intel-stack", feature = "code-intel-lua"))]
+#[cfg(any(
+    feature = "code-intel-js",
+    feature = "code-intel-stack",
+    feature = "code-intel-lua",
+    feature = "code-intel-solidity"
+))]
 pub(crate) fn degraded(mut facts: FileResolvedRefs, reason: DegradedReason) -> FileResolvedRefs {
     facts.degraded_reason = Some(reason);
     facts

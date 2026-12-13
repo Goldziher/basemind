@@ -66,8 +66,8 @@ pub(crate) const INCREMENTAL_MAX_CHANGED_PERCENT: usize = 25;
 /// Layout revision of the encoded [`ResolveState`]; a record of another revision never matches.
 const STATE_VERSION: u8 = 3;
 
-/// Where the active Python resolver mode sits in the build byte, above the four feature bits.
-const PYTHON_RESOLVER_SHIFT: u8 = 4;
+/// Where the active Python resolver mode sits in the build byte, above the six feature bits.
+const PYTHON_RESOLVER_SHIFT: u8 = 6;
 
 /// Encoded length of a [`ResolveState`]: version, epoch (2), build, precision, rulesets stamp (4),
 /// origin, inputs digest.
@@ -213,6 +213,7 @@ impl ResolveState {
             cfg!(feature = "code-intel-python"),
             cfg!(feature = "code-intel-php"),
             cfg!(feature = "code-intel-ty"),
+            cfg!(feature = "code-intel-solidity"),
         ];
         let build = features
             .iter()

@@ -17,7 +17,7 @@
 //! | Python resolver mode | `FileResolvedRefs::python_resolver` (Python blobs only) |
 //! | JS/TS dialect | `FileResolvedRefs::dialect` |
 //! | [`RESOLVER_VERSION`] | `FileResolvedRefs::resolve_epoch` |
-//! | `.tsg` ruleset stamp, mixed with the `proto_resolver` choice for `.proto` | `FileResolvedRefs::ruleset` |
+//! | `.tsg` ruleset stamp, mixed with the `proto_resolver` choice for `.proto`, or the Solidity engine | `FileResolvedRefs::ruleset` |
 //!
 //! A blob whose stamps differ from the requested key is a miss and is overwritten. A blob that
 //! cannot be read or decoded (torn, truncated, wrong schema) is also a miss, never an error: the pass
@@ -52,14 +52,17 @@ use crate::store_blob::ResolvedBlobHandle;
 /// file resolves to. Every blob stamped with an older version then misses.
 pub const RESOLVER_VERSION: u16 = RESOLVE_EPOCH;
 
-/// The stamp of the stack-graph ruleset `lang` resolves with; `0` for a language without one.
-#[cfg(feature = "code-intel-stack")]
+/// The stamp of what resolves `lang`'s files: the stack-graph ruleset it resolves with, or for
+/// Solidity the engine `[code_intel] solidity_resolver` selects; `0` for a language with neither.
 pub(crate) fn ruleset_stamp(lang: LangId) -> u32 {
     #[cfg(feature = "code-intel-php")]
     if lang == "php" {
         return crate::intel::php_mago::stamp();
     }
-    let stamp = crate::intel::stackgraph::ruleset_stamp(lang);
+    if lang == "solidity" {
+        return solidity_stamp();
+    }
+    let stamp = stack_ruleset_stamp(lang);
     #[cfg(feature = "code-intel-starlark")]
     if lang == "starlark" && crate::intel::starlark_facts::engine_selected() {
         return crate::intel::starlark_facts::engine_stamp(stamp);
@@ -70,24 +73,41 @@ pub(crate) fn ruleset_stamp(lang: LangId) -> u32 {
     stamp
 }
 
-/// The stamp of the stack-graph ruleset `lang` resolves with; `0` for a language without one.
-#[cfg(not(feature = "code-intel-stack"))]
-pub(crate) fn ruleset_stamp(_lang: LangId) -> u32 {
-    0
-}
-
-/// One stamp over every stack-graph ruleset; `0` when none is compiled in.
-#[cfg(feature = "code-intel-stack")]
+/// One stamp over every ruleset, the Solidity engine and the PHP engine; `0` when none is compiled in.
 pub(crate) fn rulesets_stamp() -> u32 {
-    let stamp = crate::intel::stackgraph::rulesets_stamp() ^ ruleset_stamp("proto");
+    let stamp = stack_rulesets_stamp() ^ solidity_stamp() ^ ruleset_stamp("proto");
     #[cfg(feature = "code-intel-php")]
     let stamp = stamp ^ crate::intel::php_mago::stamp();
     stamp
 }
 
-/// One stamp over every stack-graph ruleset; `0` when none is compiled in.
+#[cfg(feature = "code-intel-solidity")]
+fn solidity_stamp() -> u32 {
+    crate::intel::slang::stamp()
+}
+
+#[cfg(not(feature = "code-intel-solidity"))]
+fn solidity_stamp() -> u32 {
+    0
+}
+
+#[cfg(feature = "code-intel-stack")]
+fn stack_ruleset_stamp(lang: LangId) -> u32 {
+    crate::intel::stackgraph::ruleset_stamp(lang)
+}
+
 #[cfg(not(feature = "code-intel-stack"))]
-pub(crate) fn rulesets_stamp() -> u32 {
+fn stack_ruleset_stamp(_lang: LangId) -> u32 {
+    0
+}
+
+#[cfg(feature = "code-intel-stack")]
+fn stack_rulesets_stamp() -> u32 {
+    crate::intel::stackgraph::rulesets_stamp()
+}
+
+#[cfg(not(feature = "code-intel-stack"))]
+fn stack_rulesets_stamp() -> u32 {
     0
 }
 
