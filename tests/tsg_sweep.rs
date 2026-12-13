@@ -32,11 +32,19 @@ const CEILING_STARLARK: f64 = 100.0;
 const CEILING_HCL: f64 = 100.0;
 const CEILING_TERRAFORM: f64 = 100.0;
 const CEILING_PROTO: f64 = 100.0;
+const CEILING_PYTHON: f64 = 100.0;
+
+/// Files larger than this are not read: the engine gives up on them anyway (`node_cap`) and the
+/// sweep would only spend time loading them.
+const MAX_SWEEP_FILE_BYTES: u64 = 2 * 1024 * 1024;
 
 /// What one sweep found.
 #[derive(Debug, Default)]
 struct SweepReport {
     ok: usize,
+    skipped_large: usize,
+    resolved_refs: usize,
+    unbound_refs: usize,
     degraded: BTreeMap<&'static str, Vec<PathBuf>>,
 }
 
@@ -66,6 +74,15 @@ impl SweepReport {
         );
         println!("{:<14}{:>8}", "bucket", "files");
         println!("{:<14}{:>8}", "ok", self.ok);
+        println!("{:<14}{:>8}", "skipped>2MiB", self.skipped_large);
+        let refs = self.resolved_refs + self.unbound_refs;
+        if refs > 0 {
+            println!(
+                "references: {refs} total, {} resolved in-file ({:.2}%)",
+                self.resolved_refs,
+                self.resolved_refs as f64 * 100.0 / refs as f64
+            );
+        }
         for (reason, paths) in &self.degraded {
             println!("{reason:<14}{:>8}", paths.len());
         }
@@ -81,7 +98,7 @@ impl SweepReport {
 }
 
 /// Every file under `root` whose extension is in `extensions` or whose file name is in `names`,
-/// skipping `.git`, in a stable order.
+/// skipping hidden directories, in a stable order.
 fn collect_files(root: &Path, extensions: &[&str], names: &[&str]) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut pending = vec![root.to_path_buf()];
@@ -91,7 +108,7 @@ fn collect_files(root: &Path, extensions: &[&str], names: &[&str]) -> Vec<PathBu
             let path = entry.path();
             let Ok(kind) = entry.file_type() else { continue };
             if kind.is_dir() {
-                if entry.file_name() != ".git" {
+                if !entry.file_name().to_string_lossy().starts_with('.') {
                     pending.push(path);
                 }
             } else if kind.is_file() {
@@ -117,9 +134,17 @@ fn collect_files(root: &Path, extensions: &[&str], names: &[&str]) -> Vec<PathBu
 fn sweep(lang: &'static str, root: &Path, extensions: &[&str], names: &[&str]) -> SweepReport {
     let mut report = SweepReport::default();
     for path in collect_files(root, extensions, names) {
+        if fs::metadata(&path).is_ok_and(|m| m.len() > MAX_SWEEP_FILE_BYTES) {
+            report.skipped_large += 1;
+            continue;
+        }
         let Ok(bytes) = fs::read(&path) else { continue };
         match resolve_stackgraph_detailed(lang, &bytes) {
-            Ok(_) => report.ok += 1,
+            Ok(refs) => {
+                report.ok += 1;
+                report.resolved_refs += refs.intra.len();
+                report.unbound_refs += refs.unbound.len();
+            }
             Err(reason) => report.degraded.entry(reason_name(reason)).or_default().push(path),
         }
     }
@@ -202,6 +227,12 @@ fn tsg_sweep_terraform() {
 #[ignore = "needs BASEMIND_TSG_CORPUS_PROTO"]
 fn tsg_sweep_proto() {
     run_sweep("proto", "PROTO", &["proto"], &[], CEILING_PROTO);
+}
+
+#[test]
+#[ignore = "needs BASEMIND_TSG_CORPUS_PYTHON"]
+fn tsg_sweep_python() {
+    run_sweep("python", "PYTHON", &["py"], &[], CEILING_PYTHON);
 }
 
 /// The harness itself: a valid file, one over the size cap and one that is not UTF-8 land in the

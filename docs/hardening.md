@@ -348,10 +348,11 @@ the `harden` legs, so the release gate (`.github/scripts/require-green-ci.sh`), 
 
 ## Stack-graph ruleset sweep (`tests/tsg_sweep.rs`)
 
-`tsg_sweep_<lang>` (`java`, `csharp`, `go`, `bash`, `starlark`, `hcl`, `terraform`, `proto`) walks a
+`tsg_sweep_<lang>` (`java`, `csharp`, `go`, `bash`, `starlark`, `hcl`, `terraform`, `proto`, `python`) walks a
 checkout of real code, calls `resolve_stackgraph_detailed` on every file of the language and prints
 a table of files per outcome (`ok`, `timeout`, `node_cap`, `non_utf8`, `error`, ...) with the first
-failing paths. The tests are `#[ignore]`d; `BASEMIND_TSG_CORPUS_<LANG>` names the checkout, and a
+failing paths, and the share of references resolved in-file. Hidden directories and files over 2 MiB are
+skipped. Rust and C have no stack-graph ruleset, so they have no sweep. The tests are `#[ignore]`d; `BASEMIND_TSG_CORPUS_<LANG>` names the checkout, and a
 test without it prints a skip message and passes.
 
 ```bash
