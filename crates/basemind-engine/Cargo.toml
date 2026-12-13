@@ -133,6 +133,10 @@ code-intel-python = [
   "dep:ty_module_resolver",
 ]
 
+# GraphQL schema and document references resolved over `apollo-compiler`'s parser
+# (`src/intel/module_graphql.rs`), joined across the files of a schema root. Rides the module stitch
+# of `code-intel-stack`; `code-intel` and `full` include it.
+code-intel-graphql = ["code-intel-stack", "dep:apollo-compiler"]
 # Starlark names resolved by `starlark_syntax`'s parser with Starlark's scoping rules
 # (`src/intel/starlark_facts.rs`); the `starlark.tsg` stack-graph rules stay the fallback and the `load()`
 # label join stays `module_starlark.rs`. Default and `code-intel-stack`-only builds omit it; `code-intel`
@@ -164,6 +168,7 @@ code-intel = [
   "code-intel-js",
   "code-intel-stack",
   "code-intel-python",
+  "code-intel-graphql",
   "code-intel-php",
   "code-intel-proto",
   "code-intel-starlark",
@@ -182,6 +187,7 @@ test-support = []
 
 [dependencies]
 ahash = "0.8"
+apollo-compiler = { version = "=1.33.2", optional = true }
 anyhow = { version = "1", optional = true }
 arc-swap = "1.9.5"
 blake3 = "1"

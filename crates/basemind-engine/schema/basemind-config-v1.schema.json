@@ -204,6 +204,10 @@
         "ruby_load_paths": [
           "lib"
         ],
+        "graphql_resolver": true,
+        "graphql": {
+          "schema_roots": []
+        },
         "starlark_resolver": "starlark",
         "rust_analyzer": {
           "enabled": false,
@@ -931,6 +935,18 @@
             "lib"
           ]
         },
+        "graphql_resolver": {
+          "description": "Whether GraphQL schema and document references are resolved with `apollo-compiler`'s parser\n(feature `code-intel-graphql`): type uses link to their definitions and an operation's field\nselections to the schema fields they select. When `false`, GraphQL files keep their\ntree-sitter extraction only.",
+          "type": "boolean",
+          "default": true
+        },
+        "graphql": {
+          "description": "GraphQL resolution settings.",
+          "$ref": "#/$defs/GraphqlConfig",
+          "default": {
+            "schema_roots": []
+          }
+        },
         "starlark_resolver": {
           "description": "The engine that resolves names in Starlark files (Bazel `BUILD` and `.bzl`, Buck, Tilt).\n`starlark` (default) parses with `starlark_syntax` and Starlark's scoping rules\n(`code-intel-starlark`); `stackgraph` keeps the `starlark.tsg` stack-graph rules. A file the\nparser rejects falls back to the stack-graph facts either way. Takes effect on files\n(re)analyzed after the change; run a full `basemind scan` to apply it to an already-indexed repo.",
           "$ref": "#/$defs/StarlarkResolver",
@@ -970,6 +986,21 @@
           "description": "Which engines resolve Python names: `stackgraph` (default), `hybrid` or `ty`. `hybrid` and\n`ty` need a build with the `code-intel-ty` feature; without it every mode resolves as\n`stackgraph`. Files already resolved under another mode are re-resolved at the next scan.",
           "$ref": "#/$defs/PythonResolver",
           "default": "stackgraph"
+        }
+      },
+      "additionalProperties": false
+    },
+    "GraphqlConfig": {
+      "description": "`[code_intel.graphql]`: where the GraphQL schema roots are.",
+      "type": "object",
+      "properties": {
+        "schema_roots": {
+          "description": "Repo-relative directories that each hold one GraphQL schema together with the documents\nwritten against it. A `.graphql`, `.graphqls` or `.gql` file belongs to the deepest listed\nroot that contains it. Without an entry for a file, the root is inferred: the nearest\nancestor directory holding a `graphql.config.*`, `.graphqlrc*` or `codegen.y*ml`, else one\nholding a `schema.graphql` or `schema.graphqls`, else the file's own directory.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
         }
       },
       "additionalProperties": false

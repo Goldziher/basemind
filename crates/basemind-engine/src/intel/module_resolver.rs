@@ -39,11 +39,14 @@ use std::sync::Arc;
 use ahash::AHashMap;
 use rayon::prelude::*;
 
+use crate::config::CodeIntelConfig;
 use crate::extract::FileMapL1;
 use crate::index::IndexDb;
 use crate::index::keys::EdgeKinds;
 use crate::intel::model::FileResolvedRefs;
 use crate::intel::module_go::{GoModules, is_go_file};
+#[cfg(feature = "code-intel-graphql")]
+use crate::intel::module_graphql::GraphqlSchemas;
 use crate::intel::module_java::JavaPackages;
 use crate::intel::module_lua::LuaRequires;
 use crate::intel::module_namespaces::{CSharpNamespaces, KotlinNamespaces, NamespaceIndex, ScalaNamespaces};
@@ -144,12 +147,19 @@ pub enum ModuleResolver {
     Ruby(RubyRequires),
     Lua(LuaRequires),
     Swift(SwiftPackages),
+    /// GraphQL schema and document references, bound across the files of a schema root.
+    #[cfg(feature = "code-intel-graphql")]
+    Graphql(GraphqlSchemas),
     Solidity(SolidityImports),
 }
 
 impl ModuleResolver {
     /// Whether `language` (a TSLP pack name) has a file-level module resolver.
     pub(crate) fn supports(language: &str) -> bool {
+        #[cfg(feature = "code-intel-graphql")]
+        if language == "graphql" {
+            return true;
+        }
         matches!(
             language,
             "rust"
@@ -195,6 +205,8 @@ impl ModuleResolver {
             "ruby" => Some(Self::Ruby(RubyRequires)),
             "lua" => Some(Self::Lua(LuaRequires::default())),
             "swift" => Some(Self::Swift(SwiftPackages::default())),
+            #[cfg(feature = "code-intel-graphql")]
+            "graphql" => Some(Self::Graphql(GraphqlSchemas::default())),
             "solidity" => Some(Self::Solidity(SolidityImports::default())),
             _ => None,
         }
@@ -208,7 +220,7 @@ impl ModuleResolver {
         &mut self,
         probe: &mut Probe<'_>,
         namespaces: &NamespaceIndex,
-        ruby_load_paths: &[String],
+        intel: &CodeIntelConfig,
         importer: &str,
         content_hash: &str,
         l1: &FileMapL1,
@@ -225,10 +237,12 @@ impl ModuleResolver {
             Self::Kotlin(resolver) => resolver.resolve(probe, namespaces, importer, &l1.imports),
             Self::Scala(resolver) => resolver.resolve(probe, namespaces, importer, &l1.imports),
             Self::Php(resolver) => resolver.resolve(probe, namespaces, importer, &l1.imports),
-            Self::Ruby(resolver) => resolver.resolve(probe, ruby_load_paths, importer, &l1.imports),
+            Self::Ruby(resolver) => resolver.resolve(probe, &intel.ruby_load_paths, importer, &l1.imports),
             Self::Lua(resolver) => resolver.resolve(probe, &l1.imports),
             Self::Swift(resolver) => resolver.resolve(probe, importer, &l1.imports),
             Self::Solidity(resolver) => resolver.resolve(probe, importer, &l1.imports),
+            #[cfg(feature = "code-intel-graphql")]
+            Self::Graphql(_) => Vec::new(),
         }
     }
 }
@@ -238,7 +252,18 @@ impl ModuleResolver {
     /// across files, for the languages whose scope spans several files (a Terraform module directory, a
     /// shell `source` closure). The edges are cross-file definition edges, not file edges: a name used
     /// from a sibling is no import, and sibling files that use each other would read as a cycle.
-    fn join(&mut self, store: &Store, probe: &mut Probe<'_>, importer: &str, content_hash: &str) -> Join {
+    #[cfg_attr(
+        not(feature = "code-intel-graphql"),
+        allow(unused_variables, reason = "only the GraphQL join reads the configuration")
+    )]
+    fn join(
+        &mut self,
+        store: &Store,
+        probe: &mut Probe<'_>,
+        intel: &CodeIntelConfig,
+        importer: &str,
+        content_hash: &str,
+    ) -> Join {
         let refs = || store.read_resolved_by_hex(content_hash).ok().flatten();
         match self {
             Self::Terraform(resolver) => {
@@ -250,6 +275,8 @@ impl ModuleResolver {
             Self::Shell(resolver) => refs().map_or_else(Join::default, |refs| {
                 resolver.join(store, probe, importer, content_hash, &refs)
             }),
+            #[cfg(feature = "code-intel-graphql")]
+            Self::Graphql(resolver) => resolver.join(probe, intel, importer),
             #[cfg(feature = "code-intel-proto")]
             Self::Proto(resolver) => {
                 refs().map_or_else(Join::default, |refs| resolver.join(store, probe, importer, &refs))
@@ -280,7 +307,7 @@ pub(crate) fn stitch_module_edges(
     store: &Store,
     index_db: &IndexDb,
     importers: &[String],
-    ruby_load_paths: &[String],
+    intel: &CodeIntelConfig,
 ) -> bool {
     if importers.is_empty() {
         return true;
@@ -324,7 +351,7 @@ pub(crate) fn stitch_module_edges(
             .par_iter()
             .with_min_len(MIN_IMPORTERS_PER_SPLIT)
             .map_init(AHashMap::new, |resolvers, importer| {
-                span.in_scope(|| resolve_importer(root, store, resolvers, &namespaces, ruby_load_paths, importer))
+                span.in_scope(|| resolve_importer(root, store, resolvers, &namespaces, intel, importer))
             })
             .flatten()
             .collect();
@@ -425,7 +452,7 @@ fn resolve_importer<'a>(
     store: &Store,
     resolvers: &mut AHashMap<String, Option<ModuleResolver>>,
     namespaces: &NamespaceIndex,
-    ruby_load_paths: &[String],
+    intel: &CodeIntelConfig,
     importer: &&'a String,
 ) -> Option<ResolvedImporter<'a>> {
     let importer: &'a String = importer;
@@ -450,7 +477,7 @@ fn resolve_importer<'a>(
             probes: &mut probes,
         },
         namespaces,
-        ruby_load_paths,
+        intel,
         importer,
         &entry.hash_hex,
         &l1,
@@ -462,6 +489,7 @@ fn resolve_importer<'a>(
             indexed: &indexed,
             probes: &mut probes,
         },
+        intel,
         importer,
         &entry.hash_hex,
     );

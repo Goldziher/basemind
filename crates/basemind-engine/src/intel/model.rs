@@ -60,6 +60,9 @@ pub use crate::extract::SCHEMA_VER;
 /// - 13: Starlark files record each `load()` symbol as an import and their public globals as exports,
 ///   and shell files record their functions as exports and the commands they left unbound (when they
 ///   `source` a script), which the `source` join binds across the scripts of the closure.
+/// - 22: GraphQL files bind the type, directive, field, argument and fragment names they use to
+///   their definitions across the files of a schema root (`apollo-compiler`), and a GraphQL file the
+///   parser rejects is recorded as degraded.
 /// - 20: Solidity files resolve their `import` directives to file edges (relative paths, remappings,
 ///   library directories and `node_modules`), so cached Solidity facts are recomputed.
 /// - 15: Rust files resolve through stack-graph rules instead of no engine, and record their top-level
@@ -99,7 +102,8 @@ pub use crate::extract::SCHEMA_VER;
 ///   recomputed.
 /// - 36: merge of the Protocol Buffers `protox-parse` resolution (33 on its branch) with the epochs above.
 /// - 37: merge of the Starlark `starlark_syntax` resolution (21) with the epochs above.
-pub const RESOLVE_EPOCH: u16 = 37;
+/// - 38: merge of the GraphQL schema-root resolution (33 on its branch) with the epochs above.
+pub const RESOLVE_EPOCH: u16 = 38;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -117,6 +121,8 @@ pub enum ResolveEngine {
     Mago,
     /// tree-sitter `locals` scope binding.
     Locals,
+    /// `apollo-compiler`'s parser (GraphQL), whose definitions the schema-root join binds across files.
+    Apollo,
     /// ty resolves plain names (Python, `python_resolver = "ty"`, or `hybrid` after the stack-graph
     /// rules gave up on the file).
     Ty,
@@ -173,6 +179,7 @@ impl ResolveEngine {
             Self::Protox => "protox",
             Self::Mago => "mago",
             Self::Locals => "locals",
+            Self::Apollo => "apollo",
             Self::Ty => "ty",
             Self::TyStackgraph => "ty_stackgraph",
             Self::None => "none",

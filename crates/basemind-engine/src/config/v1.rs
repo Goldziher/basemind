@@ -301,6 +301,15 @@ pub struct CodeIntelConfig {
     /// standard library, not a repository import. Defaults to `lib`, the gem layout.
     #[serde(default = "CodeIntelConfig::default_ruby_load_paths")]
     pub ruby_load_paths: Vec<String>,
+    /// Whether GraphQL schema and document references are resolved with `apollo-compiler`'s parser
+    /// (feature `code-intel-graphql`): type uses link to their definitions and an operation's field
+    /// selections to the schema fields they select. When `false`, GraphQL files keep their
+    /// tree-sitter extraction only.
+    #[serde(default = "CodeIntelConfig::default_graphql_resolver")]
+    pub graphql_resolver: bool,
+    /// GraphQL resolution settings.
+    #[serde(default)]
+    pub graphql: GraphqlConfig,
     /// The engine that resolves names in Starlark files (Bazel `BUILD` and `.bzl`, Buck, Tilt).
     /// `starlark` (default) parses with `starlark_syntax` and Starlark's scoping rules
     /// (`code-intel-starlark`); `stackgraph` keeps the `starlark.tsg` stack-graph rules. A file the
@@ -354,6 +363,19 @@ pub enum PythonResolver {
     Ty,
 }
 
+/// `[code_intel.graphql]`: where the GraphQL schema roots are.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GraphqlConfig {
+    /// Repo-relative directories that each hold one GraphQL schema together with the documents
+    /// written against it. A `.graphql`, `.graphqls` or `.gql` file belongs to the deepest listed
+    /// root that contains it. Without an entry for a file, the root is inferred: the nearest
+    /// ancestor directory holding a `graphql.config.*`, `.graphqlrc*` or `codegen.y*ml`, else one
+    /// holding a `schema.graphql` or `schema.graphqls`, else the file's own directory.
+    #[serde(default)]
+    pub schema_roots: Vec<String>,
+}
+
 /// The engine behind `[code_intel] starlark_resolver`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
@@ -366,6 +388,10 @@ pub enum StarlarkResolver {
 }
 
 impl CodeIntelConfig {
+    fn default_graphql_resolver() -> bool {
+        true
+    }
+
     fn default_precise_resolution() -> bool {
         true
     }
@@ -380,6 +406,8 @@ impl Default for CodeIntelConfig {
         Self {
             precise_resolution: Self::default_precise_resolution(),
             ruby_load_paths: Self::default_ruby_load_paths(),
+            graphql_resolver: Self::default_graphql_resolver(),
+            graphql: GraphqlConfig::default(),
             starlark_resolver: StarlarkResolver::default(),
             external_indexes: ExternalIndexesConfig::default(),
             rust_analyzer: RustAnalyzerConfig::default(),

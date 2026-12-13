@@ -162,6 +162,7 @@ code-intel-stack = ["basemind-engine/code-intel-stack"]
 # omit it; `code-intel` and `full` include it. It adds salsa and ruff's parser and AST crates to the binary.
 code-intel-python = ["basemind-engine/code-intel-python", "code-intel-stack"]
 
+code-intel-graphql = ["basemind-engine/code-intel-graphql", "code-intel-stack"]
 # Starlark names resolved by `starlark_syntax` ahead of the `starlark.tsg` stack-graph rules, which stay the
 # fallback. `code-intel` and `full` include it.
 code-intel-starlark = ["basemind-engine/code-intel-starlark", "code-intel-stack"]
@@ -180,6 +181,7 @@ code-intel = [
   "code-intel-js",
   "code-intel-stack",
   "code-intel-python",
+  "code-intel-graphql",
   "code-intel-php",
   "code-intel-proto",
   "code-intel-starlark",
