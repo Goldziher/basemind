@@ -55,7 +55,7 @@ pub(crate) fn stamp_for(lang: LangId, mode: PythonResolver) -> PythonResolver {
     }
 }
 
-/// The active mode as the small integer the resolve state folds into its build byte.
+/// The active mode as the small integer the resolve state folds into its build word.
 pub(crate) fn state_code() -> u8 {
     encode(active())
 }

@@ -330,3 +330,21 @@ fn facts_cached_under_other_rules_are_recomputed_and_other_languages_are_untouch
     let (_, outcome) = run(&store, &ts_key(), &calls, "typescript");
     assert_eq!(outcome, Outcome::Hit, "a language without a ruleset keeps its cache");
 }
+
+#[cfg(feature = "code-intel-proto")]
+#[test]
+fn the_proto_engine_choice_picks_the_resolver_and_is_part_of_the_stamp() {
+    use crate::config::ProtoResolver;
+    use crate::intel::model::ResolveEngine;
+    use crate::intel::resolve::{proto_resolver, proto_stamp, resolve_file_with};
+
+    let source = b"message A {}\nmessage B {\n  A a = 1;\n}\n";
+    let engine = |choice| resolve_file_with("proto", Path::new("a.proto"), source, true, choice).engine;
+    assert_eq!(engine(ProtoResolver::Stackgraph), Some(ResolveEngine::Stackgraph));
+    assert_eq!(engine(ProtoResolver::Protox), Some(ResolveEngine::Protox));
+
+    let stack = stack_ruleset_stamp("proto");
+    assert_eq!(proto_stamp(stack, ProtoResolver::Stackgraph), stack);
+    assert_ne!(proto_stamp(stack, ProtoResolver::Protox), stack);
+    assert_eq!(ruleset_stamp("proto"), proto_stamp(stack, proto_resolver()));
+}

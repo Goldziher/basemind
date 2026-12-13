@@ -1,9 +1,13 @@
 use std::path::Path;
+use std::sync::Mutex;
 
 use super::*;
 use crate::intel::resolve::resolve_file;
 
 const VAULT: &str = include_str!("../../../../tests/fixtures/solidity/Vault.sol");
+
+/// Serializes the tests that change the process-wide Solidity engine choice.
+static ENGINE_CHOICE: Mutex<()> = Mutex::new(());
 
 /// The byte offset of `name` within the first occurrence of `context` in `src`.
 fn at(src: &str, context: &str, name: &str) -> u32 {
@@ -231,6 +235,7 @@ fn a_source_over_the_size_cap_is_left_to_tree_sitter() {
 
 #[test]
 fn the_dispatcher_resolves_solidity_with_slang_and_degrades_a_broken_file() {
+    let _choice = ENGINE_CHOICE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let healthy = resolve_file("solidity", Path::new("Vault.sol"), VAULT.as_bytes(), true);
     assert_eq!((healthy.engine, healthy.degraded_reason), (Some(ResolveEngine::Slang), None));
     let broken = resolve_file("solidity", Path::new("Broken.sol"), b"contract A {", true);
@@ -240,7 +245,31 @@ fn the_dispatcher_resolves_solidity_with_slang_and_degrades_a_broken_file() {
 
 #[test]
 fn precise_resolution_off_skips_slang() {
+    let _choice = ENGINE_CHOICE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let refs = resolve_file("solidity", Path::new("Vault.sol"), VAULT.as_bytes(), false);
     assert_ne!(refs.engine, Some(ResolveEngine::Slang));
     assert_eq!(refs.degraded_reason, None);
+}
+
+#[test]
+fn tree_sitter_selected_skips_slang_at_the_dispatcher_and_stamps_zero() {
+    let _choice = ENGINE_CHOICE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    configure(SolidityResolver::TreeSitter);
+    let refs = resolve_file("solidity", Path::new("Vault.sol"), VAULT.as_bytes(), true);
+    let (selected_under_tree_sitter, stamp_under_tree_sitter) = (selected(), stamp());
+    let ruleset = crate::intel::resolve_cache::ruleset_stamp("solidity");
+    configure(SolidityResolver::Slang);
+    assert_ne!(refs.engine, Some(ResolveEngine::Slang));
+    assert!(!selected_under_tree_sitter);
+    assert_eq!((stamp_under_tree_sitter, ruleset), (0, 0));
+    assert_eq!(stamp(), ENGINE_STAMP);
+    assert_eq!(crate::intel::resolve_cache::ruleset_stamp("solidity"), ENGINE_STAMP);
+}
+
+#[test]
+fn the_stamp_differs_per_engine() {
+    assert_ne!(
+        engine_stamp(SolidityResolver::Slang),
+        engine_stamp(SolidityResolver::TreeSitter)
+    );
 }

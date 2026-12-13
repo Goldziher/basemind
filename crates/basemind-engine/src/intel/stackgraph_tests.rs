@@ -414,6 +414,7 @@ const RULESET_PROBES: &[(&str, &str)] = &[
     ("cpp", "int f() { return 1; }\nint g() { return f(); }\n"),
     ("starlark", "def f():\n    pass\n\nf()\n"),
     ("proto", "message A {}\nmessage B {\n  A a = 1;\n}\n"),
+    ("kotlin", "fun f() {}\nfun g() { f() }\n"),
 ];
 
 #[test]

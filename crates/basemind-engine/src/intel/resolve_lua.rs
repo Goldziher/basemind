@@ -38,6 +38,24 @@ pub(crate) fn enabled() -> bool {
     ENABLED.load(Ordering::Relaxed)
 }
 
+/// Mixed into the stamp of Lua files while the analyzer resolves them.
+const EMMYLUA_STAMP_SALT: u32 = 0x85EB_CA6B;
+
+/// The Lua stamp `stack_stamp` becomes under `resolver`, so facts from one engine never answer a
+/// lookup for the other.
+pub(crate) fn engine_stamp(stack_stamp: u32, resolver: LuaResolver) -> u32 {
+    match resolver {
+        LuaResolver::Emmylua => (stack_stamp ^ EMMYLUA_STAMP_SALT).max(1),
+        LuaResolver::Locals => stack_stamp,
+    }
+}
+
+/// The resolve cache stamp of the Lua engine in use, on top of `stack_stamp`.
+pub(crate) fn stamp(stack_stamp: u32) -> u32 {
+    let resolver = if enabled() { LuaResolver::Emmylua } else { LuaResolver::Locals };
+    engine_stamp(stack_stamp, resolver)
+}
+
 /// The analyzer's facts for a Lua file: the in-file name-use to declaration edges.
 pub(crate) fn resolve(lang: LangId, source: &[u8]) -> Result<FileResolvedRefs, DegradedReason> {
     let text = std::str::from_utf8(source).map_err(|_| DegradedReason::NonUtf8)?;

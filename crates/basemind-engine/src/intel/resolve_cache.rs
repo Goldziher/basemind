@@ -17,7 +17,7 @@
 //! | Python resolver mode | `FileResolvedRefs::python_resolver` (Python blobs only) |
 //! | JS/TS dialect | `FileResolvedRefs::dialect` |
 //! | [`RESOLVER_VERSION`] | `FileResolvedRefs::resolve_epoch` |
-//! | `.tsg` ruleset stamp, mixed with the `proto_resolver` choice for `.proto`, or the Solidity engine | `FileResolvedRefs::ruleset` |
+//! | `.tsg` ruleset stamp, mixed with the `proto_resolver` choice for `.proto`, the Solidity engine or the Lua engine | `FileResolvedRefs::ruleset` |
 //!
 //! A blob whose stamps differ from the requested key is a miss and is overwritten. A blob that
 //! cannot be read or decoded (torn, truncated, wrong schema) is also a miss, never an error: the pass
@@ -53,7 +53,7 @@ use crate::store_blob::ResolvedBlobHandle;
 pub const RESOLVER_VERSION: u16 = RESOLVE_EPOCH;
 
 /// The stamp of what resolves `lang`'s files: the stack-graph ruleset it resolves with, or for
-/// Solidity the engine `[code_intel] solidity_resolver` selects; `0` for a language with neither.
+/// Solidity and Lua the engine `[code_intel] solidity_resolver` or `lua_resolver` selects; `0` for a language with neither.
 pub(crate) fn ruleset_stamp(lang: LangId) -> u32 {
     #[cfg(feature = "code-intel-php")]
     if lang == "php" {
@@ -70,14 +70,20 @@ pub(crate) fn ruleset_stamp(lang: LangId) -> u32 {
     if lang == "proto" {
         return crate::intel::resolve::proto_stamp(stamp, crate::intel::resolve::proto_resolver());
     }
+    #[cfg(feature = "code-intel-lua")]
+    if lang == "lua" {
+        return crate::intel::resolve_lua::stamp(stamp);
+    }
     stamp
 }
 
-/// One stamp over every ruleset, the Solidity engine and the PHP engine; `0` when none is compiled in.
+/// One stamp over every ruleset and the Solidity, Lua and PHP engines; `0` when none is compiled in.
 pub(crate) fn rulesets_stamp() -> u32 {
     let stamp = stack_rulesets_stamp() ^ solidity_stamp() ^ ruleset_stamp("proto");
     #[cfg(feature = "code-intel-php")]
     let stamp = stamp ^ crate::intel::php_mago::stamp();
+    #[cfg(feature = "code-intel-lua")]
+    let stamp = stamp ^ crate::intel::resolve_lua::stamp(0);
     stamp
 }
 

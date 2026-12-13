@@ -33,7 +33,8 @@ const FILE_ID: &str = "input.sol";
 /// Sources above this size are left to tree-sitter: the binding graph of a file grows with it.
 const MAX_SOURCE_BYTES: usize = 2 * 1024 * 1024;
 
-/// The cache stamp of a file resolved by Slang; a file resolved by tree-sitter carries `0`.
+/// The cache stamp of a file resolved by Slang; a file resolved by tree-sitter carries `0`. Bump it
+/// with the exact `slang_solidity` version pinned in `Cargo.toml`.
 const ENGINE_STAMP: u32 = 1;
 
 /// The terminals an `import` path is written as.
@@ -69,9 +70,15 @@ pub(crate) fn selected() -> bool {
     SLANG_SELECTED.load(Ordering::Relaxed)
 }
 
-/// The resolve cache stamp of the Solidity engine in use: nonzero for Slang, `0` for tree-sitter.
+/// The resolve cache stamp of `resolver`: nonzero for Slang, `0` for tree-sitter.
+pub(crate) fn engine_stamp(resolver: SolidityResolver) -> u32 {
+    if resolver == SolidityResolver::Slang { ENGINE_STAMP } else { 0 }
+}
+
+/// The resolve cache stamp of the Solidity engine in use.
 pub(crate) fn stamp() -> u32 {
-    if selected() { ENGINE_STAMP } else { 0 }
+    let resolver = if selected() { SolidityResolver::Slang } else { SolidityResolver::TreeSitter };
+    engine_stamp(resolver)
 }
 
 /// A compilation unit of one file whose imports stay unresolved.

@@ -116,10 +116,9 @@ pub use crate::extract::SCHEMA_VER;
 /// - 43: Lua files resolve through the EmmyLua analyzer when the build has `code-intel-lua`
 ///   (`[code_intel] lua_resolver`): locals, upvalues, parameters and in-file globals bind to their
 ///   declarations, and the blob records [`ResolveEngine::EmmyLua`].
-/// - 34: Python exports come from ruff's semantic model: a name in `__all__` or imported with
+/// - 44: Python exports come from ruff's semantic model: a name in `__all__` or imported with
 ///   `from m import y as y` is a named [`ReexportEdge`] the join follows, and `[code_intel]
 ///   python_resolver = "ruff"` writes intra-file edges from ruff's scopes and bindings.
-/// - 44: merge of the Python ruff semantic model (34 on its branch) with the epochs above.
 /// - 32: Solidity files resolve through Slang's binding graph (`[code_intel] solidity_resolver`):
 ///   references bind to their definitions across scopes, inheritance and `using for`, and the file
 ///   records its top-level declarations as exports and its `import` directives as imports, so cached
@@ -127,7 +126,9 @@ pub use crate::extract::SCHEMA_VER;
 /// - 45: merge of the Slang Solidity binding graph (32 on its branch) with the epochs above.
 /// - 46: Rust, C#, Kotlin, Scala, Ruby and Swift files no longer record an edge from a use to its own
 ///   import binding, which no stitch redirects to the imported definition, so cached facts are recomputed.
-pub const RESOLVE_EPOCH: u16 = 46;
+/// - 47: SCIP freshness exempts the names the indexer does not spell at uses, and a Lua file's engine
+///   (`[code_intel] lua_resolver`) is part of its cache key.
+pub const RESOLVE_EPOCH: u16 = 47;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

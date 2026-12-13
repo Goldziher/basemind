@@ -2,6 +2,7 @@
 //! and the fallback to tree-sitter `locals` when the analyzer cannot take the file.
 
 use std::path::Path;
+use std::sync::Mutex;
 
 use super::*;
 use crate::intel::resolve::resolve_file;
@@ -11,6 +12,9 @@ fn at(source: &str, marker: &str, into: usize) -> u32 {
     let start = source.find(marker).unwrap_or_else(|| panic!("`{marker}` is in the source"));
     u32::try_from(start + into).expect("offset fits u32")
 }
+
+/// Serializes the tests that change the process-wide Lua engine choice.
+static ENGINE_CHOICE: Mutex<()> = Mutex::new(());
 
 fn edge(use_at: u32, def_at: u32, len: u32) -> ResolvedEdge {
     ResolvedEdge {
@@ -100,6 +104,7 @@ fn an_oversized_file_degrades_with_the_node_cap() {
 
 #[test]
 fn the_dispatcher_records_why_a_lua_file_fell_back() {
+    let _choice = ENGINE_CHOICE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let refs = resolve_file("lua", Path::new("bad.lua"), b"x = 1\n\xff\n", true);
     assert_eq!(refs.degraded_reason, Some(DegradedReason::NonUtf8));
     assert_ne!(refs.engine, Some(ResolveEngine::EmmyLua));
@@ -107,12 +112,45 @@ fn the_dispatcher_records_why_a_lua_file_fell_back() {
 
 #[test]
 fn the_dispatcher_answers_a_lua_file_with_the_analyzer() {
+    let _choice = ENGINE_CHOICE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let refs = resolve_file("lua", Path::new("a.lua"), b"local a = 1\nreturn a\n", true);
     assert_eq!(refs.engine, Some(ResolveEngine::EmmyLua));
 }
 
 #[test]
 fn precise_resolution_off_keeps_a_lua_file_off_the_analyzer() {
+    let _choice = ENGINE_CHOICE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let refs = resolve_file("lua", Path::new("a.lua"), b"local a = 1\nreturn a\n", false);
     assert_ne!(refs.engine, Some(ResolveEngine::EmmyLua));
+}
+
+#[test]
+fn configuring_locals_skips_the_analyzer_and_configuring_emmylua_restores_it() {
+    let _choice = ENGINE_CHOICE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let source = b"local a = 1\nreturn a\n";
+    configure(LuaResolver::Locals);
+    let locals = resolve_file("lua", Path::new("a.lua"), source, true);
+    let enabled_under_locals = enabled();
+    configure(LuaResolver::Emmylua);
+    let analyzer = resolve_file("lua", Path::new("a.lua"), source, true);
+    assert!(!enabled_under_locals);
+    assert_ne!(locals.engine, Some(ResolveEngine::EmmyLua));
+    assert_eq!(analyzer.engine, Some(ResolveEngine::EmmyLua));
+}
+
+#[test]
+fn the_lua_stamp_differs_per_engine_and_follows_the_configured_one() {
+    let _choice = ENGINE_CHOICE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    assert_eq!(engine_stamp(0, LuaResolver::Locals), 0);
+    assert_ne!(engine_stamp(0, LuaResolver::Emmylua), 0);
+    assert_ne!(
+        engine_stamp(7, LuaResolver::Emmylua),
+        engine_stamp(7, LuaResolver::Locals)
+    );
+    configure(LuaResolver::Locals);
+    let locals = (stamp(7), crate::intel::resolve_cache::ruleset_stamp("lua"));
+    configure(LuaResolver::Emmylua);
+    let analyzer = (stamp(7), crate::intel::resolve_cache::ruleset_stamp("lua"));
+    assert_ne!(locals.0, analyzer.0);
+    assert_ne!(locals.1, analyzer.1);
 }

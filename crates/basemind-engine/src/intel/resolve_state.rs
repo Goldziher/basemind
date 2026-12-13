@@ -64,14 +64,14 @@ use crate::store::Store;
 pub(crate) const INCREMENTAL_MAX_CHANGED_PERCENT: usize = 25;
 
 /// Layout revision of the encoded [`ResolveState`]; a record of another revision never matches.
-const STATE_VERSION: u8 = 3;
+const STATE_VERSION: u8 = 4;
 
-/// Where the active Python resolver mode sits in the build byte, above the six feature bits.
-const PYTHON_RESOLVER_SHIFT: u8 = 6;
+/// Where the active Python resolver mode sits in the build word, above the seven feature bits.
+const PYTHON_RESOLVER_SHIFT: u8 = 7;
 
-/// Encoded length of a [`ResolveState`]: version, epoch (2), build, precision, rulesets stamp (4),
+/// Encoded length of a [`ResolveState`]: version, epoch (2), build (2), precision, rulesets stamp (4),
 /// origin, inputs digest.
-const STATE_LEN: usize = 1 + 2 + 1 + 1 + 4 + HASH_LEN + HASH_LEN;
+const STATE_LEN: usize = 1 + 2 + 2 + 1 + 4 + HASH_LEN + HASH_LEN;
 
 /// Layout revision of the encoded [`Inputs`].
 const INPUTS_VERSION: u8 = 1;
@@ -194,7 +194,7 @@ impl Inputs {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ResolveState {
     epoch: u16,
-    build: u8,
+    build: u16,
     precise: bool,
     /// The stamp over every stack-graph ruleset the pass ran with.
     rulesets: u32,
@@ -214,12 +214,13 @@ impl ResolveState {
             cfg!(feature = "code-intel-php"),
             cfg!(feature = "code-intel-ty"),
             cfg!(feature = "code-intel-solidity"),
+            cfg!(feature = "code-intel-lua"),
         ];
         let build = features
             .iter()
             .enumerate()
-            .fold(0u8, |bits, (bit, on)| bits | (u8::from(*on) << bit));
-        let build = build | (python_resolver::state_code() << PYTHON_RESOLVER_SHIFT);
+            .fold(0u16, |bits, (bit, on)| bits | (u16::from(*on) << bit));
+        let build = build | (u16::from(python_resolver::state_code()) << PYTHON_RESOLVER_SHIFT);
         Self {
             epoch: RESOLVE_EPOCH,
             build,
@@ -248,7 +249,7 @@ impl ResolveState {
         let mut bytes = Vec::with_capacity(STATE_LEN);
         bytes.push(STATE_VERSION);
         bytes.extend_from_slice(&self.epoch.to_be_bytes());
-        bytes.push(self.build);
+        bytes.extend_from_slice(&self.build.to_be_bytes());
         bytes.push(u8::from(self.precise));
         bytes.extend_from_slice(&self.rulesets.to_be_bytes());
         bytes.extend_from_slice(&self.origin);
@@ -261,13 +262,13 @@ impl ResolveState {
         if bytes.len() != STATE_LEN || bytes[0] != STATE_VERSION {
             return None;
         }
-        let origin_start = 9;
+        let origin_start = 10;
         let origin_end = origin_start + HASH_LEN;
         Some(Self {
             epoch: u16::from_be_bytes([bytes[1], bytes[2]]),
-            build: bytes[3],
-            precise: bytes[4] != 0,
-            rulesets: u32::from_be_bytes(bytes[5..origin_start].try_into().ok()?),
+            build: u16::from_be_bytes([bytes[3], bytes[4]]),
+            precise: bytes[5] != 0,
+            rulesets: u32::from_be_bytes(bytes[6..origin_start].try_into().ok()?),
             origin: bytes[origin_start..origin_end].try_into().ok()?,
             inputs: bytes[origin_end..].try_into().ok()?,
         })
