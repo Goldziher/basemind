@@ -301,6 +301,13 @@ pub struct CodeIntelConfig {
     /// standard library, not a repository import. Defaults to `lib`, the gem layout.
     #[serde(default = "CodeIntelConfig::default_ruby_load_paths")]
     pub ruby_load_paths: Vec<String>,
+    /// The engine that resolves names in Starlark files (Bazel `BUILD` and `.bzl`, Buck, Tilt).
+    /// `starlark` (default) parses with `starlark_syntax` and Starlark's scoping rules
+    /// (`code-intel-starlark`); `stackgraph` keeps the `starlark.tsg` stack-graph rules. A file the
+    /// parser rejects falls back to the stack-graph facts either way. Takes effect on files
+    /// (re)analyzed after the change; run a full `basemind scan` to apply it to an already-indexed repo.
+    #[serde(default)]
+    pub starlark_resolver: StarlarkResolver,
     /// Opt-in use of indexes built by a language's own indexer (SCIP). Off by default; see
     /// [`ExternalIndexesConfig`].
     #[serde(default, skip_serializing_if = "ExternalIndexesConfig::is_default")]
@@ -347,6 +354,17 @@ pub enum PythonResolver {
     Ty,
 }
 
+/// The engine behind `[code_intel] starlark_resolver`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum StarlarkResolver {
+    /// `starlark_syntax` scopes (needs the `code-intel-starlark` feature, else the stack graph).
+    #[default]
+    Starlark,
+    /// The `starlark.tsg` stack-graph rules.
+    Stackgraph,
+}
+
 impl CodeIntelConfig {
     fn default_precise_resolution() -> bool {
         true
@@ -362,6 +380,7 @@ impl Default for CodeIntelConfig {
         Self {
             precise_resolution: Self::default_precise_resolution(),
             ruby_load_paths: Self::default_ruby_load_paths(),
+            starlark_resolver: StarlarkResolver::default(),
             external_indexes: ExternalIndexesConfig::default(),
             rust_analyzer: RustAnalyzerConfig::default(),
             php_resolver: PhpResolver::default(),

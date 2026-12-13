@@ -44,7 +44,9 @@ pub use resources::{
 pub use roles::{PathRoles, Role, RolesConfig};
 pub use secrets::{ApiKey, SecretString};
 pub use source::{ConfigSource, ProvenanceMap};
-pub use v1::{CodeIntelConfig, ConfigV1, DeprecatedSection, LanguageConfig, PhpResolver, PythonResolver, Visibility};
+pub use v1::{
+    CodeIntelConfig, ConfigV1, DeprecatedSection, LanguageConfig, PhpResolver, PythonResolver, StarlarkResolver, Visibility,
+};
 
 pub type Config = ConfigV1;
 

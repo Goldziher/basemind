@@ -191,7 +191,25 @@ the rows per grade, before any filter.
   top-level items as exports and its `use` bindings (and globs, module-only) as imports; the file
   import graph (`mod` and `use` paths to files) is `module_rust.rs`'s, and no resolver binds an
   import to the export of another file yet.
-- **Starlark.** Stack-graphs rules bind within one file in `.bzl`, `BUILD`, `BUILD.bazel`,
+- **Starlark.** In `.bzl`, `BUILD`, `BUILD.bazel`, `WORKSPACE` and `.star` files the parser of
+  the reference Rust implementation (`starlark_syntax`, feature `code-intel-starlark`) binds names
+  by Starlark's scoping rules: the module, each `def` (its parameters and every name assigned
+  anywhere in its body, so a use before the assignment is still the local), each `lambda` and each
+  comprehension (its loop variables; the first iterable is evaluated outside them). Loop variables,
+  tuple targets and the names a `load()` binds (a quoted symbol name and `alias = "name"`) are
+  bindings, and a function sees the module names defined after it. A name assigned twice binds to
+  its first assignment. A `":name"` string in a keyword argument of a top-level call (alone, in a
+  list or in a sum of lists) binds to the target whose `name = "name"` argument a top-level call,
+  assigned or not, carries, in a namespace separate from variables; `//pkg:name` and bare strings
+  bind nothing. A loaded symbol binds across files: the label of the `load()` names the file, and
+  the symbol resolves to the `def` or assignment of that name there whose name does not start with
+  `_`; a label into another repository (`@repo//...`) stays external. One dialect parses every
+  file (standard Starlark plus keyword-only parameters and top-level `if` and `for`). A file the
+  parser rejects, whose bytes are not UTF-8 or that nests deeper than 256 levels falls back to the
+  stack-graph rules (`tsg/starlark.tsg`), then to `locals`, and reports the reason as `degraded`.
+  `[code_intel] starlark_resolver = "stackgraph"` keeps the stack-graph rules for every file; builds
+  without `code-intel-starlark` always do.
+  The stack-graph fallback binds within one file in `.bzl`, `BUILD`, `BUILD.bazel`,
   `WORKSPACE` and `.star` files: functions, parameters, assignments, loop and comprehension
   variables, lambdas, and the names a `load()` binds (a quoted symbol name and `alias = "name"`). A `def`,
   a `lambda` and a comprehension each see the scope they are written in, and a function sees the

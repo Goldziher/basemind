@@ -121,6 +121,10 @@ pub(crate) mod resolver_io;
 /// cross-file join consumes.
 #[cfg(feature = "code-intel-stack")]
 pub mod stackgraph;
+/// Starlark names resolved over `starlark_syntax`'s parse tree (feature `code-intel-starlark`); the
+/// stack-graph rules stay the fallback.
+#[cfg(feature = "code-intel-starlark")]
+pub(crate) mod starlark_facts;
 /// Byte-bounded serial index staging for the resolve pass and the cross-file stitch, reporting to
 /// the same process-wide staged-byte ledger the scanner's parallel path uses.
 pub(crate) mod stage_budget;

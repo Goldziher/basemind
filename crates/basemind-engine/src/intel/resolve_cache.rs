@@ -58,7 +58,12 @@ pub(crate) fn ruleset_stamp(lang: LangId) -> u32 {
     if lang == "php" {
         return crate::intel::php_mago::stamp();
     }
-    crate::intel::stackgraph::ruleset_stamp(lang)
+    let stamp = crate::intel::stackgraph::ruleset_stamp(lang);
+    #[cfg(feature = "code-intel-starlark")]
+    if lang == "starlark" && crate::intel::starlark_facts::engine_selected() {
+        return crate::intel::starlark_facts::engine_stamp(stamp);
+    }
+    stamp
 }
 
 /// The stamp of the stack-graph ruleset `lang` resolves with; `0` for a language without one.

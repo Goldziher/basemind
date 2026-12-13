@@ -133,6 +133,11 @@ code-intel-python = [
   "dep:ty_module_resolver",
 ]
 
+# Starlark names resolved by `starlark_syntax`'s parser with Starlark's scoping rules
+# (`src/intel/starlark_facts.rs`); the `starlark.tsg` stack-graph rules stay the fallback and the `load()`
+# label join stays `module_starlark.rs`. Default and `code-intel-stack`-only builds omit it; `code-intel`
+# and `full` include it.
+code-intel-starlark = ["code-intel-stack", "dep:starlark_syntax"]
 # Protocol Buffers type references resolved across files by `protox-parse` and protoc's scoping rules
 # (`src/intel/proto_facts.rs`, `proto_join.rs`). The stack-graph rules stay the fallback for a file
 # `protox-parse` cannot parse, so the feature includes `code-intel-stack`.
@@ -155,7 +160,14 @@ code-intel-php = [
 # carries no ty dependency of its own and is outside `code-intel` and `full` until the binary-size check passes.
 code-intel-ty = ["code-intel-stack"]
 
-code-intel = ["code-intel-js", "code-intel-stack", "code-intel-python", "code-intel-php", "code-intel-proto"]
+code-intel = [
+  "code-intel-js",
+  "code-intel-stack",
+  "code-intel-python",
+  "code-intel-php",
+  "code-intel-proto",
+  "code-intel-starlark",
+]
 
 # SCIP index ingestion (`src/intel/scip`): the wire format is decoded by hand, so no dependency is added.
 code-intel-scip = []
@@ -238,6 +250,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 # Hashes an operator-supplied tessdata file against its pin (`extract/doc_tessdata.rs`).
 sha2 = { version = "0.11", optional = true }
+# ~keep The parser of the reference Rust Starlark implementation (Apache-2.0), used only in `starlark_facts.rs`.
+# ~keep Pre-1.0: pinned exactly, bumped deliberately with the Starlark golden-edge tests as the gate.
+starlark_syntax = { version = "=0.14.2", optional = true }
 stack-graphs = { package = "basemind-stack-graphs", version = "0.35.0", path = "../stack-graphs", optional = true }
 streaming-iterator = "0.1"
 strsim = "0.11"
