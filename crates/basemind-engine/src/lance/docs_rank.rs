@@ -176,7 +176,7 @@ pub type QueryEmbedder<'a> = &'a dyn Fn(&str) -> Result<Vec<f32>, crate::scan_re
 #[derive(Debug, Clone)]
 pub struct RerankSettings {
     /// What scores the fused hits.
-    pub reranker: std::sync::Arc<dyn crate::embeddings::Reranker>,
+    pub reranker: std::sync::Arc<dyn crate::rerank_seam::Reranker>,
     /// How many fused hits it scores, at most [`RERANK_CANDIDATES`].
     pub candidates: usize,
 }

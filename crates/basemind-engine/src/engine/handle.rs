@@ -37,7 +37,7 @@ pub(super) struct Seams {
     /// The host's events sink; the process default when the builder set none.
     pub(super) events: crate::events::Sink,
     #[cfg(any(feature = "documents", feature = "code-search"))]
-    pub(super) reranker: Option<Arc<dyn crate::embeddings::Reranker>>,
+    pub(super) reranker: Option<Arc<dyn crate::rerank_seam::Reranker>>,
     /// The host's retrieval stack (its vector backend and scan lanes), in place of this build's.
     #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
     pub(super) retrieval: Option<crate::scan_retrieval::Retrieval>,

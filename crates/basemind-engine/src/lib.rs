@@ -465,6 +465,13 @@ internal_module!(
     pub mod vector_seam;
 );
 internal_module!(
+    /// The reranker a host installs (ADR-0064): a factory keyed by the workspace root and the
+    /// preset a search configured, so a `semantic` component's cross-encoder can serve the stage
+    /// without the core linking one.
+    #[cfg(any(feature = "documents", feature = "code-search"))]
+    pub mod rerank_seam;
+);
+internal_module!(
     #[cfg(any(feature = "documents", feature = "code-search", feature = "memory"))]
     pub mod vector_backend;
 );

@@ -32,7 +32,6 @@ use crate::store::Store;
 /// A failure of the retrieval side, told apart by what the caller can do about it. The scan only
 /// logs it; a host that embeds the engine reads [`RetrievalError::retryable`] to decide whether to
 /// call again. A wrapped cause keeps its whole chain in its message, so log the error with `%`.
-#[cfg(feature = "intelligence")]
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum RetrievalError {
@@ -62,7 +61,6 @@ pub enum RetrievalError {
     Cancelled,
 }
 
-#[cfg(feature = "intelligence")]
 impl RetrievalError {
     /// Whether the same call, unchanged, can succeed later: an embedding call that failed or was
     /// cancelled. A model that is missing or will not load, a failing store and an input the model
@@ -72,11 +70,13 @@ impl RetrievalError {
     }
 
     /// An `anyhow` cause as a boxed error whose message holds the whole chain (`{:#}`).
+    #[cfg(feature = "intelligence")]
     pub(crate) fn boxed(error: &anyhow::Error) -> Box<dyn std::error::Error + Send + Sync> {
         format!("{error:#}").into()
     }
 
     /// A vector-store failure.
+    #[cfg(feature = "intelligence")]
     pub(crate) fn store(error: &anyhow::Error) -> Self {
         Self::Store(Self::boxed(error))
     }

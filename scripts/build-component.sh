@@ -17,9 +17,11 @@ crate="basemind-component-${component}"
 # ~keep The semantic helper's vector-store feature is off by default so a workspace build does not
 # ~keep unify the LanceDB tier into every other member's test build; its binary needs it (ADR-0065).
 feature_args=()
-if [[ "$component" == "semantic" ]]; then
-  feature_args=(--features vector)
-fi
+case "$component" in
+  semantic) feature_args=(--features vector) ;;
+  # The documents helper ships with Tesseract so images and scanned pages get text (#855).
+  documents) feature_args=(--features ocr) ;;
+esac
 # alef runs the build in `producer_dir`, so a relative `target` would name the member's own
 # directory and miss the workspace's artifacts entirely; ask cargo where the workspace is (a
 # relative CARGO_TARGET_DIR stays relative to this same directory, as cargo reads it).

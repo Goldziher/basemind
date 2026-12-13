@@ -452,7 +452,7 @@ fn a_bad_reranker_answer_keeps_the_fused_order() {
 #[derive(Debug)]
 struct Reverse;
 
-impl crate::embeddings::Reranker for Reverse {
+impl crate::rerank_seam::Reranker for Reverse {
     fn rerank(
         &self,
         _query: &str,
