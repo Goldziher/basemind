@@ -88,7 +88,9 @@ pub use crate::extract::SCHEMA_VER;
 ///   under `if`, `try`, `for`, `while`, `with` and `match` at module level, tuple-unpack and `with`
 ///   targets and `type` aliases are exports, and `from m import *` is a star [`ReexportEdge`] the
 ///   cross-file join follows through barrel `__init__.py` files.
-pub const RESOLVE_EPOCH: u16 = 34;
+/// - 35: merge of the Python resolver modes with the external SCIP index ingest with the PHP, Solidity and rust-analyzer epochs above, so cached facts are
+///   recomputed.
+pub const RESOLVE_EPOCH: u16 = 35;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

@@ -152,6 +152,9 @@ code-intel-ty = ["code-intel-stack"]
 
 code-intel = ["code-intel-js", "code-intel-stack", "code-intel-python", "code-intel-php"]
 
+# SCIP index ingestion (`src/intel/scip`): the wire format is decoded by hand, so no dependency is added.
+code-intel-scip = []
+
 # SQL analysis with sqlparser beside the tree-sitter extraction (`src/extract/sql_ast.rs`): normalized
 # qualified relation names and the relations tree-sitter misses (`CREATE INDEX ON`, foreign keys,
 # triggers). Tree-sitter stays the fallback for any statement sqlparser rejects. Without the feature the

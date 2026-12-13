@@ -13,6 +13,8 @@
 
 /// Files whose precise resolution engine gave up, summarised for every surface over the facts.
 pub mod degraded;
+/// Opt-in use of indexes built by a language's own indexer: discovery, toolchain detection, the runner and staleness.
+pub mod external_index;
 /// Grades the resolved edges of two engines against each other for the precision gate's dump.
 pub mod edge_diff;
 pub mod file_resolver;
@@ -90,6 +92,9 @@ pub(crate) mod resolve_pass;
 pub(crate) mod resolve_schedule;
 /// Which resolve pass a working-tree scan may run: skipped, incremental or wholesale.
 pub mod resolve_state;
+/// SCIP index ingestion (feature `code-intel-scip`): definition and reference edges from a language's own indexer.
+#[cfg(feature = "code-intel-scip")]
+pub mod scip;
 /// Resolves files beside the extract phase, warming the per-file cache the resolve pass reads.
 pub(crate) mod resolve_stream;
 /// The byte bounds of the warm-up: queued source, the largest file, source resolving at once.

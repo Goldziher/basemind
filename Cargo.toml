@@ -171,6 +171,11 @@ code-intel-ty = ["basemind-engine/code-intel-ty", "code-intel-stack"]
 
 code-intel = ["code-intel-js", "code-intel-stack", "code-intel-python", "code-intel-php"]
 
+# Definition and reference edges from SCIP indexes a language's own indexer wrote (`[code_intel.external_indexes]`).
+# Inert until an index is configured. The reader decodes the wire format by hand, so the feature adds no
+# dependency. Part of `full`; not of `slim`.
+code-intel-scip = ["basemind-engine/code-intel-scip"]
+
 # SQL analysis with sqlparser beside tree-sitter (`basemind-engine/src/extract/sql_ast.rs`, #795).
 sql-ast = ["basemind-engine/sql-ast"]
 
@@ -187,6 +192,7 @@ full = [
   "memory",
   "comms",
   "code-intel",
+  "code-intel-scip",
   "code-search",
   "sql-ast",
 ]

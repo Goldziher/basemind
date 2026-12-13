@@ -6,6 +6,7 @@ use super::comms::CommsConfig;
 use super::components::ComponentsConfig;
 use super::rust_analyzer::RustAnalyzerConfig;
 use super::documents::{DocumentsConfig, LlmConfig};
+use super::external_indexes::ExternalIndexesConfig;
 use super::resources::ResourcesConfig;
 use super::roles::RolesConfig;
 
@@ -300,6 +301,10 @@ pub struct CodeIntelConfig {
     /// standard library, not a repository import. Defaults to `lib`, the gem layout.
     #[serde(default = "CodeIntelConfig::default_ruby_load_paths")]
     pub ruby_load_paths: Vec<String>,
+    /// Opt-in use of indexes built by a language's own indexer (SCIP). Off by default; see
+    /// [`ExternalIndexesConfig`].
+    #[serde(default, skip_serializing_if = "ExternalIndexesConfig::is_default")]
+    pub external_indexes: ExternalIndexesConfig,
     /// The opt-in rust-analyzer deep mode for Rust `use` paths (`resolver-rust` component).
     #[serde(default)]
     pub rust_analyzer: RustAnalyzerConfig,
@@ -357,6 +362,7 @@ impl Default for CodeIntelConfig {
         Self {
             precise_resolution: Self::default_precise_resolution(),
             ruby_load_paths: Self::default_ruby_load_paths(),
+            external_indexes: ExternalIndexesConfig::default(),
             rust_analyzer: RustAnalyzerConfig::default(),
             php_resolver: PhpResolver::default(),
             python_resolver: PythonResolver::default(),
