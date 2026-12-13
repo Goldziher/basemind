@@ -110,6 +110,9 @@ pub enum SpecifierResolver {
     /// Starlark `load()` label resolution. Feature `code-intel-stack`.
     #[cfg(feature = "code-intel-stack")]
     Starlark(crate::intel::module_starlark::StarlarkLabels),
+    /// PHP fully-qualified names through PSR-4 and the namespace index. Feature `code-intel-php`.
+    #[cfg(feature = "code-intel-php")]
+    Php(php::PhpResolver),
 }
 
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
@@ -138,6 +141,8 @@ impl SpecifierResolver {
             "java" => Some(Self::Java(java::JavaResolver::default().with_fs(Arc::clone(fs)))),
             #[cfg(feature = "code-intel-stack")]
             "starlark" => Some(Self::Starlark(Default::default())),
+            #[cfg(feature = "code-intel-php")]
+            "php" => Some(Self::Php(php::PhpResolver::default().with_fs(Arc::clone(fs)))),
             _ => None,
         }
     }
@@ -157,6 +162,10 @@ impl SpecifierResolver {
         if language == "python" {
             return Some(Self::Python(python::PythonResolver::for_stitch(store, fs)));
         }
+        #[cfg(feature = "code-intel-php")]
+        if language == "php" {
+            return Some(Self::Php(php::PhpResolver::for_stitch(store, fs)));
+        }
         Self::for_language_cached(language, fs)
     }
 
@@ -174,6 +183,8 @@ impl SpecifierResolver {
             "javascript" | "typescript" | "tsx" => true,
             #[cfg(feature = "code-intel-stack")]
             "python" | "java" | "starlark" => true,
+            #[cfg(feature = "code-intel-php")]
+            "php" => true,
             _ => false,
         }
     }
@@ -188,6 +199,8 @@ impl SpecifierResolver {
             Self::Js(resolver) => resolver.begin_importer(),
             #[cfg(feature = "code-intel-stack")]
             Self::Python(_) | Self::Java(_) | Self::Starlark(_) => {}
+            #[cfg(feature = "code-intel-php")]
+            Self::Php(_) => {}
         }
     }
 
@@ -214,6 +227,8 @@ impl SpecifierResolver {
             Self::Java(resolver) => resolver.resolve(root, importer_rel, import, probes),
             #[cfg(feature = "code-intel-stack")]
             Self::Starlark(resolver) => resolver.resolve(importer_rel, import, probes),
+            #[cfg(feature = "code-intel-php")]
+            Self::Php(resolver) => resolver.resolve(root, importer_rel, import, probes),
         }
     }
 
@@ -238,8 +253,7 @@ impl SpecifierResolver {
             Self::Js(_) => None,
             #[cfg(feature = "code-intel-stack")]
             Self::Python(resolver) => resolver.resolve_submodule(root, importer_rel, package, import, probes),
-            #[cfg(feature = "code-intel-stack")]
-            Self::Java(_) | Self::Starlark(_) => None,
+            _ => None,
         }
     }
 
@@ -255,6 +269,8 @@ impl SpecifierResolver {
             Self::Js(_) => Some("default"),
             #[cfg(feature = "code-intel-stack")]
             Self::Python(_) | Self::Java(_) | Self::Starlark(_) => None,
+            #[cfg(feature = "code-intel-php")]
+            Self::Php(_) => None,
         }
     }
 }
@@ -653,6 +669,10 @@ mod roots;
 #[cfg(feature = "code-intel-stack")]
 #[path = "resolver_python.rs"]
 pub(crate) mod python;
+
+#[cfg(feature = "code-intel-php")]
+#[path = "resolver_php.rs"]
+pub(crate) mod php;
 
 #[cfg(all(test, feature = "code-intel-stack"))]
 #[path = "resolver_python_tests.rs"]

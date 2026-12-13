@@ -60,6 +60,8 @@ pub use crate::extract::SCHEMA_VER;
 /// - 13: Starlark files record each `load()` symbol as an import and their public globals as exports,
 ///   and shell files record their functions as exports and the commands they left unbound (when they
 ///   `source` a script), which the `source` join binds across the scripts of the closure.
+/// - 20: Solidity files resolve their `import` directives to file edges (relative paths, remappings,
+///   library directories and `node_modules`), so cached Solidity facts are recomputed.
 /// - 15: Rust files resolve through stack-graph rules instead of no engine, and record their top-level
 ///   items as exports and their `use` bindings and globs as imports.
 /// - 25: Java files with a `static {}` block or a compact record constructor build instead of
@@ -78,9 +80,17 @@ pub use crate::extract::SCHEMA_VER;
 ///   `hybrid` and `ty` modes (feature `code-intel-ty`) record the [`ResolveEngine::Ty`] and
 ///   [`ResolveEngine::TyStackgraph`] engines.
 /// - 29: merge of the Rust stack-graph ruleset with the C, Lua, C# and Java epochs above (Rust is 15).
-/// - 32: merge of the Python resolver modes with the external SCIP index ingest, so cached facts are
+/// - 32: merge of the Solidity import resolution (20) with the Python resolver modes above.
+/// - 18: PHP files resolve through mago's names tier: declarations are exports keyed by their
+///   fully-qualified name, and every use of a name is an intra edge or an import of that name.
+/// - 33: merge of the PHP mago resolution (18) with the Solidity and Python resolver epochs above.
+/// - 17: Python files read their exports, imports and star re-exports from ruff's parser: names bound
+///   under `if`, `try`, `for`, `while`, `with` and `match` at module level, tuple-unpack and `with`
+///   targets and `type` aliases are exports, and `from m import *` is a star [`ReexportEdge`] the
+///   cross-file join follows through barrel `__init__.py` files.
+/// - 35: merge of the Python resolver modes with the external SCIP index ingest with the PHP, Solidity and rust-analyzer epochs above, so cached facts are
 ///   recomputed.
-pub const RESOLVE_EPOCH: u16 = 32;
+pub const RESOLVE_EPOCH: u16 = 35;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -90,6 +100,8 @@ pub enum ResolveEngine {
     Oxc,
     /// Stack graphs (Python and Java).
     Stackgraph,
+    /// mago's names tier (PHP).
+    Mago,
     /// tree-sitter `locals` scope binding.
     Locals,
     /// ty resolves plain names (Python, `python_resolver = "ty"`, or `hybrid` after the stack-graph
@@ -144,6 +156,7 @@ impl ResolveEngine {
         match self {
             Self::Oxc => "oxc",
             Self::Stackgraph => "stackgraph",
+            Self::Mago => "mago",
             Self::Locals => "locals",
             Self::Ty => "ty",
             Self::TyStackgraph => "ty_stackgraph",

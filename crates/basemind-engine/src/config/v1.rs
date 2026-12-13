@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use super::code::CodeSearchConfig;
 use super::comms::CommsConfig;
 use super::components::ComponentsConfig;
+use super::rust_analyzer::RustAnalyzerConfig;
 use super::documents::{DocumentsConfig, LlmConfig};
 use super::external_indexes::ExternalIndexesConfig;
 use super::resources::ResourcesConfig;
@@ -304,11 +305,32 @@ pub struct CodeIntelConfig {
     /// [`ExternalIndexesConfig`].
     #[serde(default, skip_serializing_if = "ExternalIndexesConfig::is_default")]
     pub external_indexes: ExternalIndexesConfig,
+    /// The opt-in rust-analyzer deep mode for Rust `use` paths (`resolver-rust` component).
+    #[serde(default)]
+    pub rust_analyzer: RustAnalyzerConfig,
+    /// The engine that resolves PHP names. `mago` (default) binds every identifier to its
+    /// fully-qualified name through mago's names tier and joins those names to their declaring
+    /// files through composer's PSR-4 roots; it needs a build with the `code-intel-php` feature
+    /// and `precise_resolution = true`. `tree-sitter` keeps the name-based references. Changing it
+    /// recomputes the PHP files on the next scan.
+    #[serde(default)]
+    pub php_resolver: PhpResolver,
     /// Which engines resolve Python names: `stackgraph` (default), `hybrid` or `ty`. `hybrid` and
     /// `ty` need a build with the `code-intel-ty` feature; without it every mode resolves as
     /// `stackgraph`. Files already resolved under another mode are re-resolved at the next scan.
     #[serde(default)]
     pub python_resolver: PythonResolver,
+}
+
+/// The engine that resolves PHP names; see [`CodeIntelConfig::php_resolver`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum PhpResolver {
+    /// mago's names tier: fully-qualified names joined across files through PSR-4.
+    #[default]
+    Mago,
+    /// tree-sitter extraction with name-based references.
+    TreeSitter,
 }
 
 /// The engines that resolve Python names, see [`CodeIntelConfig::python_resolver`].
@@ -341,6 +363,8 @@ impl Default for CodeIntelConfig {
             precise_resolution: Self::default_precise_resolution(),
             ruby_load_paths: Self::default_ruby_load_paths(),
             external_indexes: ExternalIndexesConfig::default(),
+            rust_analyzer: RustAnalyzerConfig::default(),
+            php_resolver: PhpResolver::default(),
             python_resolver: PythonResolver::default(),
         }
     }

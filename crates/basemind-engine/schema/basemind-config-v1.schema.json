@@ -204,6 +204,15 @@
         "ruby_load_paths": [
           "lib"
         ],
+        "rust_analyzer": {
+          "enabled": false,
+          "max_files": 20000,
+          "load_timeout_secs": 300,
+          "batch_timeout_secs": 60,
+          "build_scripts": false,
+          "proc_macros": false
+        },
+        "php_resolver": "mago",
         "python_resolver": "stackgraph"
       }
     },
@@ -934,6 +943,23 @@
             "index": []
           }
         },
+        "rust_analyzer": {
+          "description": "The opt-in rust-analyzer deep mode for Rust `use` paths (`resolver-rust` component).",
+          "$ref": "#/$defs/RustAnalyzerConfig",
+          "default": {
+            "enabled": false,
+            "max_files": 20000,
+            "load_timeout_secs": 300,
+            "batch_timeout_secs": 60,
+            "build_scripts": false,
+            "proc_macros": false
+          }
+        },
+        "php_resolver": {
+          "description": "The engine that resolves PHP names. `mago` (default) binds every identifier to its\nfully-qualified name through mago's names tier and joins those names to their declaring\nfiles through composer's PSR-4 roots; it needs a build with the `code-intel-php` feature\nand `precise_resolution = true`. `tree-sitter` keeps the name-based references. Changing it\nrecomputes the PHP files on the next scan.",
+          "$ref": "#/$defs/PhpResolver",
+          "default": "mago"
+        },
         "python_resolver": {
           "description": "Which engines resolve Python names: `stackgraph` (default), `hybrid` or `ty`. `hybrid` and\n`ty` need a build with the `code-intel-ty` feature; without it every mode resolves as\n`stackgraph`. Files already resolved under another mode are re-resolved at the next scan.",
           "$ref": "#/$defs/PythonResolver",
@@ -1064,6 +1090,21 @@
         }
       ]
     },
+    "PhpResolver": {
+      "description": "The engine that resolves PHP names; see [`CodeIntelConfig::php_resolver`].",
+      "oneOf": [
+        {
+          "description": "mago's names tier: fully-qualified names joined across files through PSR-4.",
+          "type": "string",
+          "const": "mago"
+        },
+        {
+          "description": "tree-sitter extraction with name-based references.",
+          "type": "string",
+          "const": "tree-sitter"
+        }
+      ]
+    },
     "PythonResolver": {
       "description": "The engines that resolve Python names, see [`CodeIntelConfig::python_resolver`].",
       "oneOf": [
@@ -1083,6 +1124,49 @@
           "const": "ty"
         }
       ]
+    },
+    "RustAnalyzerConfig": {
+      "description": "`[code_intel.rust_analyzer]` table.",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "description": "Resolve Rust `use` paths with rust-analyzer, through the `resolver-rust` component. Default\n`false`: the deep mode follows `pub use` re-exports and macro-generated items, at the cost of\nloading the Cargo workspace into a helper process.",
+          "type": "boolean",
+          "default": false
+        },
+        "max_files": {
+          "description": "Repositories with more indexed Rust files than this keep the built-in resolution.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 1,
+          "default": 20000
+        },
+        "load_timeout_secs": {
+          "description": "Seconds the Cargo workspace load may take before the built-in resolution answers instead.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 1,
+          "default": 300
+        },
+        "batch_timeout_secs": {
+          "description": "Seconds one batch of lookups may take; the lookups left when it passes use the built-in\nresolution.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 1,
+          "default": 60
+        },
+        "build_scripts": {
+          "description": "Run `cargo check` for build scripts so generated modules resolve. Executes repository code.",
+          "type": "boolean",
+          "default": false
+        },
+        "proc_macros": {
+          "description": "Expand procedural macros. Executes repository code.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false
     },
     "AnalysisConfig": {
       "description": "Inputs of the CLI analyses (`basemind code deadcode`).",
