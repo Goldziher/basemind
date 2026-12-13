@@ -43,7 +43,7 @@ use ruff_python_semantic::{
     BindingFlags, BindingId, BindingKind, FromImport, GeneratorKind, Import, Module, ModuleKind, ModuleSource,
     ReadResult, ScopeId, ScopeKind, SemanticModel, Snapshot, SubmoduleImport,
 };
-use ruff_text_size::TextRange;
+use ruff_text_size::{Ranged, TextRange};
 
 use super::model::{ExportEdge, ImportEdge, NamedReexport, ReexportEdge, ResolvedEdge};
 
