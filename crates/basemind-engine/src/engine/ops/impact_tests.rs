@@ -469,7 +469,7 @@ mod scanned {
             CodeRefsResult::Callers(answer) => answer,
             other => panic!("expected callers, got {other:?}"),
         };
-        assert_eq!(callers.resolution_note.as_deref(), Some("unsupported for rust"));
+        assert_eq!(callers.resolution_note, None);
 
         let implementations = match ws
             .code_refs(CodeRefsParams {
@@ -742,11 +742,11 @@ mod scanned {
         assert_eq!(both.definitions.len(), 2, "{:?}", both.definitions);
         let one = pinned(&ws, "src/f.rs", None);
         assert_eq!(one.targets, [RelPath::from("src/f.rs")]);
-        // Rust has no resolution engine, so no site is proven to bind to the pinned definition: both
-        // files' calls are listed by name only, and none is followed.
+        // `src/e.rs` calls its own `render`, which scope resolution binds there, so only the call in
+        // `src/f.rs` is a caller of the pinned definition, proven in its file.
         let files: Vec<_> = one.callers.iter().map(|caller| caller.path.to_string()).collect();
-        assert_eq!(files, ["src/e.rs", "src/f.rs"], "{:?}", one.callers);
-        assert!(one.callers.iter().all(|caller| !caller.proven), "{:?}", one.callers);
+        assert_eq!(files, ["src/f.rs"], "{:?}", one.callers);
+        assert!(one.callers.iter().all(|caller| caller.proven), "{:?}", one.callers);
     }
 
     #[test]
@@ -806,11 +806,8 @@ mod scanned {
             .collect();
         assert_eq!(
             holders,
-            [
-                ("src/e.rs".to_string(), "use_e".to_string(), 2, "function".to_string()),
-                ("src/f.rs".to_string(), "use_f".to_string(), 2, "function".to_string()),
-            ],
-            "every name-only site names its holder"
+            [("src/e.rs".to_string(), "use_e".to_string(), 2, "function".to_string())],
+            "a site bound in its own file names its holder, and the other file's `render` is not a caller"
         );
     }
 

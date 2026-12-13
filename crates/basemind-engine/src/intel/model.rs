@@ -125,7 +125,9 @@ pub use crate::extract::SCHEMA_VER;
 ///   records its top-level declarations as exports and its `import` directives as imports, so cached
 ///   Solidity facts are recomputed.
 /// - 45: merge of the Slang Solidity binding graph (32 on its branch) with the epochs above.
-pub const RESOLVE_EPOCH: u16 = 45;
+/// - 46: Rust, C#, Kotlin, Scala, Ruby and Swift files no longer record an edge from a use to its own
+///   import binding, which no stitch redirects to the imported definition, so cached facts are recomputed.
+pub const RESOLVE_EPOCH: u16 = 46;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

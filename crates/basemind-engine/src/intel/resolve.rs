@@ -79,6 +79,37 @@ pub(crate) fn resolve_file_with(
     precise: bool,
     proto: ProtoResolver,
 ) -> FileResolvedRefs {
+    let mut refs = resolve_with_engine(lang, path, source, precise, proto);
+    if binds_within_one_file(lang) {
+        drop_import_bound_edges(&mut refs);
+    }
+    refs
+}
+
+/// Whether no stitch joins `language`'s imports to the definitions they name: its module resolver
+/// links files, not symbols, so a use bound to an import binding stays at the `use` line.
+fn binds_within_one_file(language: &str) -> bool {
+    matches!(language, "rust" | "csharp" | "kotlin" | "scala" | "ruby" | "swift")
+}
+
+/// Remove the edges that bind a use to one of the file's own import bindings. With no cross-file
+/// stitch to redirect them they would read as a definition in the importing file, so the use stays
+/// unbound and a caller or callee grades by name instead of as proven to bind there.
+fn drop_import_bound_edges(refs: &mut FileResolvedRefs) {
+    if refs.imports.is_empty() {
+        return;
+    }
+    let import_starts: ahash::AHashSet<u32> = refs.imports.iter().map(|import| import.local_start).collect();
+    refs.intra.retain(|edge| !import_starts.contains(&edge.def_start));
+}
+
+fn resolve_with_engine(
+    lang: LangId,
+    path: &Path,
+    source: &[u8],
+    precise: bool,
+    proto: ProtoResolver,
+) -> FileResolvedRefs {
     #[cfg(not(feature = "code-intel-proto"))]
     let _ = proto;
     #[cfg(not(any(feature = "code-intel-js", feature = "code-intel-stack", feature = "code-intel-lua")))]
