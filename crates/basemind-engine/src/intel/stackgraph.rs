@@ -824,7 +824,8 @@ const CPP_EXPORTS: &str = "\
     (template_declaration (class_specifier name: (type_identifier) @export body: (_)))\n\
     (template_declaration (struct_specifier name: (type_identifier) @export body: (_)))\n\
     (template_declaration \
-        (function_definition declarator: (function_declarator declarator: (identifier) @export)))])";
+        (function_definition (storage_class_specifier)* @storage \
+            declarator: (function_declarator declarator: (identifier) @export)))])";
 
 fn build_export_query(lang: LangId) -> Option<Arc<tree_sitter::Query>> {
     let cpp_exports = format!("{C_EXPORTS}\n{CPP_EXPORTS}");

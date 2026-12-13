@@ -165,8 +165,9 @@ the rows per grade, before any filter.
   parameter or field whose declared type is a typedef name or a `struct` or `union` tag of the
   file, nested access included; a cast or a call as the left side stays unresolved. Both branches of
   `#if` and `#ifdef` bind. A prototype binds nothing, a macro body is opaque, and a name declared in
-  a header is not found: a quoted `#include` is a file edge of the import graph (a system include
-  is not), and the file's non-`static` file-scope names are its exports.
+  a header is not found: a quoted `#include` is recorded as a module-only import (a system include
+  is not), no file edge is resolved from it yet, and the file's non-`static` file-scope names are
+  its exports.
 - **Protocol Buffers.** With the `code-intel-proto` feature (part of `code-intel` and `full`),
   `protox-parse` reads each `.proto` file and basemind binds type names by protoc's rules: field
   types, rpc input and output types, extension extendees, map value types and the extension names of
@@ -214,9 +215,9 @@ the rows per grade, before any filter.
   inherited from a base is not found, so such a use stays unresolved rather than binding to an unrelated
   name. Not modelled: overload resolution (an overload set binds as a whole), argument-dependent lookup,
   `using` declarations and directives, namespace aliases, `namespace a::b {}`, a namespace reopened in
-  the same file, member initializers, `this`, `auto` and `C<T>::` members. A quoted `#include` is a file
-  edge of the import graph, and the file's non-`static` file-scope names, classes and namespaces are
-  its exports.
+  the same file, member initializers, `this`, `auto` and `C<T>::` members. A quoted `#include` is recorded
+  as a module-only import (no file edge is resolved from it yet), and the file's non-`static`
+  file-scope names, classes and namespaces are its exports.
 - **Starlark.** In `.bzl`, `BUILD`, `BUILD.bazel`, `WORKSPACE` and `.star` files the parser of
   the reference Rust implementation (`starlark_syntax`, feature `code-intel-starlark`) binds names
   by Starlark's scoping rules: the module, each `def` (its parameters and every name assigned

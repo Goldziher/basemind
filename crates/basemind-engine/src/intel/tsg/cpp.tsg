@@ -78,6 +78,7 @@ inherit .out
 inherit .members
 inherit .labels
 inherit .outer
+inherit .root
 
 ;;;;;;;;;;;;;;;;;;;;
 ;; Scopes and chains
@@ -88,6 +89,8 @@ inherit .outer
   node @file.members
   node @file.labels
   node @file.outer
+  node @file.root
+  edge @file.root -> @file.members
   edge @file.scope -> @file.out
 }
 
@@ -114,6 +117,13 @@ inherit .outer
   node @fn.labels
 }
 
+; A range-`for` has `.base`, the scope around its loop variable: the range expression is looked up
+; there, so it does not see the variable it initializes.
+(for_range_loop) @loop {
+  node @loop.base
+  edge @loop.scope -> @loop.base
+}
+
 ; Each inner scope sees the scope it is written in. A scope that is a statement of a compound
 ; statement reaches the statements before it through its `.out` instead.
 (_
@@ -130,7 +140,11 @@ inherit .outer
     (template_declaration)
   ] @inner) @parent {
   if (not (eq (node-type @parent) "compound_statement")) {
-    edge @inner.scope -> @parent.scope
+    if (eq (node-type @inner) "for_range_loop") {
+      edge @inner.base -> @parent.scope
+    } else {
+      edge @inner.scope -> @parent.scope
+    }
   }
 }
 
@@ -154,7 +168,11 @@ inherit .outer
               (eq (node-type @stmt) "switch_statement"))) {
     node @stmt.scope
   }
-  edge @stmt.scope -> @stmt.out
+  if (eq (node-type @stmt) "for_range_loop") {
+    edge @stmt.base -> @stmt.out
+  } else {
+    edge @stmt.scope -> @stmt.out
+  }
 }
 
 (compound_statement . (_) @first) @owner {
@@ -176,8 +194,8 @@ inherit .outer
 
 (for_range_loop initializer: (init_statement (declaration) @init)) @holder {
   node @init.out
-  edge @holder.scope -> @init.out
-  attr (@holder.scope -> @init.out) precedence = 1
+  edge @holder.base -> @init.out
+  attr (@holder.base -> @init.out) precedence = 1
 }
 
 [
@@ -679,8 +697,25 @@ inherit .outer
 [
   (init_declarator value: (identifier) @name)
   (enumerator value: (identifier) @name)
-  (for_range_loop right: (identifier) @name)
   (optional_parameter_declaration default_value: (identifier) @name)
+] {
+  node @name.ref
+  attr (@name.ref) node_reference = @name
+  edge @name.ref -> @name.scope
+}
+
+; The range expression of a range-`for` is looked up outside the loop variable's scope.
+(for_range_loop right: (identifier) @name) @loop {
+  node @name.ref
+  attr (@name.ref) node_reference = @name
+  edge @name.ref -> @loop.base
+}
+
+; An array bound and the initializer of a declaration in a condition, `if (int x = n)`, are
+; references of the scope they are written in.
+[
+  (array_declarator size: (identifier) @name)
+  (declaration value: (identifier) @name)
 ] {
   node @name.ref
   attr (@name.ref) node_reference = @name
@@ -757,6 +792,14 @@ inherit .outer
   }
 }
 
+; A leading `::` looks the name up in the members of the file.
+(qualified_identifier !scope) @q {
+  node @q.global
+  attr (@q.global) pop_symbol = "::"
+  edge @q.colon -> @q.global
+  edge @q.global -> @q.root
+}
+
 ; The qualifier of an inner name is looked up behind the `::` of the outer one.
 (qualified_identifier name: (qualified_identifier) @inner) @outer {
   edge @inner.ctx -> @outer.colon
@@ -829,7 +872,16 @@ inherit .outer
   edge @forward.ref -> @inner.ref
 }
 
-(field_expression
-  argument: (_) @operand) @selector {
+; An operand without a `.ref` (`this`, a call, a cast) leaves the member unresolved.
+[
+  (field_expression argument: [(identifier) (field_expression)] @operand) @selector
+  (field_expression
+    argument: (subscript_expression argument: [(identifier) (field_expression)]) @operand) @selector
+  (field_expression
+    argument: (pointer_expression argument: [(identifier) (field_expression)]) @operand) @selector
+  (field_expression
+    argument: (parenthesized_expression
+      (pointer_expression argument: [(identifier) (field_expression)])) @operand) @selector
+] {
   edge @selector.dot -> @operand.ref
 }

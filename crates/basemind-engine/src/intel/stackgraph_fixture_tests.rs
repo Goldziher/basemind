@@ -612,7 +612,7 @@ fn c_fixtures_resolve_as_asserted() {
 
 #[test]
 fn cpp_fixtures_resolve_as_asserted() {
-    run_language("cpp", 6);
+    run_language("cpp", 7);
 }
 
 #[test]
