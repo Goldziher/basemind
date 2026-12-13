@@ -84,12 +84,20 @@ impl Indexer {
             _ if definition => false,
             Self::Python => name.len() > 4 && name.starts_with("__") && name.ends_with("__"),
             Self::Ruby => name == "initialize",
-            Self::Clang => name.starts_with("operator"),
+            Self::Clang => is_cpp_operator(name),
             Self::Dotnet => name.starts_with("op_") || name == "Item",
             Self::Dart => name == "call",
             Self::Java => java_implicit(language, name),
         }
     }
+}
+
+/// A C++ operator-function name: `operator` followed by a symbol (`operator+`) or a space and a type
+/// (`operator bool`), never by an identifier character (`operators_count`).
+fn is_cpp_operator(name: &str) -> bool {
+    name.strip_prefix("operator")
+        .and_then(|rest| rest.chars().next())
+        .is_some_and(|c| !c.is_alphanumeric() && c != '_')
 }
 
 fn java_implicit(language: &str, name: &str) -> bool {
