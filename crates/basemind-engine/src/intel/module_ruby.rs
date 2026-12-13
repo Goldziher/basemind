@@ -6,6 +6,11 @@
 //! with `./` or `../` is relative even through `require`. Every candidate is recorded as a probe; a
 //! `require` that matches no repository file is a gem or the standard library, so it is external
 //! rather than unresolved.
+//!
+//! With the `code-intel-ruby` feature the module also holds Zeitwerk's constant-to-file mapping
+//! ([`autoload_candidates`]): `Foo::BarBaz` is `foo/bar_baz.rb` under an autoload root
+//! (`[code_intel] ruby_autoload_paths`), and the parent `foo.rb` holds a nested constant no file of
+//! its own defines. The Ruby cross-file join of [`crate::intel::resolver`] probes these candidates.
 
 use crate::extract::Import;
 use crate::index::keys::EdgeKinds;
@@ -95,6 +100,134 @@ fn ruby_candidates(base: &str) -> Vec<String> {
         candidates.push(format!("{base}.rb"));
     }
     candidates
+}
+
+/// The repo-relative files that may define `constant` (`Foo::BarBaz`), in the order they are
+/// probed: for the whole path and then for each shorter prefix of it (a constant nested in a file
+/// that Zeitwerk would not split out), every root in turn, each under the inflection Zeitwerk's
+/// default inflector and ActiveSupport's `underscore` give (`html_parser`) and the all-lowercase
+/// spelling an `inflect` acronym override produces (`htmlparser`).
+#[cfg(feature = "code-intel-ruby")]
+pub(crate) fn autoload_candidates(roots: &[String], constant: &str) -> Vec<String> {
+    let segments: Vec<&str> = constant.split("::").filter(|segment| !segment.is_empty()).collect();
+    let mut candidates: Vec<String> = Vec::new();
+    for length in (1..=segments.len()).rev() {
+        let prefix = &segments[..length];
+        let mut spellings = vec![prefix.iter().map(|segment| underscore(segment)).collect::<Vec<_>>().join("/")];
+        let lowered = prefix.iter().map(|segment| segment.to_ascii_lowercase()).collect::<Vec<_>>().join("/");
+        if !spellings.contains(&lowered) {
+            spellings.push(lowered);
+        }
+        for spelling in &spellings {
+            for root in roots {
+                let Some(base) = join_normalized(root, &format!("{spelling}.rb")) else {
+                    continue;
+                };
+                if !candidates.contains(&base) {
+                    candidates.push(base);
+                }
+            }
+        }
+    }
+    candidates
+}
+
+/// ActiveSupport's `underscore` of one constant segment: a word break before an uppercase letter
+/// that follows a lowercase letter or digit, and before the last capital of an acronym run that a
+/// lowercase letter follows (`HTMLParser` is `html_parser`, `OAuth2Client` is `o_auth2_client`).
+#[cfg(feature = "code-intel-ruby")]
+pub(crate) fn underscore(segment: &str) -> String {
+    let chars: Vec<char> = segment.chars().collect();
+    let mut out = String::with_capacity(segment.len() + 4);
+    for (index, &current) in chars.iter().enumerate() {
+        if current.is_ascii_uppercase() {
+            let previous = index.checked_sub(1).map(|before| chars[before]);
+            let next = chars.get(index + 1).copied();
+            let breaks = match previous {
+                Some(before) if before.is_ascii_lowercase() || before.is_ascii_digit() => true,
+                Some(before) if before.is_ascii_uppercase() => next.is_some_and(|after| after.is_ascii_lowercase()),
+                _ => false,
+            };
+            if breaks {
+                out.push('_');
+            }
+            out.push(current.to_ascii_lowercase());
+        } else {
+            out.push(current);
+        }
+    }
+    out
+}
+
+#[cfg(all(test, feature = "code-intel-ruby"))]
+mod autoload_tests {
+    use super::*;
+
+    fn roots(paths: &[&str]) -> Vec<String> {
+        paths.iter().map(|path| (*path).to_string()).collect()
+    }
+
+    #[test]
+    fn underscore_follows_activesupport_including_acronyms() {
+        for (constant, file) in [
+            ("Invoice", "invoice"),
+            ("BarBaz", "bar_baz"),
+            ("HTMLParser", "html_parser"),
+            ("APIClient", "api_client"),
+            ("API", "api"),
+            ("OAuth2Client", "o_auth2_client"),
+            ("Base64Codec", "base64_codec"),
+            ("V2", "v2"),
+            ("XMLHTTPRequest", "xmlhttp_request"),
+            ("Already_Snake", "already_snake"),
+        ] {
+            assert_eq!(underscore(constant), file, "{constant}");
+        }
+    }
+
+    #[test]
+    fn a_nested_constant_maps_to_its_directory_path_under_every_root_in_order() {
+        let candidates = autoload_candidates(&roots(&["app/models", "lib"]), "Billing::InvoiceLine");
+        assert_eq!(
+            candidates,
+            [
+                "app/models/billing/invoice_line.rb",
+                "lib/billing/invoice_line.rb",
+                "app/models/billing/invoiceline.rb",
+                "lib/billing/invoiceline.rb",
+                "app/models/billing.rb",
+                "lib/billing.rb",
+            ]
+        );
+    }
+
+    #[test]
+    fn acronym_namespaces_keep_both_spellings() {
+        let candidates = autoload_candidates(&roots(&["lib"]), "::HTMLParser::Node");
+        assert_eq!(
+            candidates,
+            [
+                "lib/html_parser/node.rb",
+                "lib/htmlparser/node.rb",
+                "lib/html_parser.rb",
+                "lib/htmlparser.rb",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_trailing_slash_is_dropped_and_a_duplicate_candidate_is_kept_once() {
+        assert_eq!(
+            autoload_candidates(&roots(&["lib/", "lib"]), "Foo"),
+            ["lib/foo.rb"],
+            "a root spelled two ways probes one file"
+        );
+    }
+
+    #[test]
+    fn an_empty_constant_has_no_candidate() {
+        assert!(autoload_candidates(&roots(&["lib"]), "::").is_empty());
+    }
 }
 
 #[cfg(test)]

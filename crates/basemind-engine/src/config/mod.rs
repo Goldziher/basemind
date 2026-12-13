@@ -46,7 +46,7 @@ pub use secrets::{ApiKey, SecretString};
 pub use source::{ConfigSource, ProvenanceMap};
 pub use v1::{
     CodeIntelConfig, ConfigV1, DeprecatedSection, GraphqlConfig, LanguageConfig, LuaResolver, PhpResolver, ProtoResolver, PythonResolver,
-    SolidityResolver, StarlarkResolver, Visibility,
+    RubyResolver, SolidityResolver, StarlarkResolver, Visibility,
 };
 
 pub type Config = ConfigV1;
@@ -446,6 +446,29 @@ pub mod tests {
             parse_str("\"$schema\" = \"v1\"\n[code_intel]\nlua_resolver = \"luajit\"\n").is_err(),
             "an unknown engine is rejected"
         );
+    }
+
+    #[test]
+    fn code_intel_ruby_resolver_defaults_to_prism_and_parses_both_spellings() {
+        let default_cfg = parse_str("\"$schema\" = \"v1\"\n").unwrap();
+        assert_eq!(default_cfg.code_intel.ruby_resolver, RubyResolver::Prism);
+        let tree_sitter = parse_str("\"$schema\" = \"v1\"\n[code_intel]\nruby_resolver = \"tree-sitter\"\n")
+            .expect("[code_intel] ruby_resolver = \"tree-sitter\" is schema-accepted");
+        assert_eq!(tree_sitter.code_intel.ruby_resolver, RubyResolver::TreeSitter);
+        assert!(
+            parse_str("\"$schema\" = \"v1\"\n[code_intel]\nruby_resolver = \"trekr\"\n").is_err(),
+            "an unknown engine is rejected"
+        );
+    }
+
+    #[test]
+    fn code_intel_ruby_autoload_paths_default_to_the_rails_roots_and_can_be_replaced() {
+        let default_cfg = parse_str("\"$schema\" = \"v1\"\n").unwrap();
+        assert!(default_cfg.code_intel.ruby_autoload_paths.contains(&"app/models".to_string()));
+        assert!(default_cfg.code_intel.ruby_autoload_paths.contains(&"lib".to_string()));
+        let custom = parse_str("\"$schema\" = \"v1\"\n[code_intel]\nruby_autoload_paths = [\"src\"]\n")
+            .expect("[code_intel] ruby_autoload_paths is schema-accepted");
+        assert_eq!(custom.code_intel.ruby_autoload_paths, ["src"]);
     }
 
     #[test]

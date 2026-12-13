@@ -125,7 +125,12 @@ pub use crate::extract::SCHEMA_VER;
 ///   records its top-level declarations as exports and its `import` directives as imports, so cached
 ///   Solidity facts are recomputed.
 /// - 45: merge of the Slang Solidity binding graph (32 on its branch) with the epochs above.
-pub const RESOLVE_EPOCH: u16 = 45;
+/// - 46: Ruby files resolve through the `ruby-prism` resolver when the build has `code-intel-ruby`
+///   (`[code_intel] ruby_resolver`): locals bind through prism's scope depth, constants by lexical
+///   nesting, class, module and constant definitions are exports keyed by their fully qualified
+///   name, and calls to methods of the same class or its mixins bind to them; the blob records
+///   [`ResolveEngine::Prism`].
+pub const RESOLVE_EPOCH: u16 = 46;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -157,6 +162,8 @@ pub enum ResolveEngine {
     TyStackgraph,
     /// The EmmyLua analyzer (Lua).
     EmmyLua,
+    /// The `ruby-prism` parser with basemind's own scope and constant resolver (Ruby).
+    Prism,
     /// No engine produced facts for the file.
     None,
 }
@@ -213,6 +220,7 @@ impl ResolveEngine {
             Self::Ty => "ty",
             Self::TyStackgraph => "ty_stackgraph",
             Self::EmmyLua => "emmylua",
+            Self::Prism => "prism",
             Self::None => "none",
         }
     }

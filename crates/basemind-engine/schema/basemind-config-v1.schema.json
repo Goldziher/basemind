@@ -204,6 +204,19 @@
         "ruby_load_paths": [
           "lib"
         ],
+        "ruby_autoload_paths": [
+          "app/models",
+          "app/models/concerns",
+          "app/controllers",
+          "app/controllers/concerns",
+          "app/helpers",
+          "app/jobs",
+          "app/mailers",
+          "app/services",
+          "app/channels",
+          "app/validators",
+          "lib"
+        ],
         "graphql_resolver": true,
         "graphql": {
           "schema_roots": []
@@ -221,7 +234,8 @@
         "python_resolver": "stackgraph",
         "proto_resolver": "protox",
         "lua_resolver": "emmylua",
-        "solidity_resolver": "slang"
+        "solidity_resolver": "slang",
+        "ruby_resolver": "prism"
       }
     },
     "analysis": {
@@ -938,6 +952,26 @@
             "lib"
           ]
         },
+        "ruby_autoload_paths": {
+          "description": "The autoload roots Zeitwerk maps constants to files under, repo-relative. `Foo::BarBaz`\nresolves to `foo/bar_baz.rb` under each root in order, with acronym-aware inflection\n(`HTMLParser` is `html_parser.rb`); a constant matching no file there is a gem or the\nstandard library. Used by the Ruby cross-file join of `ruby_resolver = \"prism\"`. Defaults to\nthe Rails `app/*` roots and `lib`.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "app/models",
+            "app/models/concerns",
+            "app/controllers",
+            "app/controllers/concerns",
+            "app/helpers",
+            "app/jobs",
+            "app/mailers",
+            "app/services",
+            "app/channels",
+            "app/validators",
+            "lib"
+          ]
+        },
         "graphql_resolver": {
           "description": "Whether GraphQL schema and document references are resolved with `apollo-compiler`'s parser\n(feature `code-intel-graphql`): type uses link to their definitions and an operation's field\nselections to the schema fields they select. When `false`, GraphQL files keep their\ntree-sitter extraction only.",
           "type": "boolean",
@@ -1004,6 +1038,11 @@
           "description": "The engine that resolves references in Solidity files. `slang` (default) binds them through\nSlang's binding graph (`code-intel-solidity`), parsing each file under the version its\n`pragma solidity` names; a file Slang cannot parse, or a build without the feature, falls\nback to tree-sitter name matching. `tree-sitter` skips Slang. Inert while\n`precise_resolution` is `false`. Takes effect on the next scan.",
           "$ref": "#/$defs/SolidityResolver",
           "default": "slang"
+        },
+        "ruby_resolver": {
+          "description": "The engine that resolves Ruby references. `prism` (default) binds locals, constants by\nlexical nesting and calls to methods of the same class or its mixins through the `ruby-prism`\nparser (feature `code-intel-ruby`), and joins constants across files through\n`ruby_autoload_paths`; a file prism cannot parse falls back to tree-sitter `locals`.\n`tree-sitter` is `locals` only. Inert in a build without `code-intel-ruby` and while\n`precise_resolution` is `false`. Changing it recomputes the Ruby files on the next scan.",
+          "$ref": "#/$defs/RubyResolver",
+          "default": "prism"
         }
       },
       "additionalProperties": false
@@ -1283,6 +1322,21 @@
       "enum": [
         "slang",
         "tree-sitter"
+      ]
+    },
+    "RubyResolver": {
+      "description": "The engine behind Ruby reference resolution; see [`CodeIntelConfig::ruby_resolver`].",
+      "oneOf": [
+        {
+          "description": "The `ruby-prism` parser, with tree-sitter `locals` as the fallback for a file it cannot parse.",
+          "type": "string",
+          "const": "prism"
+        },
+        {
+          "description": "Tree-sitter `locals` scope binding only.",
+          "type": "string",
+          "const": "tree-sitter"
+        }
       ]
     },
     "AnalysisConfig": {

@@ -27,6 +27,12 @@ pub(crate) mod php_mago;
 /// PHP method calls bound to the methods of statically known classes (`php_resolver = "mago-typed"`).
 #[cfg(feature = "code-intel-php")]
 mod php_mago_members;
+/// Ruby references resolved by a basemind-owned resolver on the `ruby-prism` parser.
+#[cfg(feature = "code-intel-ruby")]
+pub(crate) mod ruby_prism;
+/// The syntax walk of the Ruby engine: locals, constants, definitions, ancestors and calls.
+#[cfg(feature = "code-intel-ruby")]
+mod ruby_prism_walk;
 /// Directory listings, source reads and declaration scans shared by the file-level resolvers.
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 pub(crate) mod module_decl;

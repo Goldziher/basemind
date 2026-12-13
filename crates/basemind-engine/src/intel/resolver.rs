@@ -113,6 +113,9 @@ pub enum SpecifierResolver {
     /// PHP fully-qualified names through PSR-4 and the namespace index. Feature `code-intel-php`.
     #[cfg(feature = "code-intel-php")]
     Php(php::PhpResolver),
+    /// Ruby constants through the Zeitwerk autoload roots. Feature `code-intel-ruby`.
+    #[cfg(feature = "code-intel-ruby")]
+    Ruby(ruby::RubyResolver),
 }
 
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
@@ -143,6 +146,8 @@ impl SpecifierResolver {
             "starlark" => Some(Self::Starlark(Default::default())),
             #[cfg(feature = "code-intel-php")]
             "php" => Some(Self::Php(php::PhpResolver::default().with_fs(Arc::clone(fs)))),
+            #[cfg(feature = "code-intel-ruby")]
+            "ruby" => Some(Self::Ruby(ruby::RubyResolver::configured().with_fs(Arc::clone(fs)))),
             _ => None,
         }
     }
@@ -185,6 +190,8 @@ impl SpecifierResolver {
             "python" | "java" | "starlark" => true,
             #[cfg(feature = "code-intel-php")]
             "php" => true,
+            #[cfg(feature = "code-intel-ruby")]
+            "ruby" => true,
             _ => false,
         }
     }
@@ -201,6 +208,8 @@ impl SpecifierResolver {
             Self::Python(_) | Self::Java(_) | Self::Starlark(_) => {}
             #[cfg(feature = "code-intel-php")]
             Self::Php(_) => {}
+            #[cfg(feature = "code-intel-ruby")]
+            Self::Ruby(_) => {}
         }
     }
 
@@ -229,6 +238,8 @@ impl SpecifierResolver {
             Self::Starlark(resolver) => resolver.resolve(importer_rel, import, probes),
             #[cfg(feature = "code-intel-php")]
             Self::Php(resolver) => resolver.resolve(root, importer_rel, import, probes),
+            #[cfg(feature = "code-intel-ruby")]
+            Self::Ruby(resolver) => resolver.resolve(root, importer_rel, import, probes),
         }
     }
 
@@ -271,6 +282,8 @@ impl SpecifierResolver {
             Self::Python(_) | Self::Java(_) | Self::Starlark(_) => None,
             #[cfg(feature = "code-intel-php")]
             Self::Php(_) => None,
+            #[cfg(feature = "code-intel-ruby")]
+            Self::Ruby(_) => None,
         }
     }
 }
@@ -673,6 +686,17 @@ pub(crate) mod python;
 #[cfg(feature = "code-intel-php")]
 #[path = "resolver_php.rs"]
 pub(crate) mod php;
+
+#[cfg(feature = "code-intel-ruby")]
+#[path = "resolver_ruby.rs"]
+pub(crate) mod ruby;
+
+/// Set the repo-relative roots Ruby constants are autoloaded from (`[code_intel] ruby_autoload_paths`).
+/// Call before a stitch builds its resolvers.
+#[cfg(feature = "code-intel-ruby")]
+pub(crate) fn configure_ruby_autoload_paths(paths: &[String]) {
+    ruby::configure(paths);
+}
 
 #[cfg(all(test, feature = "code-intel-stack"))]
 #[path = "resolver_python_tests.rs"]
