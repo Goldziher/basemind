@@ -115,3 +115,18 @@ fn c_quoted_includes_are_module_only_imports_and_system_includes_are_not_imports
     };
     assert_eq!(imports, vec![module_only("a.h", 10), module_only("dir/b.h", 44)]);
 }
+
+#[test]
+fn kotlin_imports_bind_the_last_segment_or_the_alias_and_a_wildcard_binds_nothing() {
+    let src = "import a.b.Foo\nimport a.b.c.Bar as Baz\nimport a.b.*\nclass C\n";
+    let Some(imports) = imports_of("kotlin", src) else {
+        return;
+    };
+    assert_eq!(
+        imports,
+        vec![
+            edge("Foo", "a.b.Foo", Some("Foo"), 11),
+            edge("Baz", "a.b.c.Bar", Some("Bar"), 35)
+        ]
+    );
+}

@@ -107,3 +107,26 @@ int shown() { return 2; }\nint prototype(int);\nclass Forward;\n";
         ["Box", "Color", "Id", "Point", "Widget", "prototype", "shown", "twice", "util"]
     );
 }
+
+#[test]
+fn kotlin_top_level_names_without_private_are_exports() {
+    let src = "package demo\nprivate fun hidden() {}\nfun shown() {}\nclass Shown\nprivate class Hidden\n\
+object Single\ntypealias Names = List<String>\nconst val LIMIT = 1\nprivate val secret = 2\n\
+internal fun internalOne() {}\nfun Receiver.extension() {}\nclass Outer { fun member() {} }\n";
+    let Some(names) = export_names("kotlin", src) else {
+        return;
+    };
+    assert_eq!(
+        names,
+        [
+            "LIMIT",
+            "Names",
+            "Outer",
+            "Shown",
+            "Single",
+            "extension",
+            "internalOne",
+            "shown"
+        ]
+    );
+}

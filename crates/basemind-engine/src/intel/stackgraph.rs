@@ -1,6 +1,6 @@
 //! Stack-graph resolution engine (feature `code-intel-stack`).
 //!
-//! Turns a Python, Java, Bash, C#, HCL, Terraform, Go, C, C++, Rust, Starlark or Protocol Buffers file into precise intra-file `FileResolvedRefs` by executing the
+//! Turns a Python, Java, Bash, C#, HCL, Terraform, Go, C, C++, Rust, Kotlin, Starlark or Protocol Buffers file into precise intra-file `FileResolvedRefs` by executing the
 //! vendored `.tsg` name-binding rules against the file's tree-sitter parse tree, building a
 //! per-file `StackGraph`, and running the `ForwardPartialPathStitcher` to resolve every
 //! reference node to the definition node(s) it binds to *within the same file*.
@@ -83,13 +83,15 @@ const C_TSG: &str = include_str!("tsg/c.tsg");
 /// The C++ name-binding rules, an extension of the C rules. `#include` imports and file-scope
 /// exports are the extractor's.
 const CPP_TSG: &str = include_str!("tsg/cpp.tsg");
+/// The Kotlin name-binding rules. Imports and top-level exports are the extractor's.
+const KOTLIN_TSG: &str = include_str!("tsg/kotlin.tsg");
 /// The Starlark name-binding rules. `load()` imports are the extractor's, not this ruleset's.
 const STARLARK_TSG: &str = include_str!("tsg/starlark.tsg");
 /// The Protocol Buffers name-binding rules. `import` statements are the file-import graph's.
 const PROTO_TSG: &str = include_str!("tsg/proto.tsg");
 
 /// The languages this engine has a `.tsg` ruleset for.
-const TSG_LANGS: [&str; 11] = [
+const TSG_LANGS: [&str; 12] = [
     "python",
     "java",
     "bash",
@@ -100,6 +102,7 @@ const TSG_LANGS: [&str; 11] = [
     "rust",
     "c",
     "cpp",
+    "kotlin",
     "starlark",
     "proto",
 ];
@@ -161,6 +164,7 @@ fn tsg_source(lang: LangId) -> Option<String> {
         "rust" => Some(normalize_newlines(RUST_TSG)),
         "c" => Some(normalize_newlines(C_TSG)),
         "cpp" => Some(normalize_newlines(CPP_TSG)),
+        "kotlin" => Some(normalize_newlines(KOTLIN_TSG)),
         "starlark" => Some(normalize_newlines(STARLARK_TSG)),
         "proto" => Some(normalize_newlines(PROTO_TSG)),
         _ => None,
@@ -669,7 +673,7 @@ fn extract_exports(lang: LangId, source: &[u8], root: tree_sitter::Node<'_>, out
         let Some(node) = m.captures().iter().find(|c| c.index == export_idx).map(|c| c.node) else {
             continue;
         };
-        if is_static(m.captures(), storage_idx, source) {
+        if is_file_private(m.captures(), storage_idx, source) {
             continue;
         }
         let Ok(name) = node.utf8_text(source) else { continue };
@@ -680,14 +684,15 @@ fn extract_exports(lang: LangId, source: &[u8], root: tree_sitter::Node<'_>, out
     }
 }
 
-/// True when a match of an export query carries a `static` storage-class specifier: a name only
-/// this file can see, which no other file imports. `storage_idx` is the query's `@storage` capture.
-fn is_static(captures: &[tree_sitter::QueryCapture<'_>], storage_idx: Option<u32>, source: &[u8]) -> bool {
+/// True when a match of an export query carries a `static` storage-class specifier (C) or a
+/// `private` visibility modifier (Kotlin): a name only this file can see, which no other file
+/// imports. `storage_idx` is the query's `@storage` capture.
+fn is_file_private(captures: &[tree_sitter::QueryCapture<'_>], storage_idx: Option<u32>, source: &[u8]) -> bool {
     storage_idx.is_some_and(|idx| {
         captures
             .iter()
             .filter(|capture| capture.index == idx)
-            .any(|capture| capture.node.utf8_text(source) == Ok("static"))
+            .any(|capture| matches!(capture.node.utf8_text(source), Ok("static" | "private")))
     })
 }
 
@@ -755,6 +760,11 @@ fn import_query(lang: LangId) -> Option<Arc<tree_sitter::Query>> {
     IMPORT_QUERIES.get_or_init(lang, || build_import_query(lang))
 }
 
+/// A Kotlin import binds the last segment of its path, or its alias; a wildcard import binds nothing.
+const KOTLIN_IMPORTS: &str = "\
+(import_header (identifier (simple_identifier) @local @imported .) @module .)\n\
+(import_header (identifier (simple_identifier) @imported .) @module (import_alias (type_identifier) @local))";
+
 fn build_import_query(lang: LangId) -> Option<Arc<tree_sitter::Query>> {
     let src = match lang {
         "python" => {
@@ -766,6 +776,7 @@ fn build_import_query(lang: LangId) -> Option<Arc<tree_sitter::Query>> {
         }
         "java" => "(import_declaration (scoped_identifier name: (identifier) @local @imported) @module)",
         "c" | "cpp" => "(preproc_include path: (string_literal (string_content) @module))",
+        "kotlin" => KOTLIN_IMPORTS,
         _ => return None,
     };
     let ts_language = crate::lang::language(lang).ok()?;
@@ -826,6 +837,16 @@ const CPP_EXPORTS: &str = "\
     (template_declaration \
         (function_definition (storage_class_specifier)* @storage \
             declarator: (function_declarator declarator: (identifier) @export)))])";
+/// The names a Kotlin file declares at the top level that another file can use: classes, objects,
+/// functions, properties and type aliases without `private`. `@storage` collects the visibility
+/// modifiers, which `extract_exports` reads to leave a `private` name out.
+const KOTLIN_EXPORTS: &str = "\
+(source_file (class_declaration (modifiers (visibility_modifier) @storage)? (type_identifier) @export))\n\
+(source_file (object_declaration (modifiers (visibility_modifier) @storage)? (type_identifier) @export))\n\
+(source_file (type_alias (modifiers (visibility_modifier) @storage)? (type_identifier) @export))\n\
+(source_file (function_declaration (modifiers (visibility_modifier) @storage)? (simple_identifier) @export))\n\
+(source_file (property_declaration (modifiers (visibility_modifier) @storage)? \
+    (variable_declaration (simple_identifier) @export)))";
 
 fn build_export_query(lang: LangId) -> Option<Arc<tree_sitter::Query>> {
     let cpp_exports = format!("{C_EXPORTS}\n{CPP_EXPORTS}");
@@ -859,6 +880,7 @@ fn build_export_query(lang: LangId) -> Option<Arc<tree_sitter::Query>> {
         }
         "c" => C_EXPORTS,
         "cpp" => cpp_exports.as_str(),
+        "kotlin" => KOTLIN_EXPORTS,
         _ => return None,
     };
     let ts_language = crate::lang::language(lang).ok()?;

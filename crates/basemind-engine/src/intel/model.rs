@@ -108,7 +108,9 @@ pub use crate::extract::SCHEMA_VER;
 /// - 39: merge of the PHP typed tier (28 on its branch) with the epochs above.
 /// - 40: C++ files resolve through stack-graph rules instead of the `locals` query, and record their
 ///   quoted `#include`s as [`ImportEdge::module_only`] imports and their file-scope names as exports.
-pub const RESOLVE_EPOCH: u16 = 40;
+/// - 41: Kotlin files resolve through stack-graph rules instead of `locals`, and record their imports
+///   and their non-`private` top-level names as exports.
+pub const RESOLVE_EPOCH: u16 = 41;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

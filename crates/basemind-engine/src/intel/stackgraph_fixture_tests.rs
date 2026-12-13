@@ -616,6 +616,11 @@ fn cpp_fixtures_resolve_as_asserted() {
 }
 
 #[test]
+fn kotlin_fixtures_resolve_as_asserted() {
+    run_language("kotlin", 5);
+}
+
+#[test]
 fn starlark_fixtures_resolve_as_asserted() {
     run_language("starlark", 12);
 }
