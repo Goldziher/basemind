@@ -149,7 +149,11 @@ impl GraphqlSchemas {
         files.sort_unstable();
         let analysis = read_sources(probe, &files).map(|sources| Arc::new(Analysis::build(sources)));
         if analysis.is_none() {
-            tracing::warn!(root = root_dir, files = files.len(), "graphql: schema root over its bounds — not resolved");
+            tracing::warn!(
+                root = root_dir,
+                files = files.len(),
+                "graphql: schema root over its bounds — not resolved"
+            );
         }
         Root { dirs, files, analysis }
     }
@@ -207,10 +211,7 @@ fn infer_root(dir: &str, listing: &mut dyn FnMut(&str) -> Arc<Vec<Entry>>) -> St
     let markers: [fn(&str) -> bool; 2] = [is_config_marker, is_schema_file];
     for marker in markers {
         for ancestor in &ancestors {
-            if listing(ancestor)
-                .iter()
-                .any(|entry| !entry.dir && marker(&entry.name))
-            {
+            if listing(ancestor).iter().any(|entry| !entry.dir && marker(&entry.name)) {
                 return (*ancestor).to_string();
             }
         }

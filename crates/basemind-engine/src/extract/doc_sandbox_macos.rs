@@ -81,7 +81,10 @@ mod tests {
         let mut status = 0;
         // SAFETY: `status` is a valid out-parameter and `pid` is this test's child.
         assert_eq!(unsafe { libc::waitpid(pid, &mut status, 0) }, pid);
-        assert!(libc::WIFEXITED(status), "the probe child did not exit normally ({status})");
+        assert!(
+            libc::WIFEXITED(status),
+            "the probe child did not exit normally ({status})"
+        );
         libc::WEXITSTATUS(status)
     }
 

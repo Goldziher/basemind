@@ -117,9 +117,16 @@ pub fn run_stage(inputs: &StageInputs<'_>) -> StageOutcome {
     outcome
 }
 
-fn run_index(inputs: &StageInputs<'_>, index: &ResolvedIndex, outcome: &mut StageOutcome) -> (IndexRun, Option<String>) {
+fn run_index(
+    inputs: &StageInputs<'_>,
+    index: &ResolvedIndex,
+    outcome: &mut StageOutcome,
+) -> (IndexRun, Option<String>) {
     if index.format != ExternalIndexFormat::Scip {
-        return (IndexRun::Skipped(format!("{} indexes are not ingested yet", index.format.as_str())), None);
+        return (
+            IndexRun::Skipped(format!("{} indexes are not ingested yet", index.format.as_str())),
+            None,
+        );
     }
     if let Some(warning) = index.status.warning(&index.rel) {
         tracing::warn!(index = %index.rel, "{warning}");

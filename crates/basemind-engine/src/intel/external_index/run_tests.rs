@@ -58,13 +58,22 @@ mod unix {
             Duration::from_secs(10),
         );
         let error = run_indexer(dir.path(), &cmd, &log).expect_err("failure");
-        assert!(matches!(&error, RunError::Failed { log: l, .. } if *l == log), "{error}");
+        assert!(
+            matches!(&error, RunError::Failed { log: l, .. } if *l == log),
+            "{error}"
+        );
     }
 
     #[test]
     fn a_run_that_writes_no_output_is_reported() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let cmd = command("true", &[], dir.path().join("index.scip"), 1024, Duration::from_secs(10));
+        let cmd = command(
+            "true",
+            &[],
+            dir.path().join("index.scip"),
+            1024,
+            Duration::from_secs(10),
+        );
         let error = run_indexer(dir.path(), &cmd, &dir.path().join("run.log")).expect_err("no output");
         assert!(matches!(error, RunError::NoOutput { .. }), "{error}");
     }

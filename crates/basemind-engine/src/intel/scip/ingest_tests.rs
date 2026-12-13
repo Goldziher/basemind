@@ -212,15 +212,25 @@ fn a_file_edited_after_indexing_loses_its_edges_and_nothing_points_into_it() {
     assert_eq!(report.stale["text_differs"], 1);
     assert_eq!(report.stale_paths, vec!["a.go".to_string()]);
     assert_eq!(report.languages["go"], LanguageCoverage { fresh: 1, stale: 1 });
-    assert!(emitted.iter().all(|(path, _)| path != "a.go"), "a stale document emits nothing");
-    assert!(edges_of(&emitted, "b.go").is_empty(), "no edge into a stale document's definitions");
+    assert!(
+        emitted.iter().all(|(path, _)| path != "a.go"),
+        "a stale document emits nothing"
+    );
+    assert!(
+        edges_of(&emitted, "b.go").is_empty(),
+        "no edge into a stale document's definitions"
+    );
 }
 
 #[test]
 fn a_stale_using_file_keeps_the_edges_of_its_fresh_neighbours() {
     let repo = two_files();
     let index = repo.index(&two_docs());
-    std::fs::write(repo.root.join("b.go"), "package b\n\n// moved\nfunc Bar() { a.Foo() }\n").expect("edit");
+    std::fs::write(
+        repo.root.join("b.go"),
+        "package b\n\n// moved\nfunc Bar() { a.Foo() }\n",
+    )
+    .expect("edit");
     let (_, emitted) = run(&repo, index);
     assert!(emitted.iter().all(|(path, _)| path != "b.go"));
     assert!(edges_of(&emitted, "a.go").is_empty());
@@ -291,7 +301,10 @@ fn an_index_whose_project_root_is_outside_the_repository_is_refused() {
     let other = tempfile::tempdir().expect("tempdir");
     let index = encode_index(Some(encode_metadata("scip-go", &file_uri(other.path()))), &two_docs());
     let (result, emitted) = run_with(&repo, index, &[], None);
-    assert!(matches!(result, Err(IngestError::Root(RootError::Outside { .. }))), "{result:?}");
+    assert!(
+        matches!(result, Err(IngestError::Root(RootError::Outside { .. }))),
+        "{result:?}"
+    );
     assert!(emitted.is_empty());
 }
 
@@ -300,7 +313,10 @@ fn an_index_without_a_known_tool_is_refused() {
     let repo = two_files();
     let index = encode_index(Some(encode_metadata("", &file_uri(&repo.root))), &two_docs());
     let (result, _) = run_with(&repo, index, &[], None);
-    assert!(matches!(result, Err(IngestError::Read(ReadError::UnknownTool))), "{result:?}");
+    assert!(
+        matches!(result, Err(IngestError::Read(ReadError::UnknownTool))),
+        "{result:?}"
+    );
 }
 
 #[test]
@@ -339,5 +355,8 @@ fn an_oversized_index_is_a_read_error_not_a_partial_ingest() {
         deadline: None,
     };
     let result = ingest(&open, &options, &repo, &mut |_| {});
-    assert!(matches!(result, Err(IngestError::Read(ReadError::IndexTooLarge(16)))), "{result:?}");
+    assert!(
+        matches!(result, Err(IngestError::Read(ReadError::IndexTooLarge(16)))),
+        "{result:?}"
+    );
 }

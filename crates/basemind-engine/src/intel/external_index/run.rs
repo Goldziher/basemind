@@ -68,10 +68,14 @@ pub enum RunError {
 /// Run `command` in `root`, logging to `log`. Returns the output's size in bytes.
 pub fn run_indexer(root: &Path, command: &IndexerCommand, log: &Path) -> Result<u64, RunError> {
     let open = || {
-        OpenOptions::new().create(true).append(true).open(log).map_err(|source| RunError::Log {
-            path: log.to_path_buf(),
-            source,
-        })
+        OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(log)
+            .map_err(|source| RunError::Log {
+                path: log.to_path_buf(),
+                source,
+            })
     };
     let (stdout, stderr) = (open()?, open()?);
     let mut child = Command::new(&command.program)
@@ -119,7 +123,9 @@ pub fn run_indexer(root: &Path, command: &IndexerCommand, log: &Path) -> Result<
 }
 
 fn check_output(command: &IndexerCommand) -> Result<u64, RunError> {
-    let meta = std::fs::symlink_metadata(&command.output).ok().filter(std::fs::Metadata::is_file);
+    let meta = std::fs::symlink_metadata(&command.output)
+        .ok()
+        .filter(std::fs::Metadata::is_file);
     let Some(meta) = meta else {
         return Err(RunError::NoOutput {
             program: command.program.clone(),

@@ -650,7 +650,9 @@ pub(crate) fn extract(path: &Path, mime_type: Option<&str>, config: &DocConfig) 
         Ok(request) => request,
         Err(error) => {
             pool.checkin(worker);
-            return Err(ExtractError::Document(format!("encode the extraction request: {error}")));
+            return Err(ExtractError::Document(format!(
+                "encode the extraction request: {error}"
+            )));
         }
     };
     let answer = match worker.call(&request, answer_limit(config)) {

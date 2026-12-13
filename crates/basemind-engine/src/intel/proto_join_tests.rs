@@ -94,8 +94,8 @@ fn only_an_import_public_statement_is_public() {
 }
 
 mod scan {
-    use crate::index::view::IndexView;
     use crate::config::ConfigV1;
+    use crate::index::view::IndexView;
     use crate::path::RelPath;
     use crate::scanner::{EmbedMode, ScanSource, scan};
     use crate::store::{Store, VIEW_WORKING};
@@ -155,14 +155,21 @@ mod scan {
         scan_repo(root, &mut store);
 
         let invoice = "acme/v1/invoice.proto";
-        let money = Some(("common/money.proto".to_string(), offset(MONEY, "message Money", "Money")));
+        let money = Some((
+            "common/money.proto".to_string(),
+            offset(MONEY, "message Money", "Money"),
+        ));
         for anchor in [
             "common.Money total",
             ".common.Money absolute",
             "common.Money> by_currency",
             "Pay(common.Money)",
         ] {
-            assert_eq!(definition(&store, invoice, offset(INVOICE, anchor, "Money")), money, "{anchor}");
+            assert_eq!(
+                definition(&store, invoice, offset(INVOICE, anchor, "Money")),
+                money,
+                "{anchor}"
+            );
         }
         assert_eq!(
             definition(&store, invoice, offset(INVOICE, "common.Money.Unit unit", "Unit")),
@@ -173,7 +180,11 @@ mod scan {
             "acme/v1/receipt.proto".to_string(),
             offset(RECEIPT, "message Receipt", "Receipt"),
         ));
-        assert_eq!(definition(&store, invoice, receipt_use), receipt_def, "through import public");
+        assert_eq!(
+            definition(&store, invoice, receipt_use),
+            receipt_def,
+            "through import public"
+        );
         assert_eq!(
             definition(&store, invoice, offset(INVOICE, "Status status", "Status")),
             None,

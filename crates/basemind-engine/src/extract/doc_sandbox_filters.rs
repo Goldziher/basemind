@@ -91,7 +91,9 @@ fn sbpl_string(path: &Path) -> Option<String> {
 /// Later rules win in Seatbelt, which is why the allows come last. A path that cannot be quoted is
 /// an error rather than a silently narrower profile.
 pub(crate) fn seatbelt_profile(policy: &SandboxPolicy) -> Result<String, String> {
-    let quote = |path: &Path| sbpl_string(path).ok_or_else(|| format!("{} cannot be written in a sandbox profile", path.display()));
+    let quote = |path: &Path| {
+        sbpl_string(path).ok_or_else(|| format!("{} cannot be written in a sandbox profile", path.display()))
+    };
     let mut lines = vec!["(version 1)".to_string(), "(allow default)".to_string()];
     if policy.deny_network {
         lines.push("(deny network*)".to_string());
@@ -155,9 +157,18 @@ mod tests {
         seccomp_program(
             ARCH,
             &[
-                SeccompRule::Deny { nr: SOCKET, errno: EPERM },
-                SeccompRule::Deny { nr: EXECVE, errno: EPERM },
-                SeccompRule::DenyProcessClone { nr: CLONE, errno: EPERM },
+                SeccompRule::Deny {
+                    nr: SOCKET,
+                    errno: EPERM,
+                },
+                SeccompRule::Deny {
+                    nr: EXECVE,
+                    errno: EPERM,
+                },
+                SeccompRule::DenyProcessClone {
+                    nr: CLONE,
+                    errno: EPERM,
+                },
             ],
         )
     }
@@ -188,8 +199,14 @@ mod tests {
         seccomp_program(
             ARCH,
             &[
-                SeccompRule::DenyProcessClone { nr: CLONE, errno: EPERM },
-                SeccompRule::Deny { nr: SOCKET, errno: EPERM },
+                SeccompRule::DenyProcessClone {
+                    nr: CLONE,
+                    errno: EPERM,
+                },
+                SeccompRule::Deny {
+                    nr: SOCKET,
+                    errno: EPERM,
+                },
             ],
         )
     }
@@ -214,12 +231,23 @@ mod tests {
     fn the_profile_denies_before_it_allows() {
         let profile = seatbelt_profile(&policy()).expect("profile");
         let position = |needle: &str| profile.find(needle).unwrap_or_else(|| panic!("{needle} in\n{profile}"));
-        for denial in ["(deny network*)", "(deny process-fork)", "(deny process-exec*)", "(deny file-write*)"] {
+        for denial in [
+            "(deny network*)",
+            "(deny process-fork)",
+            "(deny process-exec*)",
+            "(deny file-write*)",
+        ] {
             assert!(position(denial) < position("(allow file-write*"), "{denial}");
         }
-        assert!(position("(deny file-read* (subpath \"/Users\"))") < position("(allow file-read* (subpath \"/Users/me/.cargo/bin\"))"));
+        assert!(
+            position("(deny file-read* (subpath \"/Users\"))")
+                < position("(allow file-read* (subpath \"/Users/me/.cargo/bin\"))")
+        );
         assert!(profile.contains("(allow file-write* (subpath \"/private/var/folders/x/scratch\"))"));
-        assert!(!profile.contains("(allow file-write* (subpath \"/Users"), "the extra read root is not writable");
+        assert!(
+            !profile.contains("(allow file-write* (subpath \"/Users"),
+            "the extra read root is not writable"
+        );
     }
 
     #[test]

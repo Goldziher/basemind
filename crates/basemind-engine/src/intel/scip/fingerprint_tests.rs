@@ -37,12 +37,18 @@ fn a_size_or_content_change_at_either_end_changes_the_key() {
     let mut head_changed = big.clone();
     head_changed[0] = 8;
     write(&path, &head_changed);
-    assert_ne!(IndexFingerprint::of(&path, 1).expect("fingerprint").edge_digest, before.edge_digest);
+    assert_ne!(
+        IndexFingerprint::of(&path, 1).expect("fingerprint").edge_digest,
+        before.edge_digest
+    );
 
     let mut tail_changed = big.clone();
     *tail_changed.last_mut().expect("byte") = 9;
     write(&path, &tail_changed);
-    assert_ne!(IndexFingerprint::of(&path, 1).expect("fingerprint").edge_digest, before.edge_digest);
+    assert_ne!(
+        IndexFingerprint::of(&path, 1).expect("fingerprint").edge_digest,
+        before.edge_digest
+    );
 
     write(&path, &big[..big.len() - 1]);
     assert_ne!(IndexFingerprint::of(&path, 1).expect("fingerprint").size, before.size);
@@ -58,7 +64,8 @@ fn a_change_in_the_unhashed_middle_is_caught_by_size_or_mtime_not_the_digest() {
     bytes[1_500_000] = 1;
     write(&path, &bytes);
     let file = File::options().write(true).open(&path).expect("open");
-    file.set_modified(SystemTime::now() + Duration::from_secs(5)).expect("mtime");
+    file.set_modified(SystemTime::now() + Duration::from_secs(5))
+        .expect("mtime");
     let after = IndexFingerprint::of(&path, 1).expect("fingerprint");
     assert_eq!(after.edge_digest, before.edge_digest);
     assert_ne!(after.key(), before.key());

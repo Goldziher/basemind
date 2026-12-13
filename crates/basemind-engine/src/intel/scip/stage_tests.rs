@@ -93,7 +93,9 @@ fn seed_engine_edge(fixture: &Fixture) {
         def_end: 3,
     }];
     let mut writer = index_db.writer();
-    writer.upsert_resolved_file(&RelPath::from("b.go"), &refs).expect("stage");
+    writer
+        .upsert_resolved_file(&RelPath::from("b.go"), &refs)
+        .expect("stage");
     writer.commit().expect("commit");
 }
 
@@ -105,7 +107,11 @@ fn with_the_default_configuration_the_stage_reads_nothing() {
     assert!(outcome.indexes.is_empty());
     assert!(outcome.reresolve.is_empty());
     assert!(outcome.committed);
-    assert_eq!(definition_of(&fixture, "b.go", 26), Some(("b.go".to_string(), 0)), "engine edge untouched");
+    assert_eq!(
+        definition_of(&fixture, "b.go", 26),
+        Some(("b.go".to_string(), 0)),
+        "engine edge untouched"
+    );
 }
 
 #[test]
@@ -146,7 +152,11 @@ fn a_file_edited_after_indexing_withdraws_the_edges_into_it_and_asks_for_the_eng
 
     std::fs::write(fixture.root.join("a.go"), "package a\n\n// moved\nfunc Foo() {}\n").expect("edit");
     let outcome = run(&fixture, &config(true));
-    assert_eq!(definition_of(&fixture, "b.go", 26), None, "no edge may point at the old span");
+    assert_eq!(
+        definition_of(&fixture, "b.go", 26),
+        None,
+        "no edge may point at the old span"
+    );
     assert_eq!(outcome.reresolve, vec!["b.go".to_string()]);
     let IndexRun::Ingested(report) = &outcome.indexes[0].run else {
         panic!("expected an ingest");
@@ -171,7 +181,11 @@ fn a_damaged_index_fails_that_index_only() {
     let fixture = fixture();
     std::fs::write(fixture.root.join("index.scip"), b"\x12\xff\xff\xff").expect("write");
     let outcome = run(&fixture, &config(true));
-    assert!(matches!(outcome.indexes[0].run, IndexRun::Failed(_)), "{:?}", outcome.indexes[0].run);
+    assert!(
+        matches!(outcome.indexes[0].run, IndexRun::Failed(_)),
+        "{:?}",
+        outcome.indexes[0].run
+    );
     assert!(outcome.committed);
 }
 
@@ -204,6 +218,12 @@ fn an_index_far_behind_head_is_reported_stale_and_still_used() {
         config: &config(true),
         commits_behind: &|head| (head == "abc").then_some(51),
     });
-    assert!(outcome.indexes[0].staleness_note.as_deref().expect("note").contains("51 commits behind"));
+    assert!(
+        outcome.indexes[0]
+            .staleness_note
+            .as_deref()
+            .expect("note")
+            .contains("51 commits behind")
+    );
     assert_eq!(definition_of(&fixture, "b.go", 26), Some(("a.go".to_string(), 16)));
 }

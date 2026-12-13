@@ -81,7 +81,8 @@ pub const OVERRIDE_LANGUAGES: &[LangId] = &[
 /// Languages with a hand-written override that is not pre-fetched: their grammar is downloaded on
 /// first use of a matching file, like any other pack grammar, so a first scan does not grow for
 /// users who never open them.
-pub const LAZY_OVERRIDE_LANGUAGES: &[LangId] = &["csharp", "kotlin", "lua", "php", "ruby", "scala", "solidity", "swift"];
+pub const LAZY_OVERRIDE_LANGUAGES: &[LangId] =
+    &["csharp", "kotlin", "lua", "php", "ruby", "scala", "solidity", "swift"];
 
 /// Back-compat alias used by `basemind lang install` and tests that pre-warm the cache.
 pub const SUPPORTED_LANGUAGES: &[LangId] = OVERRIDE_LANGUAGES;

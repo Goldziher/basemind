@@ -133,7 +133,11 @@ impl ExternalIndexesConfig {
                     position + 1
                 ));
             }
-            if entry.command.as_deref().is_some_and(|command| command.trim().is_empty()) {
+            if entry
+                .command
+                .as_deref()
+                .is_some_and(|command| command.trim().is_empty())
+            {
                 return Err(format!(
                     "[[code_intel.external_indexes.index]] #{}: command must not be empty",
                     position + 1

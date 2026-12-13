@@ -82,7 +82,13 @@ pub fn sanitize_repo_config(config: &mut ConfigV1, grants: Grants) {
 /// off. Set them with `BASEMIND_DOCUMENTS_ISOLATE`, `BASEMIND_DOCUMENT_WORKERS`,
 /// `BASEMIND_DOCUMENT_WORKER_MEMORY_MB`, `BASEMIND_DOCUMENT_WORKER_CPU_SECS`,
 /// `BASEMIND_DOCUMENT_WORKER_SANDBOX` or the user settings file.
-const OPERATOR_DOCUMENT_KEYS: &[&str] = &["isolate", "workers", "worker_memory_mb", "worker_cpu_secs", "worker_sandbox"];
+const OPERATOR_DOCUMENT_KEYS: &[&str] = &[
+    "isolate",
+    "workers",
+    "worker_memory_mb",
+    "worker_cpu_secs",
+    "worker_sandbox",
+];
 
 /// Drop the operator-only keys from the `[documents]` table of a repository config, warning once for
 /// each that was set.

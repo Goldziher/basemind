@@ -158,16 +158,14 @@ fn import_edges(root: &AstStmt, source: &[u8]) -> Vec<ImportEdge> {
         .into_iter()
         .flat_map(|load| {
             let specifier = load.module.node.clone();
-            load_bindings(load, source)
-                .into_iter()
-                .map(move |binding| ImportEdge {
-                    local: binding.local,
-                    specifier: specifier.clone(),
-                    imported: Some(binding.imported),
-                    is_type: false,
-                    local_start: binding.def.start,
-                    module_only: false,
-                })
+            load_bindings(load, source).into_iter().map(move |binding| ImportEdge {
+                local: binding.local,
+                specifier: specifier.clone(),
+                imported: Some(binding.imported),
+                is_type: false,
+                local_start: binding.def.start,
+                module_only: false,
+            })
         })
         .filter(|edge| !edge.specifier.is_empty() && !edge.local.is_empty())
         .collect()
@@ -448,10 +446,7 @@ impl Walker {
     }
 
     /// The defaults and annotations of parameters, evaluated in the enclosing scope.
-    fn parameter_exprs<'a>(
-        &mut self,
-        params: impl Iterator<Item = &'a ParameterP<AstNoPayload>>,
-    ) {
+    fn parameter_exprs<'a>(&mut self, params: impl Iterator<Item = &'a ParameterP<AstNoPayload>>) {
         for param in params {
             match param {
                 ParameterP::Normal(_, ty, default) => {
@@ -533,9 +528,7 @@ impl Walker {
                 }
             }
             ExprP::ListComprehension(element, first, clauses) => self.comprehension(&[&**element], first, clauses),
-            ExprP::DictComprehension(pair, first, clauses) => {
-                self.comprehension(&[&pair.0, &pair.1], first, clauses)
-            }
+            ExprP::DictComprehension(pair, first, clauses) => self.comprehension(&[&pair.0, &pair.1], first, clauses),
             ExprP::FString(fstring) => fstring.node.expressions.iter().for_each(|part| self.expr(part)),
         }
         self.depth -= 1;

@@ -17,8 +17,18 @@ fn classes(rows: &[DiffRow]) -> Vec<EdgeClass> {
 
 #[test]
 fn each_relation_between_two_edge_sets_has_its_class() {
-    let a = [edge(0, 1, 10, 11), edge(5, 6, 20, 21), edge(8, 9, 30, 31), edge(12, 13, 40, 41)];
-    let b = [edge(0, 1, 10, 11), edge(5, 6, 22, 23), edge(8, 9, 30, 35), edge(16, 17, 50, 51)];
+    let a = [
+        edge(0, 1, 10, 11),
+        edge(5, 6, 20, 21),
+        edge(8, 9, 30, 31),
+        edge(12, 13, 40, 41),
+    ];
+    let b = [
+        edge(0, 1, 10, 11),
+        edge(5, 6, 22, 23),
+        edge(8, 9, 30, 35),
+        edge(16, 17, 50, 51),
+    ];
     let rows = classify("m.py", &a, &b);
     assert_eq!(
         classes(&rows),

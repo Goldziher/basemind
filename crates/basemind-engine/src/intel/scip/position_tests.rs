@@ -42,7 +42,11 @@ fn a_position_past_the_line_or_the_file_is_refused() {
     assert_eq!(span(text, (0, 0, 3), PositionEncoding::Utf8), None);
     assert_eq!(span(text, (5, 0, 1), PositionEncoding::Utf8), None);
     assert_eq!(span(text, (0, 0, 2), PositionEncoding::Utf8), Some((0, 2)));
-    assert_eq!(span(text, (1, 0, 2), PositionEncoding::Utf8), Some((3, 5)), "the last line has no newline");
+    assert_eq!(
+        span(text, (1, 0, 2), PositionEncoding::Utf8),
+        Some((3, 5)),
+        "the last line has no newline"
+    );
 }
 
 #[test]
@@ -60,7 +64,10 @@ fn a_range_may_end_on_a_later_line() {
         end_line: 1,
         end_character: 1,
     };
-    assert_eq!(index.byte_span(text.as_bytes(), range, PositionEncoding::Utf8), Some((1, 4)));
+    assert_eq!(
+        index.byte_span(text.as_bytes(), range, PositionEncoding::Utf8),
+        Some((1, 4))
+    );
 }
 
 #[test]

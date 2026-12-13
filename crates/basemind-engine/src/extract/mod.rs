@@ -23,7 +23,10 @@ pub mod doc_record;
 #[cfg(feature = "documents")]
 pub(crate) mod doc_sandbox;
 #[cfg(feature = "documents")]
-#[allow(dead_code, reason = "each platform builds its sandbox from one half of these filters; tests cover both")]
+#[allow(
+    dead_code,
+    reason = "each platform builds its sandbox from one half of these filters; tests cover both"
+)]
 mod doc_sandbox_filters;
 #[cfg(all(feature = "documents", target_os = "linux"))]
 mod doc_sandbox_linux;
@@ -56,14 +59,16 @@ pub mod l1;
 pub mod l2;
 pub mod l3;
 pub mod locals;
-mod metrics;
 #[cfg(test)]
 mod lua_override_tests;
+mod metrics;
 #[cfg(test)]
 mod override_parity_tests;
 mod query_walk;
 mod rationale;
 mod rust_macro_items;
+#[cfg(test)]
+mod solidity_tests;
 #[cfg(feature = "sql-ast")]
 pub(crate) mod sql_ast;
 #[cfg(all(test, feature = "sql-ast"))]
@@ -76,8 +81,6 @@ mod starlark_header;
 pub mod symbol_id;
 #[cfg(test)]
 mod symbol_id_tests;
-#[cfg(test)]
-mod solidity_tests;
 #[cfg(test)]
 mod symbol_kinds_proto_tests;
 #[cfg(test)]

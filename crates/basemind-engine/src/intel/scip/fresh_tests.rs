@@ -11,15 +11,16 @@ const BAR: &str = "scip-go gomod m v1 a/Bar().";
 fn fixture() -> Doc {
     Doc::new(
         "a.go",
-        vec![
-            def(2, 5, 8, FOO),
-            def(3, 5, 8, BAR),
-            reference(3, 13, 16, FOO),
-        ],
+        vec![def(2, 5, 8, FOO), def(3, 5, 8, BAR), reference(3, 13, 16, FOO)],
     )
 }
 
-fn verdict_of(doc: &Doc, source: &str, source_modified: Option<SystemTime>, index_modified: Option<SystemTime>) -> Result<Basis, StaleReason> {
+fn verdict_of(
+    doc: &Doc,
+    source: &str,
+    source_modified: Option<SystemTime>,
+    index_modified: Option<SystemTime>,
+) -> Result<Basis, StaleReason> {
     let encoded = doc.encode();
     let document = parse_document(&encoded).expect("decode");
     let lines = LineIndex::new(source.as_bytes()).expect("lines");
@@ -47,18 +48,27 @@ fn without_text_matching_definitions_are_fresh_by_sample() {
 #[test]
 fn a_definition_that_moved_makes_the_document_stale() {
     let moved = format!("// header\n{SOURCE}");
-    assert_eq!(verdict_of(&fixture(), &moved, None, None), Err(StaleReason::SampleMismatch));
+    assert_eq!(
+        verdict_of(&fixture(), &moved, None, None),
+        Err(StaleReason::SampleMismatch)
+    );
 }
 
 #[test]
 fn a_renamed_definition_makes_the_document_stale() {
     let renamed = SOURCE.replace("Foo() {}", "Fox() {}");
-    assert_eq!(verdict_of(&fixture(), &renamed, None, None), Err(StaleReason::SampleMismatch));
+    assert_eq!(
+        verdict_of(&fixture(), &renamed, None, None),
+        Err(StaleReason::SampleMismatch)
+    );
 }
 
 #[test]
 fn a_definition_past_the_end_of_the_file_makes_the_document_stale() {
-    assert_eq!(verdict_of(&fixture(), "package a\n", None, None), Err(StaleReason::SampleMismatch));
+    assert_eq!(
+        verdict_of(&fixture(), "package a\n", None, None),
+        Err(StaleReason::SampleMismatch)
+    );
 }
 
 #[test]
@@ -69,7 +79,10 @@ fn a_file_newer_than_the_index_is_stale_without_text() {
         verdict_of(&fixture(), SOURCE, Some(newer), Some(index)),
         Err(StaleReason::SourceNewerThanIndex)
     );
-    assert_eq!(verdict_of(&fixture(), SOURCE, Some(index), Some(newer)), Ok(Basis::Sampled));
+    assert_eq!(
+        verdict_of(&fixture(), SOURCE, Some(index), Some(newer)),
+        Ok(Basis::Sampled)
+    );
 }
 
 #[test]
@@ -86,7 +99,10 @@ fn a_file_newer_than_the_index_is_fresh_when_the_recorded_text_equals_it() {
 fn locals_and_constructors_are_not_sampled_against_a_name() {
     let doc = Doc::new(
         "a.go",
-        vec![def(0, 0, 3, "local 1"), def(0, 0, 3, "scip-java maven g v1 Foo#`<init>`().")],
+        vec![
+            def(0, 0, 3, "local 1"),
+            def(0, 0, 3, "scip-java maven g v1 Foo#`<init>`()."),
+        ],
     );
     assert_eq!(verdict_of(&doc, "xyz\n", None, None), Ok(Basis::Sampled));
 }
@@ -123,7 +139,10 @@ fn many_definitions(wrong: usize) -> Doc {
 fn only_an_evenly_spaced_sample_of_the_definitions_is_verified() {
     let source = "x\n".repeat(200);
     // 200 definitions with a step of 7: index 1 is never sampled, index 7 is.
-    assert_eq!(verdict_of(&many_definitions(1), &source, None, None), Ok(Basis::Sampled));
+    assert_eq!(
+        verdict_of(&many_definitions(1), &source, None, None),
+        Ok(Basis::Sampled)
+    );
     assert_eq!(
         verdict_of(&many_definitions(7), &source, None, None),
         Err(StaleReason::SampleMismatch)
