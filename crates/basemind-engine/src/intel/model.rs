@@ -103,7 +103,10 @@ pub use crate::extract::SCHEMA_VER;
 /// - 36: merge of the Protocol Buffers `protox-parse` resolution (33 on its branch) with the epochs above.
 /// - 37: merge of the Starlark `starlark_syntax` resolution (21) with the epochs above.
 /// - 38: merge of the GraphQL schema-root resolution (33 on its branch) with the epochs above.
-pub const RESOLVE_EPOCH: u16 = 38;
+/// - 28: with `php_resolver = "mago-typed"`, PHP methods are exports keyed `Class::method`, and
+///   `$this->m()`, `new Foo()->m()`, `self::m()`, `static::m()` and `Foo::m()` bind to them.
+/// - 39: merge of the PHP typed tier (28 on its branch) with the epochs above.
+pub const RESOLVE_EPOCH: u16 = 39;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

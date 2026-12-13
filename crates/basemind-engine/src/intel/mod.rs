@@ -24,6 +24,9 @@ pub mod model;
 /// PHP names resolved by mago's names tier.
 #[cfg(feature = "code-intel-php")]
 pub(crate) mod php_mago;
+/// PHP method calls bound to the methods of statically known classes (`php_resolver = "mago-typed"`).
+#[cfg(feature = "code-intel-php")]
+mod php_mago_members;
 /// Directory listings, source reads and declaration scans shared by the file-level resolvers.
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 pub(crate) mod module_decl;

@@ -34,15 +34,23 @@ use mago_syntax::parser::parse_file_content;
 
 use crate::config::PhpResolver;
 use crate::intel::model::{DegradedReason, ExportEdge, FileResolvedRefs, ImportEdge, ResolveEngine, ResolvedEdge};
+use crate::intel::php_mago_members;
 
 /// The mago release the facts are computed with; part of the cache stamp so a bump recomputes them.
 const MAGO_VERSION: &str = "1.65.1";
 
 static MAGO_ENABLED: AtomicBool = AtomicBool::new(true);
+static TYPED_ENABLED: AtomicBool = AtomicBool::new(false);
 
 /// Select the engine that resolves PHP files for the rest of the process.
 pub fn configure(resolver: PhpResolver) {
-    MAGO_ENABLED.store(resolver == PhpResolver::Mago, Ordering::Relaxed);
+    MAGO_ENABLED.store(resolver != PhpResolver::TreeSitter, Ordering::Relaxed);
+    TYPED_ENABLED.store(resolver == PhpResolver::MagoTyped, Ordering::Relaxed);
+}
+
+/// Whether method calls on statically known classes are bound (`php_resolver = "mago-typed"`).
+fn typed() -> bool {
+    TYPED_ENABLED.load(Ordering::Relaxed)
 }
 
 /// Whether PHP files resolve through mago.
@@ -51,16 +59,17 @@ pub fn enabled() -> bool {
 }
 
 /// The cache stamp of the PHP engine: non-zero while mago resolves PHP, `0` otherwise, so switching
-/// the engine or bumping mago reads every cached PHP blob as a miss.
+/// the engine, its tier or bumping mago reads every cached PHP blob as a miss.
 pub fn stamp() -> u32 {
-    stamp_for(enabled())
+    stamp_for(enabled(), typed())
 }
 
-fn stamp_for(mago: bool) -> u32 {
+fn stamp_for(mago: bool, typed: bool) -> u32 {
     if !mago {
         return 0;
     }
-    let digest = crate::intel::resolver_io::digest(format!("mago-names {MAGO_VERSION}").as_bytes());
+    let tier = if typed { "mago-typed" } else { "mago-names" };
+    let digest = crate::intel::resolver_io::digest(format!("{tier} {MAGO_VERSION}").as_bytes());
     u32::from_be_bytes([digest[0], digest[1], digest[2], digest[3]]).max(1)
 }
 
@@ -73,14 +82,18 @@ struct Declaration {
 /// Resolve a PHP file's names. The error is why mago gave up on the file; the caller answers with
 /// the tree-sitter facts and records it.
 pub fn resolve(source: &[u8]) -> Result<FileResolvedRefs, DegradedReason> {
+    resolve_tier(source, typed())
+}
+
+fn resolve_tier(source: &[u8], typed: bool) -> Result<FileResolvedRefs, DegradedReason> {
     let src = std::str::from_utf8(source).map_err(|_| DegradedReason::NonUtf8)?;
     if crate::intel::stackgraph::skips_stackgraph(src) {
         return Err(DegradedReason::NodeCap);
     }
-    catch_unwind(AssertUnwindSafe(|| facts_of(source))).unwrap_or(Err(DegradedReason::Error))
+    catch_unwind(AssertUnwindSafe(|| facts_of(source, typed))).unwrap_or(Err(DegradedReason::Error))
 }
 
-fn facts_of(source: &[u8]) -> Result<FileResolvedRefs, DegradedReason> {
+fn facts_of(source: &[u8], typed: bool) -> Result<FileResolvedRefs, DegradedReason> {
     let arena = LocalArena::new();
     let program = parse_file_content(&arena, FileId::zero(), source);
     if program.has_errors() {
@@ -106,6 +119,11 @@ fn facts_of(source: &[u8]) -> Result<FileResolvedRefs, DegradedReason> {
             name_start: declaration.start,
         })
         .collect();
+    let members = if typed {
+        php_mago_members::scan(program, &names)
+    } else {
+        php_mago_members::Members::default()
+    };
     let declaration_starts: ahash::AHashSet<u32> = declarations.iter().map(|(_, d)| d.start).collect();
     let mut uses: Vec<(u32, u32, &[u8], bool)> = names
         .iter()
@@ -130,7 +148,47 @@ fn facts_of(source: &[u8]) -> Result<FileResolvedRefs, DegradedReason> {
             out.imports.push(import_of(start, global));
         }
     }
+    bind_members(&mut out, &members, &declared);
     Ok(out)
+}
+
+/// Add the methods the file declares as exports keyed `Class::method`, and bind each method call on
+/// a known class to its method: an intra edge when this file declares it, else an import of the
+/// class's file. A class this file declares without the method inherits it from elsewhere, which no
+/// name here locates, so that call is left to the name-based references.
+fn bind_members(
+    out: &mut FileResolvedRefs,
+    members: &php_mago_members::Members,
+    declared: &AHashMap<&[u8], &Declaration>,
+) {
+    let local: AHashMap<String, &php_mago_members::Site> =
+        members.methods.iter().map(|method| (method.key(), &method.site)).collect();
+    out.exports.extend(members.methods.iter().map(|method| ExportEdge {
+        name: method.key(),
+        name_start: method.site.start,
+    }));
+    for call in &members.calls {
+        let key = call.key();
+        if let Some(def) = local.get(&key) {
+            out.intra.push(ResolvedEdge {
+                use_start: call.site.start,
+                use_end: call.site.end,
+                def_start: def.start,
+                def_end: def.end,
+            });
+        } else if !declared.contains_key(call.class.as_bytes()) {
+            out.imports.push(ImportEdge {
+                local: call.name.clone(),
+                specifier: call.class.clone(),
+                imported: Some(key),
+                is_type: false,
+                local_start: call.site.start,
+                module_only: false,
+            });
+        }
+    }
+    out.intra.sort_by_key(|edge| edge.use_start);
+    out.imports.sort_by_key(|import| import.local_start);
 }
 
 /// The declarations and the `use` statements of `statements`, descending into namespace bodies.
@@ -210,11 +268,11 @@ fn global_fallback<'a>(source: &[u8], start: u32, end: u32, fqn: &'a [u8]) -> Op
     last.eq_ignore_ascii_case(written).then_some(last)
 }
 
-fn trim_root(fqn: &[u8]) -> &[u8] {
+pub(super) fn trim_root(fqn: &[u8]) -> &[u8] {
     fqn.strip_prefix(b"\\").unwrap_or(fqn)
 }
 
-fn lossy(bytes: &[u8]) -> String {
+pub(super) fn lossy(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 

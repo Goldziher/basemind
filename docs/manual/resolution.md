@@ -77,7 +77,15 @@ the rows per grade, before any filter.
   and class constants need types, which this tier does not infer, so `$obj->method()` stays
   name-matched, and so do facades and other `__callStatic` magic and names no root places (vendor
   packages not indexed). A file mago rejects, one over the size cap and a minified file keep the
-  tree-sitter facts and record `error` or `node_cap`. `[code_intel] php_resolver = "tree-sitter"`,
+  tree-sitter facts and record `error` or `node_cap`. `[code_intel] php_resolver = "mago-typed"`
+  adds the calls whose receiver names its class without inference: `$this->m()`, `self::m()`,
+  `static::m()`, `new Foo()->m()`, `(new Foo())->m()` and `Foo::m()`. A method is an export keyed
+  `Class::method` (the class fully qualified), and a call binds to the method of that class:
+  a `same_file` edge when the file declares it, else an `imported` edge through the class's
+  file. A receiver of any other shape (a variable, a property, a call result), `$this` in an
+  anonymous class, an inherited or trait method and a call whose case differs from the
+  declaration stay name-matched; this is a syntactic tier, not mago's type analyzer. The tier
+  reuses the guards of `mago` (size cap, parse errors, panics). `[code_intel] php_resolver = "tree-sitter"`,
   or `precise_resolution = false`, keeps the name-based references; changing it recomputes the PHP
   files on the next scan.
 - **Python imports and exports.** With `code-intel-python` (in `code-intel` and `full`), a file's
