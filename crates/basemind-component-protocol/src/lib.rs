@@ -61,8 +61,10 @@ pub use wire::{
 /// can serve as the core's backend rather than only a store behind it (ADR-0065). 8 adds
 /// [`Request::VectorLexical`] and [`Response::VectorLexed`]: the document store's BM25 lane, the
 /// last operation the trait has, so a helper backend produces identical rankings and not only
-/// identical rows (ADR-0065, #854).
-pub const PROTOCOL_VERSION: u16 = 8;
+/// identical rows (ADR-0065, #854). 9 adds the page range to [`ExtractedChunk`]: the paged
+/// formats' chunks carry the page they cover, so a helper's blob matches the built-in path's for
+/// PDF and Office documents (#855).
+pub const PROTOCOL_VERSION: u16 = 9;
 
 /// The Rust side of the contract: a component implements it, and the host reaches it through
 /// alef's `invoke_bytes` methods ([`sidecar::METHOD_DESCRIBE`], [`sidecar::METHOD_CALL`]).

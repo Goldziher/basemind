@@ -88,6 +88,8 @@ fn outcome(outcome: ExtractOutcome) -> DocumentOutcome {
                     line_start: chunk.line_start,
                     line_end: chunk.line_end,
                     section: chunk.section,
+                    page_start: chunk.page_start,
+                    page_end: chunk.page_end,
                 })
                 .collect(),
             keywords: document
@@ -145,6 +147,8 @@ mod tests {
                         line_start: Some(1),
                         line_end: Some(1),
                         section: Vec::new(),
+                        page_start: None,
+                        page_end: None,
                     }],
                     keywords: Vec::new(),
                     entities: Vec::new(),
@@ -167,6 +171,8 @@ mod tests {
                     line_start: Some(1),
                     line_end: Some(1),
                     section: Vec::new(),
+                    page_start: None,
+                    page_end: None,
                 }],
                 keywords: Vec::new(),
                 entities: Vec::new(),

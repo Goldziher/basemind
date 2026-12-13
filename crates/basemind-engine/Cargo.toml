@@ -126,6 +126,7 @@ code-intel-python = [
   "code-intel-stack",
   "dep:ruff_db",
   "dep:ruff_python_ast",
+  "dep:ruff_python_parser",
   "dep:salsa",
   "dep:salsa-macro-rules",
   "dep:salsa-macros",
@@ -137,13 +138,39 @@ code-intel-python = [
 # label join stays `module_starlark.rs`. Default and `code-intel-stack`-only builds omit it; `code-intel`
 # and `full` include it.
 code-intel-starlark = ["code-intel-stack", "dep:starlark_syntax"]
+# Protocol Buffers type references resolved across files by `protox-parse` and protoc's scoping rules
+# (`src/intel/proto_facts.rs`, `proto_join.rs`). The stack-graph rules stay the fallback for a file
+# `protox-parse` cannot parse, so the feature includes `code-intel-stack`.
+code-intel-proto = ["code-intel-stack", "dep:protox-parse", "dep:prost-types"]
+
+# PHP names resolved by mago's names tier (`src/intel/php_mago.rs`): every identifier gets its fully-qualified
+# name, joined across files through composer's PSR-4 roots. Tree-sitter extraction stays the fallback. Default
+# and `code-intel-stack`-only builds omit it; `code-intel` and `full` include it.
+code-intel-php = [
+  "code-intel-stack",
+  "dep:mago-allocator",
+  "dep:mago-database",
+  "dep:mago-names",
+  "dep:mago-span",
+  "dep:mago-syntax",
+]
 
 # Python names resolved by ty (`src/intel/python_hybrid.rs`): the `[code_intel] python_resolver` modes `hybrid`
 # and `ty`, with the engine seam and the merge policy. ty is linked by registering a `NameEngine`; the feature
 # carries no ty dependency of its own and is outside `code-intel` and `full` until the binary-size check passes.
 code-intel-ty = ["code-intel-stack"]
 
-code-intel = ["code-intel-js", "code-intel-stack", "code-intel-python", "code-intel-starlark"]
+code-intel = [
+  "code-intel-js",
+  "code-intel-stack",
+  "code-intel-python",
+  "code-intel-php",
+  "code-intel-proto",
+  "code-intel-starlark",
+]
+
+# SCIP index ingestion (`src/intel/scip`): the wire format is decoded by hand, so no dependency is added.
+code-intel-scip = []
 
 # SQL analysis with sqlparser beside the tree-sitter extraction (`src/extract/sql_ast.rs`): normalized
 # qualified relation names and the relations tree-sitter misses (`CREATE INDEX ON`, foreign keys,
@@ -179,6 +206,12 @@ libc = "0.2"
 # ~keep retag the heap off `VM_MEMORY_IOACCELERATOR`, and `mi_is_in_heap_region`, which proves the binary's allocator.
 libmimalloc-sys = { version = "0.1", features = ["extended"] }
 lru = "0.19.2"
+# ~keep The mago crates release together and share types: one version, pinned exactly (feature `code-intel-php`).
+mago-allocator = { version = "=1.65.1", optional = true }
+mago-database = { version = "=1.65.1", default-features = false, optional = true }
+mago-names = { version = "=1.65.1", optional = true }
+mago-span = { version = "=1.65.1", optional = true }
+mago-syntax = { version = "=1.65.1", optional = true }
 memchr = "2"
 notify = "9"
 nucleo-matcher = "0.3.1"
@@ -189,6 +222,8 @@ oxc_resolver = { version = "11.25.0", optional = true }
 oxc_semantic = { version = "0.161.0", optional = true }
 oxc_span = { version = "0.161.0", optional = true }
 oxc_syntax = { version = "0.161.0", optional = true }
+prost-types = { version = "0.14.0", optional = true }
+protox-parse = { version = "0.10.0", optional = true }
 # ~keep The engine store lock: sync, task-fair, unpoisoned like the async lock it replaced, with
 # ~keep owned `Send` read guards for adapter calls that hold a read across an `.await` (ADR-0039).
 parking_lot = { version = "0.13", features = ["arc_lock", "send_guard"] }
@@ -202,6 +237,7 @@ rmp-serde = "1"
 # ~keep `=0.0.23` and leaves the family free to move together (ADR-0063, #857).
 ruff_db = { version = "0.0.23", default-features = false, optional = true }
 ruff_python_ast = { version = "0.0.23", default-features = false, optional = true }
+ruff_python_parser = { version = "0.0.23", default-features = false, optional = true }
 # ~keep salsa, salsa-macros and salsa-macro-rules are pinned exactly: ty_python_core 0.0.23 declares `salsa ^0.28.5` but its
 # ~keep macro-expanded code compiles only against 0.28.5, and ruff_db, ty_module_resolver, ty_python_semantic and ty_python_core must
 # ~keep share one salsa. Lift the pin once a ty release builds against a newer salsa (rust-analyzer needs `^0.28.6`, #842).
