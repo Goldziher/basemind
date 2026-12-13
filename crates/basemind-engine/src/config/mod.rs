@@ -414,6 +414,7 @@ pub mod tests {
             ("stackgraph", PythonResolver::Stackgraph),
             ("hybrid", PythonResolver::Hybrid),
             ("ty", PythonResolver::Ty),
+            ("ruff", PythonResolver::Ruff),
         ] {
             let raw = format!("\"$schema\" = \"v1\"\n[code_intel]\npython_resolver = \"{name}\"\n");
             let cfg = parse_str(&raw).expect("every python_resolver mode is schema-accepted");

@@ -393,10 +393,13 @@ persists into the Fjall `refs_by_def` reverse index.
 | Python imports | ty's module resolver (`ty_module_resolver`) | `code-intel-python` (opt-in, adds `code-intel-stack`) | Cross-file import resolution only: the stitch's Python resolver asks ty first, over the indexed `.py`/`.pyi` files, and falls back to the path arithmetic. |
 | Starlark | `starlark_syntax` parser with Starlark's scoping rules (`intel/starlark_facts.rs`) | `code-intel-starlark` (adds `code-intel-stack`) | Intra-file names, `":name"` target labels, `load()` imports and public-global exports; the `load()` label join is `module_starlark.rs`. A file the parser rejects falls back to the Starlark `.tsg` rules, then `locals`. `[code_intel] starlark_resolver` picks the engine. |
 | Lua | EmmyLua analyzer (`emmylua_code_analysis`, `intel::resolve_lua`) | `code-intel-lua` (opt-in) | In-file bindings of locals, upvalues, parameters and the globals the file defines; `[code_intel] lua_resolver = "locals"` or a file the analyzer cannot take (not UTF-8, over 512 KiB, a syntax error) uses tree-sitter `locals` and records the degraded reason. |
+| Python scopes, imports, exports | ruff's semantic model (`ruff_python_semantic`, `intel::python_semantic`) | `code-intel-python` | Imports, exports and re-exports for every Python file (`__all__` and `from m import y as y` name the named re-exports); with `[code_intel] python_resolver = "ruff"` also the intra-file edges, in place of the stack graphs. |
 | Every other language | tree-sitter `locals` query (`crates/basemind-engine/src/extract/locals.rs`) | none (always on) | Intra-file lexical scope binding only — the grammar-native fallback, no import resolution. |
 
 `[code_intel] precise_resolution` (default `true`) is the master switch: when `false`, the
-oxc/stack-graphs engines are skipped and every language falls back to `locals`.
+oxc/stack-graphs engines are skipped and every language falls back to `locals`. `[code_intel]
+python_resolver` (`stackgraph`, `hybrid`, `ty` or `ruff`) picks the Python engine; the mode is part of the resolution
+cache key through the ruleset stamp.
 
 ### Intra-file vs. cross-file
 
@@ -1059,7 +1062,7 @@ basemind's footprint on a constrained machine:
 | `embed_batch_tokens` | `4096` | Padded token positions per embedding call (chunks times the longest chunk, estimated at 3 characters per token and capped at the model's 512). Bounds a call's activation memory independently of `embed_batch_size`: 32 chunks of about 500 tokens is 16k positions, the default admits 8. Each concurrent call on the embedding pool (`embed_threads` wide) holds its own, so peak embedding memory is about `embed_threads x embed_batch_tokens`. A lone chunk over the cap is embedded alone. Code-search embedder only. |
 | `max_concurrent_documents` | `0` (unbounded) | Cap on concurrent document extraction, enforced by a counting semaphore (`crates/basemind-engine/src/backpressure.rs`). Document extraction then passes `FootprintGate::admit_exclusive`: over `max_footprint_mb` only one document runs at a time, and a document whose header-derived estimate (`crates/basemind-engine/src/extract/doc_cost.rs`) exceeds the whole ceiling is skipped as too large. Distinct from `max_footprint_mb`, which reacts to memory already allocated: an extraction's spike lands faster than the 50 ms sampler sees it, so this bounds how many spikes may overlap before the first one starts. |
 | `document_models` | `full` | Model families document extraction runs: `full` (every configured post-processor the build has; OCR needs `documents-ocr`, NER needs `documents-ner`) \| `code_only` (embeddings only, no keywords/NER/summarization/OCR) \| `none` (metadata + keyword search only). |
-| `onnx_provider` | `cpu` | ONNX execution provider for embeddings, reranker and NER: `cpu` \| `auto` \| `coreml` \| `cuda` \| `tensorrt`. `auto` on macOS means CoreML, which compiles per input shape and measured 7.6 GB for one tiny document vs 0.8 GB on CPU. |
+| `onnx_provider` | `cpu` | ONNX execution provider for embeddings, reranker and NER: `cpu` \| `stackgraph` \| `coreml` \| `cuda` \| `tensorrt`. `stackgraph` on macOS means CoreML, which compiles per input shape and measured 7.6 GB for one tiny document vs 0.8 GB on CPU. |
 | `max_footprint_mb` | `0` (auto) | Ceiling on process memory footprint. A positive integer is an explicit mebibyte ceiling; `0` or `"auto"` derives one from the environment (75% of an enforced cgroup limit, else 25% of machine RAM, floored at 2048 MiB); `"off"` disables the gate. |
 | `max_map_cache_mb` | `256` | Byte budget for the MCP read stack's decoded-outline cache (`crates/basemind-engine/src/engine/l1_cache.rs`), per workspace; the daemon's hosted read stacks share one cache (`crates/basemind-engine/src/engine/l1_shared.rs`), charged against the largest budget any of them sets. `0` = unbounded. A miss costs one blob read and never changes an answer. A read-only session's projected call / implementation indexes are charged against it. |
 
@@ -1141,7 +1144,7 @@ progress — the gate shaves the scan's peak memory, it never fails a scan. It a
   ceiling is skipped and counted as too large, with a warning naming the estimate and the limit.
 
 `crates/basemind-engine/src/sysres.rs` (plus `crates/basemind-engine/src/sysres_cgroup.rs`) reports both usage and the *limit* the platform
-imposes, which is what makes `auto` possible:
+imposes, which is what makes `stackgraph` possible:
 
 | Platform | Usage | Limit |
 |---|---|---|
@@ -1160,7 +1163,7 @@ processes and active page cache that throttling this process can never release, 
 falls back to the process's own RSS against `MemTotal`.
 
 Readings are cached for 50 ms so an admit point called per file from every rayon worker does not
-turn a memory problem into a syscall storm. `auto` budgets **75%** of an enforced limit or **25%**
+turn a memory problem into a syscall storm. `stackgraph` budgets **75%** of an enforced limit or **25%**
 of an advisory one, floored at 2 GiB so a small container cannot produce a ceiling the ONNX
 runtime alone would sit above.
 

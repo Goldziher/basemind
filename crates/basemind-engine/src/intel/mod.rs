@@ -121,6 +121,9 @@ pub(crate) mod resolve_stream_budget;
 /// Python imports, exports and star re-exports from ruff's parser (feature `code-intel-python`).
 #[cfg(feature = "code-intel-python")]
 pub(crate) mod python_facts;
+/// Python scopes, bindings and name resolution from ruff's semantic model (feature `code-intel-python`).
+#[cfg(feature = "code-intel-python")]
+pub(crate) mod python_semantic;
 /// Per-language module-specifier resolution (importer specifier → repo-relative target file),
 /// shared by the cross-file stitch and its incremental re-stitch. JS/TS via oxc; Python/Java via
 /// path arithmetic over conventional package/source-root layouts.

@@ -527,3 +527,23 @@ Measurement protocol:
    record the number wrong per side.
 4. Describe the corpus generically (language, file count, size class), record the summary under
    `benchmarks/`, and commit no private path or source text.
+
+### Python resolver modes (`[code_intel] python_resolver`)
+
+Compare `stackgraph` (stack graphs) with `ruff` (ruff's semantic model) in two steps; neither step has a
+recorded result yet.
+
+1. Cost: `scripts/bench_python_resolver.sh <corpus-dir> [runs]` scans a copy of the corpus under
+   `precise_resolution = false` (`locals`), `stackgraph` and `ruff`, each run in its own process and data
+   home, and prints wall seconds and peak RSS per run. A mode's resolve cost is its rows minus the
+   `locals` rows. Use a binary built with `--features code-intel`; a build without
+   `code-intel-python` runs `ruff` as `stackgraph`.
+2. Edges: scan the corpus once per mode with the two configs, read each file's `intra` edges from
+   its resolution blob (no command dumps them yet; it is a small harness over the store), and grade
+   them with `edge_diff` as in the protocol above (`a` = `stackgraph`, `b` = `ruff`). A use on which only
+   one engine has an edge, or the engines disagree on the definition, is judged by reading the
+   source.
+
+Cross-file Python edges through barrel `__init__.py` files are counted from `code_refs` with
+`relation: "definition"` on names imported from a package, before and after the change, on the same
+corpus.

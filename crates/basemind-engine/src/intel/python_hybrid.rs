@@ -92,7 +92,8 @@ const BUILT_IN: Sides = Sides {
     attribute_uses,
 };
 
-/// Resolve a Python file under `mode`, which is `hybrid` or `ty`.
+/// Resolve a Python file under `mode`: `hybrid` or `ty`. `ruff` is answered upstream by ruff's
+/// semantic model and reaches here only for a file ruff could not parse, which the stack graph resolves.
 pub(crate) fn resolve(mode: PythonResolver, source: &[u8]) -> FileResolvedRefs {
     resolve_with(mode, registered().as_deref(), source, &BUILT_IN)
 }
@@ -103,7 +104,7 @@ pub(crate) fn resolve_with(
     source: &[u8],
     sides: &Sides,
 ) -> FileResolvedRefs {
-    if mode == PythonResolver::Stackgraph {
+    if matches!(mode, PythonResolver::Stackgraph | PythonResolver::Ruff) {
         return (sides.stackgraph)(source).unwrap_or_else(|reason| degraded((sides.locals)(source), reason));
     }
     let names = engine.map_or(Err(DegradedReason::Unsupported), |engine| {
@@ -114,7 +115,7 @@ pub(crate) fn resolve_with(
         names
     });
     match (mode, names) {
-        (PythonResolver::Stackgraph, _) => unreachable!("answered above"),
+        (PythonResolver::Stackgraph | PythonResolver::Ruff, _) => unreachable!("answered above"),
         (PythonResolver::Ty, Ok(edges)) => ty_facts(edges, source, sides),
         (PythonResolver::Ty, Err(reason)) => degraded((sides.locals)(source), reason),
         (PythonResolver::Hybrid, Ok(edges)) => hybrid_facts(edges, source, sides),

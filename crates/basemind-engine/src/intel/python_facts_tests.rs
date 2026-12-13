@@ -1,6 +1,7 @@
 //! Golden facts of [`super::populate`]: one case per construct the tree-sitter queries missed or got wrong.
 
 use super::*;
+use crate::intel::model::ResolvedEdge;
 
 fn facts(src: &str) -> FileResolvedRefs {
     let mut out = FileResolvedRefs::new("python");
@@ -187,4 +188,38 @@ fn a_file_that_does_not_parse_leaves_the_facts_untouched() {
     assert!(!populate(b"def broken(:\n", &mut out));
     assert!(!populate(b"x = 1\n\xff\xfe\n", &mut out));
     assert!(out.exports.is_empty() && out.imports.is_empty() && out.reexports.is_empty());
+}
+
+#[test]
+fn resolve_reports_the_ruff_engine_with_edges_and_facts() {
+    let src = "import os\ndef f():\n    return os\n";
+    let refs = resolve("python", src.as_bytes()).expect("the file parses");
+    let use_start = src.rfind("os").expect("the use") as u32;
+    assert_eq!(refs.engine, Some(ResolveEngine::Ruff));
+    assert_eq!(refs.language, "python");
+    assert_eq!(
+        refs.intra,
+        [ResolvedEdge {
+            use_start,
+            use_end: use_start + 2,
+            def_start: 7,
+            def_end: 9,
+        }]
+    );
+    assert_eq!(refs.imports.len(), 1);
+    assert_eq!(refs.exports.iter().map(|export| export.name.as_str()).collect::<Vec<_>>(), ["f"]);
+}
+
+#[test]
+fn resolve_declines_a_file_that_does_not_parse() {
+    assert!(resolve("python", b"def broken(:\n").is_none());
+    assert!(resolve("python", b"x = 1\n\xff\xfe\n").is_none());
+}
+
+#[test]
+fn populate_leaves_the_edges_to_the_stack_graph_engine() {
+    let mut out = FileResolvedRefs::new("python");
+    assert!(populate(b"import os\nx = os\n", &mut out));
+    assert!(out.intra.is_empty());
+    assert_eq!(out.exports.len(), 1);
 }

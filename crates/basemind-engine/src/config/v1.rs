@@ -332,9 +332,10 @@ pub struct CodeIntelConfig {
     /// files on the next scan.
     #[serde(default)]
     pub php_resolver: PhpResolver,
-    /// Which engines resolve Python names: `stackgraph` (default), `hybrid` or `ty`. `hybrid` and
-    /// `ty` need a build with the `code-intel-ty` feature; without it every mode resolves as
-    /// `stackgraph`. Files already resolved under another mode are re-resolved at the next scan.
+    /// Which engines resolve Python names: `stackgraph` (default), `hybrid`, `ty` or `ruff`. `hybrid`
+    /// and `ty` need a build with the `code-intel-ty` feature and `ruff` one with `code-intel-python`;
+    /// without its feature a mode resolves as `stackgraph`. Files already resolved under another mode
+    /// are re-resolved at the next scan.
     #[serde(default)]
     pub python_resolver: PythonResolver,
     /// The engine that resolves Protocol Buffers type references: `protox` (default) parses each
@@ -378,6 +379,8 @@ pub enum PythonResolver {
     Hybrid,
     /// ty resolves plain names and no stack graph is built. Attribute accesses are not resolved.
     Ty,
+    /// Ruff's semantic model: scopes, bindings, `global` and `nonlocal`, with no stack graph.
+    Ruff,
 }
 
 /// `[code_intel.graphql]`: where the GraphQL schema roots are.

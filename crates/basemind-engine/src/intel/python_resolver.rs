@@ -3,7 +3,8 @@
 //! The mode is process-wide, like the stack-graph admission budget (ADR-0050): a scan calls
 //! [`configure`] once before its resolve phase starts, and the resolve cache key, the resolve state
 //! and the per-file dispatcher read it back. A build without the `code-intel-ty` feature cannot run
-//! `hybrid` or `ty`, so [`configure`] stores `stackgraph` there and says so.
+//! `hybrid` or `ty`, and one without `code-intel-python` cannot run `ruff`, so [`configure`] stores
+//! `stackgraph` there and says so.
 
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -15,14 +16,15 @@ const PYTHON: LangId = "python";
 
 static ACTIVE: AtomicU8 = AtomicU8::new(0);
 
-/// What `requested` resolves as in this build: itself with the `code-intel-ty` feature, `stackgraph`
-/// without it.
+/// What `requested` resolves as in this build: itself when the build has the engine's feature
+/// (`code-intel-ty` for `hybrid` and `ty`, `code-intel-python` for `ruff`), else `stackgraph`.
 pub(crate) fn effective(requested: PythonResolver) -> PythonResolver {
-    if cfg!(feature = "code-intel-ty") {
-        requested
-    } else {
-        PythonResolver::Stackgraph
-    }
+    let available = match requested {
+        PythonResolver::Stackgraph => true,
+        PythonResolver::Hybrid | PythonResolver::Ty => cfg!(feature = "code-intel-ty"),
+        PythonResolver::Ruff => cfg!(feature = "code-intel-python"),
+    };
+    if available { requested } else { PythonResolver::Stackgraph }
 }
 
 /// Set the process-wide mode from the configured one and return what was stored.
@@ -31,7 +33,7 @@ pub fn configure(requested: PythonResolver) -> PythonResolver {
     if stored != requested {
         tracing::warn!(
             requested = ?requested,
-            "python_resolver needs the `code-intel-ty` feature; resolving Python with stack graphs"
+            "python_resolver needs the `code-intel-ty` (hybrid, ty) or `code-intel-python` (ruff) feature; resolving Python with stack graphs"
         );
     }
     ACTIVE.store(encode(stored), Ordering::Relaxed);
@@ -63,6 +65,7 @@ fn encode(mode: PythonResolver) -> u8 {
         PythonResolver::Stackgraph => 0,
         PythonResolver::Hybrid => 1,
         PythonResolver::Ty => 2,
+        PythonResolver::Ruff => 3,
     }
 }
 
@@ -70,6 +73,7 @@ fn decode(code: u8) -> PythonResolver {
     match code {
         1 => PythonResolver::Hybrid,
         2 => PythonResolver::Ty,
+        3 => PythonResolver::Ruff,
         _ => PythonResolver::Stackgraph,
     }
 }

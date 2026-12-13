@@ -116,7 +116,11 @@ pub use crate::extract::SCHEMA_VER;
 /// - 43: Lua files resolve through the EmmyLua analyzer when the build has `code-intel-lua`
 ///   (`[code_intel] lua_resolver`): locals, upvalues, parameters and in-file globals bind to their
 ///   declarations, and the blob records [`ResolveEngine::EmmyLua`].
-pub const RESOLVE_EPOCH: u16 = 43;
+/// - 34: Python exports come from ruff's semantic model: a name in `__all__` or imported with
+///   `from m import y as y` is a named [`ReexportEdge`] the join follows, and `[code_intel]
+///   python_resolver = "ruff"` writes intra-file edges from ruff's scopes and bindings.
+/// - 44: merge of the Python ruff semantic model (34 on its branch) with the epochs above.
+pub const RESOLVE_EPOCH: u16 = 44;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -132,6 +136,8 @@ pub enum ResolveEngine {
     Protox,
     /// mago's names tier (PHP).
     Mago,
+    /// ruff's semantic model (Python, `[code_intel] python_resolver = "ruff"`).
+    Ruff,
     /// tree-sitter `locals` scope binding.
     Locals,
     /// `apollo-compiler`'s parser (GraphQL), whose definitions the schema-root join binds across files.
@@ -193,6 +199,7 @@ impl ResolveEngine {
             Self::Starlark => "starlark",
             Self::Protox => "protox",
             Self::Mago => "mago",
+            Self::Ruff => "ruff",
             Self::Locals => "locals",
             Self::Apollo => "apollo",
             Self::Ty => "ty",

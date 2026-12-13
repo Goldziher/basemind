@@ -54,7 +54,8 @@ pub fn supports(language: &str) -> bool {
 ///
 /// `precise` is the `[code_intel] precise_resolution` master switch: when `false`, the precise
 /// engines (oxc for JS/TS, stack-graphs for Python, Java, Bash and C#, EmmyLua for Lua) are skipped and every language falls back
-/// to tree-sitter `locals` scope binding.
+/// to tree-sitter `locals` scope binding. Under `[code_intel] python_resolver = "ruff"` a Python file
+/// that parses resolves through ruff's semantic model instead of its stack graph.
 pub fn resolve_file(lang: LangId, path: &Path, source: &[u8], precise: bool) -> FileResolvedRefs {
     resolve_file_with(lang, path, source, precise, proto_resolver())
 }
@@ -82,6 +83,14 @@ pub(crate) fn resolve_file_with(
             Ok(refs) => return refs,
             Err(reason) => return degraded(resolve_via_locals(lang, source), reason),
         }
+    }
+    #[cfg(feature = "code-intel-python")]
+    if precise
+        && lang == "python"
+        && crate::intel::python_resolver::active() == crate::config::PythonResolver::Ruff
+        && let Some(refs) = crate::intel::python_facts::resolve(lang, source)
+    {
+        return refs;
     }
     #[cfg(all(feature = "code-intel-stack", not(feature = "code-intel-js")))]
     let _ = path;

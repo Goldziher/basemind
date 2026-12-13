@@ -985,7 +985,7 @@
           "default": "mago"
         },
         "python_resolver": {
-          "description": "Which engines resolve Python names: `stackgraph` (default), `hybrid` or `ty`. `hybrid` and\n`ty` need a build with the `code-intel-ty` feature; without it every mode resolves as\n`stackgraph`. Files already resolved under another mode are re-resolved at the next scan.",
+          "description": "Which engines resolve Python names: `stackgraph` (default), `hybrid`, `ty` or `ruff`. `hybrid`\nand `ty` need a build with the `code-intel-ty` feature and `ruff` one with `code-intel-python`;\nwithout its feature a mode resolves as `stackgraph`. Files already resolved under another mode\nare re-resolved at the next scan.",
           "$ref": "#/$defs/PythonResolver",
           "default": "stackgraph"
         },
@@ -1176,6 +1176,11 @@
           "description": "ty resolves plain names and no stack graph is built. Attribute accesses are not resolved.",
           "type": "string",
           "const": "ty"
+        },
+        {
+          "description": "Ruff's semantic model: scopes, bindings, `global` and `nonlocal`, with no stack graph.",
+          "type": "string",
+          "const": "ruff"
         }
       ]
     },
