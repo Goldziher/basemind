@@ -80,3 +80,52 @@ fn the_go_command_names_the_output_the_family_declares() {
     assert_eq!(go.index_command, "scip-go --output index.scip");
     assert!(go.index_command.ends_with(go.output));
 }
+
+#[test]
+fn every_family_invocation_starts_with_the_indexer_or_its_runtime_and_matches_the_command_text() {
+    for family in FAMILIES {
+        let (program, args) = family.command("demo");
+        assert!(!program.is_empty(), "{}", family.name);
+        let joined = std::iter::once(program).chain(args).collect::<Vec<_>>().join(" ");
+        assert_eq!(joined, family.index_command.replace("<name>", "demo"), "{}", family.name);
+    }
+}
+
+#[test]
+fn the_python_command_carries_the_project_name() {
+    let (program, args) = family("python").command("my-app");
+    assert_eq!(program, "scip-python");
+    assert_eq!(args, vec!["index", ".", "--project-name", "my-app"]);
+}
+
+#[test]
+fn the_dart_indexer_runs_through_the_dart_sdk() {
+    let (program, args) = family("dart").command("ignored");
+    assert_eq!(program, "dart");
+    assert_eq!(args, vec!["pub", "global", "run", "scip_dart", "./"]);
+}
+
+#[test]
+fn a_missing_toolchain_is_reported_beside_the_indexer() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("go.mod"), "module x\n").expect("write");
+    let bin = tempfile::tempdir().expect("tempdir");
+    std::fs::write(bin.path().join("scip-go"), "").expect("write");
+    let reports = detect(dir.path(), &[bin.path().to_path_buf()], false);
+    let go = reports.iter().find(|r| r.family.name == "go").expect("go");
+    assert_eq!(go.missing_prerequisites, vec!["go"]);
+    assert!(go.summary().contains("missing on PATH: go"));
+
+    std::fs::write(bin.path().join("go"), "").expect("write");
+    let reports = detect(dir.path(), &[bin.path().to_path_buf()], false);
+    let go = reports.iter().find(|r| r.family.name == "go").expect("go");
+    assert!(go.missing_prerequisites.is_empty());
+    assert!(!go.summary().contains("missing on PATH"));
+}
+
+#[test]
+fn the_haskell_command_writes_the_database_the_family_declares() {
+    let haskell = family("haskell");
+    assert_eq!(haskell.index_command, "hiedb -D .hiedb index .hie");
+    assert!(haskell.index_command.contains(haskell.output));
+}

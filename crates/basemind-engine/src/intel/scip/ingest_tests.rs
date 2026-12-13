@@ -21,6 +21,10 @@ struct Repo {
 
 impl Repo {
     fn new(files: &[(&str, &str)]) -> Self {
+        Self::in_language("go", files)
+    }
+
+    fn in_language(language: &str, files: &[(&str, &str)]) -> Self {
         let dir = tempfile::tempdir().expect("tempdir");
         let root = dir.path().canonicalize().expect("canonical");
         let mut languages = AHashMap::new();
@@ -28,7 +32,7 @@ impl Repo {
             let target = root.join(path);
             std::fs::create_dir_all(target.parent().expect("parent")).expect("mkdir");
             std::fs::write(target, content).expect("write");
-            languages.insert((*path).to_string(), "go".to_string());
+            languages.insert((*path).to_string(), language.to_string());
         }
         Self {
             _dir: dir,
@@ -38,7 +42,11 @@ impl Repo {
     }
 
     fn index(&self, docs: &[Doc]) -> Vec<u8> {
-        encode_index(Some(encode_metadata("scip-go", &file_uri(&self.root))), docs)
+        self.index_by("scip-go", docs)
+    }
+
+    fn index_by(&self, tool: &str, docs: &[Doc]) -> Vec<u8> {
+        encode_index(Some(encode_metadata(tool, &file_uri(&self.root))), docs)
     }
 }
 
@@ -340,4 +348,132 @@ fn an_oversized_index_is_a_read_error_not_a_partial_ingest() {
     };
     let result = ingest(&open, &options, &repo, &mut |_| {});
     assert!(matches!(result, Err(IngestError::Read(ReadError::IndexTooLarge(16)))), "{result:?}");
+}
+
+/// One indexer's spelling exemption, checked through the sampled (no recorded text) path.
+struct Unspelled {
+    tool: &'static str,
+    language: &'static str,
+    path: &'static str,
+    source: &'static str,
+    symbol: &'static str,
+    /// (line, start column, end column) of the definition and of the use.
+    definition: (i32, i32, i32),
+    usage: (i32, i32, i32),
+}
+
+const UNSPELLED: &[Unspelled] = &[
+    Unspelled {
+        tool: "scip-python",
+        language: "python",
+        path: "m.py",
+        source: "class Foo:\n    def __init__(self): pass\n\nx = Foo()\n",
+        symbol: "scip-python python pkg 1.0 m/Foo#__init__().",
+        definition: (1, 8, 16),
+        usage: (3, 4, 7),
+    },
+    Unspelled {
+        tool: "scip-ruby",
+        language: "ruby",
+        path: "foo.rb",
+        source: "class Foo\n  def initialize; end\nend\nFoo.new\n",
+        symbol: "scip-ruby gem pkg 1 Foo#initialize().",
+        definition: (1, 6, 16),
+        usage: (3, 0, 7),
+    },
+    Unspelled {
+        tool: "scip-java",
+        language: "Scala",
+        path: "Foo.scala",
+        source: "object Foo { def apply(x: Int) = x }\nFoo(1)\n",
+        symbol: "semanticdb maven g 1 Foo.apply().",
+        definition: (0, 17, 22),
+        usage: (1, 0, 3),
+    },
+    Unspelled {
+        tool: "scip-java",
+        language: "Kotlin",
+        path: "Foo.kt",
+        source: "class Foo { operator fun invoke() {} }\nfun run(f: Foo) { f() }\n",
+        symbol: "semanticdb maven g 1 Foo#invoke().",
+        definition: (0, 25, 31),
+        usage: (1, 18, 19),
+    },
+    Unspelled {
+        tool: "scip-clang",
+        language: "cpp",
+        path: "foo.cc",
+        source: "struct Foo { Foo operator+(Foo o); };\nFoo c = a + b;\n",
+        symbol: "cxx . . $ Foo#operator+().",
+        definition: (0, 17, 26),
+        usage: (1, 10, 11),
+    },
+    Unspelled {
+        tool: "scip-dotnet",
+        language: "csharp",
+        path: "Foo.cs",
+        source: "class Foo { public Foo() {} }\nvar x = new Foo();\n",
+        symbol: "scip-dotnet nuget p 1 Ns/Foo#`.ctor`().",
+        definition: (0, 19, 22),
+        usage: (1, 12, 15),
+    },
+    Unspelled {
+        tool: "scip-dart",
+        language: "dart",
+        path: "foo.dart",
+        source: "class Foo { void call() {} }\nvoid main() { Foo()(); }\n",
+        symbol: "scip-dart pub p 1 lib/Foo#call().",
+        definition: (0, 17, 21),
+        usage: (1, 19, 20),
+    },
+];
+
+fn byte_offset(source: &str, line: i32, column: i32) -> u32 {
+    let before: usize = source
+        .split_inclusive('\n')
+        .take(usize::try_from(line).expect("line"))
+        .map(str::len)
+        .sum();
+    u32::try_from(before).expect("offset") + u32::try_from(column).expect("column")
+}
+
+#[test]
+fn a_use_an_indexer_anchors_on_text_that_does_not_spell_the_name_still_binds() {
+    for case in UNSPELLED {
+        let repo = Repo::in_language(case.language, &[(case.path, case.source)]);
+        let (line, start, end) = case.definition;
+        let (use_line, use_start, use_end) = case.usage;
+        let doc = Doc::new(
+            case.path,
+            vec![def(line, start, end, case.symbol), reference(use_line, use_start, use_end, case.symbol)],
+        )
+        .with_language(case.language);
+        let (report, emitted) = run(&repo, repo.index_by(case.tool, &[doc]));
+        let label = format!("{} {}", case.tool, case.language);
+        assert_eq!(report.fresh_by_sample, 1, "{label}");
+        assert_eq!(report.dropped_uses, 0, "{label}");
+        assert_eq!(
+            edges_of(&emitted, case.path),
+            [ScipEdge {
+                use_start: byte_offset(case.source, use_line, use_start),
+                use_end: byte_offset(case.source, use_line, use_end),
+                def_path: Arc::from(case.path),
+                def_start: byte_offset(case.source, line, start),
+                def_end: byte_offset(case.source, line, end),
+                role: EdgeRole::Read,
+            }],
+            "{label}"
+        );
+    }
+}
+
+#[test]
+fn the_same_unspelled_use_under_an_indexer_without_the_exemption_is_dropped() {
+    let case = &UNSPELLED[0];
+    let symbol = "scip-go gomod m v1 m/Foo#__init__().";
+    let repo = Repo::in_language(case.language, &[(case.path, case.source)]);
+    let doc = Doc::new(case.path, vec![def(1, 8, 16, symbol), reference(3, 4, 7, symbol)]);
+    let (report, emitted) = run(&repo, repo.index(&[doc]));
+    assert!(edges_of(&emitted, case.path).is_empty());
+    assert_eq!(report.dropped_uses, 1);
 }

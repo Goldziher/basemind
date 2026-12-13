@@ -238,8 +238,17 @@ mismatch (the indexer is identified by the scheme of its symbols):
 | `scip-dart` | `dart pub global run scip_dart ./` | `call` |
 | `scip-python` | `scip-python index . --project-name <name>` | dunder methods (`__init__` for `Foo()`) |
 
+Each indexer needs a toolchain and a build that succeeds; `doctor` lists the binaries missing from
+`PATH` per family: `go` (scip-go), `node` (scip-python, scip-typescript), `java` (scip-java), `dotnet`
+(scip-dotnet), `dart` (scip_dart, run as `dart pub global run scip_dart ./`), `ghc` (hiedb). The index
+lands in the directory the command runs in (`index.scip`); a partial index is normal when part of the
+build fails, and documents it lacks keep the per-file engines' edges.
+
 Haskell (`hiedb`) and Swift (index store) are detected and reported by `doctor` but not ingested:
-their formats are not SCIP.
+their formats are not SCIP. For Haskell, build with `-fwrite-ide-info -hiedir=.hie` (cabal
+`--ghc-options`, stack `--ghc-options`) and run `hiedb -D .hiedb index .hie`. For Swift, build with
+`swift build -Xswiftc -index-store-path -Xswiftc .build/index/store`, or use Xcode's
+`DerivedData/.../Index.noindex/DataStore`.
 
 ## Failures name their fix
 
