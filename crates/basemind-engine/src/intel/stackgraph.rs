@@ -291,12 +291,28 @@ pub fn resolve_stackgraph(lang: LangId, source: &[u8]) -> Option<FileResolvedRef
 
 /// [`resolve_stackgraph`], with the [`DegradedReason`] the file was given up on as the error.
 pub fn resolve_stackgraph_detailed(lang: LangId, source: &[u8]) -> Result<FileResolvedRefs, DegradedReason> {
-    let src = std::str::from_utf8(source).map_err(|_| DegradedReason::NonUtf8)?;
+    resolve_stackgraph_diagnosed(lang, source).map_err(|failure| failure.reason)
+}
+
+/// [`resolve_stackgraph_detailed`], with the failure's [`StackgraphFailure::detail`] too. Nothing
+/// is stored: the detail exists for the robustness sweep (`tests/tsg_sweep.rs`) and the debug log,
+/// so default behaviour and the cache layout are unchanged.
+pub fn resolve_stackgraph_diagnosed(lang: LangId, source: &[u8]) -> Result<FileResolvedRefs, StackgraphFailure> {
+    let src = std::str::from_utf8(source).map_err(|e| StackgraphFailure {
+        reason: DegradedReason::NonUtf8,
+        detail: format!("source is not UTF-8: {e}"),
+    })?;
     if skips_stackgraph(src) {
         admission::record(admission::Outcome::FallbackLarge);
-        return Err(DegradedReason::NodeCap);
+        return Err(StackgraphFailure {
+            reason: DegradedReason::NodeCap,
+            detail: format!("source of {} bytes is too large or minified for the engine", source.len()),
+        });
     }
-    let engine = engine(lang).ok_or(DegradedReason::Unsupported)?;
+    let engine = engine(lang).ok_or_else(|| StackgraphFailure {
+        reason: DegradedReason::Unsupported,
+        detail: format!("no stack-graph ruleset for {lang}"),
+    })?;
 
     let intra = {
         let _permit = admission::ADMISSION.acquire(admission::weight_for(src.len()));
@@ -304,10 +320,15 @@ pub fn resolve_stackgraph_detailed(lang: LangId, source: &[u8]) -> Result<FileRe
     };
     let (intra, tree) = match intra {
         Ok(built) => built,
-        Err(failure) => {
+        Err(mut failure) => {
             admission::record(admission::Outcome::FallbackBudget);
+            if failure.reason == DegradedReason::Error
+                && let Some(location) = first_syntax_error(lang, source)
+            {
+                failure.detail = format!("{}; first syntax error {location}", failure.detail);
+            }
             tracing::debug!(lang, bytes = source.len(), error = %failure.detail, "stackgraph: intra-file resolution failed");
-            return Err(failure.reason);
+            return Err(failure);
         }
     };
     admission::record(admission::Outcome::Resolved);
@@ -319,11 +340,38 @@ pub fn resolve_stackgraph_detailed(lang: LangId, source: &[u8]) -> Result<FileRe
     Ok(out)
 }
 
-/// A failed stack-graph build: the reason the file degrades and the detail for the debug log.
+/// Where the first tree-sitter `ERROR` or `MISSING` node of `source` starts, as `line:column
+/// (kind)` with 1-based numbers, or `None` when it parses cleanly. Runs only on the failure path.
+fn first_syntax_error(lang: LangId, source: &[u8]) -> Option<String> {
+    use crate::lang::{ParseOutcome, parse_with_default_timeout, with_parser};
+
+    let Ok(ParseOutcome::Ok(tree)) = with_parser(lang, |p| parse_with_default_timeout(p, source)) else {
+        return None;
+    };
+    let root = tree.root_node();
+    if !root.has_error() {
+        return None;
+    }
+    let mut node = root;
+    loop {
+        if node.is_error() || node.is_missing() {
+            let at = node.start_position();
+            let kind = if node.is_missing() { "missing" } else { "error" };
+            return Some(format!("{}:{} ({kind} {})", at.row + 1, at.column + 1, node.kind()));
+        }
+        let mut cursor = node.walk();
+        let next = node.children(&mut cursor).find(tree_sitter::Node::has_error)?;
+        node = next;
+    }
+}
+
+/// A failed stack-graph resolution: the reason the file degrades and the detail behind it.
 #[derive(Debug)]
-struct StitchFailure {
-    reason: DegradedReason,
-    detail: String,
+pub struct StackgraphFailure {
+    /// The reason recorded for the file.
+    pub reason: DegradedReason,
+    /// Free text: the build or stitch error, the budget counters, or the first syntax error.
+    pub detail: String,
 }
 
 /// Per-file wall-clock budget shared by the stack-graph build and both partial-path stitcher
@@ -431,7 +479,7 @@ impl Deadline {
 
     /// Why a failed build or stitch gave up: a spent count cap is [`DegradedReason::NodeCap`], a
     /// spent clock [`DegradedReason::Timeout`], and neither is an engine [`DegradedReason::Error`].
-    fn failure(&self, detail: String) -> StitchFailure {
+    fn failure(&self, detail: String) -> StackgraphFailure {
         use std::sync::atomic::Ordering::Relaxed;
         // The counters hold the polls made, and `expired` cancels on the value before its own
         // increment, so a count-cancelled poll leaves at least `MAX + 2`; `MAX + 1` is the poll the
@@ -446,7 +494,7 @@ impl Deadline {
         } else {
             DegradedReason::Error
         };
-        StitchFailure { reason, detail }
+        StackgraphFailure { reason, detail }
     }
 
     /// Counters for the debug log, so a file that tripped a budget can be told from one that did not.
@@ -496,7 +544,7 @@ fn resolve_intra(
     engine: &LangEngine,
     lang: LangId,
     src: &str,
-) -> Result<(Vec<ResolvedEdge>, tree_sitter::Tree), StitchFailure> {
+) -> Result<(Vec<ResolvedEdge>, tree_sitter::Tree), StackgraphFailure> {
     scratch::with_scratch(|scratch| stitch_file(engine, lang, src, scratch))
 }
 
@@ -505,7 +553,7 @@ fn stitch_file(
     lang: LangId,
     src: &str,
     scratch: &mut scratch::Scratch,
-) -> Result<(Vec<ResolvedEdge>, tree_sitter::Tree), StitchFailure> {
+) -> Result<(Vec<ResolvedEdge>, tree_sitter::Tree), StackgraphFailure> {
     let scratch::Scratch { graph, partials, db } = scratch;
     let file = graph.get_or_create_file("<file>");
     let globals = Variables::new();

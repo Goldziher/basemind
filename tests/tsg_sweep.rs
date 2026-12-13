@@ -1,7 +1,8 @@
 //! Robustness sweep of the stack-graph rulesets over real corpora (#837).
 //!
-//! `tsg_sweep_<lang>` walks a checkout of public code, calls `resolve_stackgraph_detailed` on
-//! every file of the language and buckets the outcome per `DegradedReason`. The tests are
+//! `tsg_sweep_<lang>` walks a checkout of public code, calls `resolve_stackgraph_diagnosed` on
+//! every file of the language and buckets the outcome per `DegradedReason`, then groups the
+//! failures by cause (the engine's failure detail with digits folded away). The tests are
 //! `#[ignore]`d and read the checkout from `BASEMIND_TSG_CORPUS_<LANG>` (upper case, for example
 //! `BASEMIND_TSG_CORPUS_JAVA`); without it they print a skip message and pass.
 //!
@@ -16,7 +17,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use basemind::intel::model::DegradedReason;
-use basemind::intel::stackgraph::resolve_stackgraph_detailed;
+use basemind::intel::stackgraph::resolve_stackgraph_diagnosed;
 
 /// Most failing paths printed per bucket.
 const MAX_LISTED_FAILURES: usize = 25;
@@ -38,6 +39,10 @@ const CEILING_PYTHON: f64 = 100.0;
 /// sweep would only spend time loading them.
 const MAX_SWEEP_FILE_BYTES: u64 = 2 * 1024 * 1024;
 
+/// The pinned HCL and Terraform corpus is a Terraform module, whose files are `.tf` and `.tfvars`;
+/// `.hcl` alone matched none of them.
+const HCL_EXTENSIONS: &[&str] = &["hcl", "tf", "tfvars"];
+
 /// What one sweep found.
 #[derive(Debug, Default)]
 struct SweepReport {
@@ -46,6 +51,31 @@ struct SweepReport {
     resolved_refs: usize,
     unbound_refs: usize,
     degraded: BTreeMap<&'static str, Vec<PathBuf>>,
+    /// Failing files grouped by reason and normalised detail; see [`cause_signature`].
+    causes: BTreeMap<(&'static str, String), Vec<PathBuf>>,
+}
+
+/// Longest cause signature kept; the detail past it is per-file noise.
+const MAX_SIGNATURE_CHARS: usize = 120;
+
+/// The first line of a failure detail with every run of digits folded to `N` and cut to
+/// [`MAX_SIGNATURE_CHARS`], so failures that differ only in counters, lines or byte sizes share a
+/// cause.
+fn cause_signature(detail: &str) -> String {
+    let mut out = String::new();
+    let mut in_digits = false;
+    for c in detail.lines().next().unwrap_or("").chars() {
+        if c.is_ascii_digit() {
+            if !in_digits {
+                out.push('N');
+            }
+            in_digits = true;
+        } else {
+            in_digits = false;
+            out.push(c);
+        }
+    }
+    out.chars().take(MAX_SIGNATURE_CHARS).collect()
 }
 
 impl SweepReport {
@@ -61,6 +91,22 @@ impl SweepReport {
         match self.total() {
             0 => 0.0,
             total => self.degraded_count() as f64 * 100.0 / total as f64,
+        }
+    }
+
+    /// Failure causes, most frequent first, each with its first example path.
+    fn print_causes(&self) {
+        if self.causes.is_empty() {
+            return;
+        }
+        let mut ranked: Vec<_> = self.causes.iter().collect();
+        ranked.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then_with(|| a.0.cmp(b.0)));
+        println!("failure causes:");
+        for ((reason, signature), paths) in ranked {
+            println!("{:>8}  {reason}: {signature}", paths.len());
+            if let Some(first) = paths.first() {
+                println!("          e.g. {}", first.display());
+            }
         }
     }
 
@@ -86,6 +132,7 @@ impl SweepReport {
         for (reason, paths) in &self.degraded {
             println!("{reason:<14}{:>8}", paths.len());
         }
+        self.print_causes();
         for (reason, paths) in &self.degraded {
             for path in paths.iter().take(MAX_LISTED_FAILURES) {
                 println!("  {reason}: {}", path.display());
@@ -139,13 +186,21 @@ fn sweep(lang: &'static str, root: &Path, extensions: &[&str], names: &[&str]) -
             continue;
         }
         let Ok(bytes) = fs::read(&path) else { continue };
-        match resolve_stackgraph_detailed(lang, &bytes) {
+        match resolve_stackgraph_diagnosed(lang, &bytes) {
             Ok(refs) => {
                 report.ok += 1;
                 report.resolved_refs += refs.intra.len();
                 report.unbound_refs += refs.unbound.len();
             }
-            Err(reason) => report.degraded.entry(reason_name(reason)).or_default().push(path),
+            Err(failure) => {
+                let reason = reason_name(failure.reason);
+                report
+                    .causes
+                    .entry((reason, cause_signature(&failure.detail)))
+                    .or_default()
+                    .push(path.clone());
+                report.degraded.entry(reason).or_default().push(path);
+            }
         }
     }
     report
@@ -214,13 +269,13 @@ fn tsg_sweep_starlark() {
 #[test]
 #[ignore = "needs BASEMIND_TSG_CORPUS_HCL"]
 fn tsg_sweep_hcl() {
-    run_sweep("hcl", "HCL", &["hcl"], &[], CEILING_HCL);
+    run_sweep("hcl", "HCL", HCL_EXTENSIONS, &[], CEILING_HCL);
 }
 
 #[test]
 #[ignore = "needs BASEMIND_TSG_CORPUS_TERRAFORM"]
 fn tsg_sweep_terraform() {
-    run_sweep("terraform", "TERRAFORM", &["tf"], &[], CEILING_TERRAFORM);
+    run_sweep("terraform", "TERRAFORM", HCL_EXTENSIONS, &[], CEILING_TERRAFORM);
 }
 
 #[test]
@@ -253,4 +308,41 @@ fn sweep_harness_buckets_files() {
     assert_eq!(report.degraded.get("node_cap").map(Vec::len), Some(1));
     assert_eq!(report.degraded.get("non_utf8").map(Vec::len), Some(1));
     assert!((report.degraded_percent() - 200.0 / 3.0).abs() < 1e-9);
+}
+
+/// Failures group by reason and detail: counters and sizes fold away, and the first line only is
+/// kept.
+#[test]
+fn cause_signature_folds_digits_and_keeps_the_first_line() {
+    assert_eq!(cause_signature("steps=600001 phases=3 paths=17\nsecond"), "steps=N phases=N paths=N");
+    assert_eq!(cause_signature(""), "");
+    assert_eq!(cause_signature(&"a".repeat(500)).chars().count(), MAX_SIGNATURE_CHARS);
+}
+
+/// A file the engine gives up on is reported with its cause, and the file counts under its reason.
+#[test]
+fn sweep_groups_failures_by_cause() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("a.go"), [0xff_u8, 0xfe]).unwrap();
+    fs::write(dir.path().join("b.go"), [0xfd_u8, 0xfc]).unwrap();
+    fs::write(dir.path().join("ok.go"), "package main\n").unwrap();
+
+    let report = sweep("go", dir.path(), &["go"], &[]);
+
+    assert_eq!(report.causes.len(), 1);
+    let (key, paths) = report.causes.iter().next().unwrap();
+    assert_eq!(key.0, "non_utf8");
+    assert!(key.1.starts_with("source is not UTF-N"), "{}", key.1);
+    assert_eq!(paths.len(), 2);
+}
+
+/// The extension list the HCL and Terraform sweeps share finds `.tf` and `.tfvars` files.
+#[test]
+fn hcl_sweep_sees_terraform_files() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("main.tf"), "variable \"a\" {}\n").unwrap();
+    fs::write(dir.path().join("prod.tfvars"), "a = 1\n").unwrap();
+    fs::write(dir.path().join("note.txt"), "x").unwrap();
+
+    assert_eq!(collect_files(dir.path(), HCL_EXTENSIONS, &[]).len(), 2);
 }

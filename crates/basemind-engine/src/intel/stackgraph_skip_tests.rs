@@ -179,3 +179,25 @@ fn files_the_engine_skips_report_why() {
         DegradedReason::NodeCap
     );
 }
+
+#[test]
+fn diagnosed_failures_carry_the_detail_behind_the_reason() {
+    let non_utf8 = resolve_stackgraph_diagnosed("python", &[0xff, 0xfe, 0x00]).unwrap_err();
+    assert_eq!(non_utf8.reason, DegradedReason::NonUtf8);
+    assert!(non_utf8.detail.starts_with("source is not UTF-8"), "{}", non_utf8.detail);
+
+    let large = many_short_lines(MAX_STACKGRAPH_BYTES + 6);
+    let capped = resolve_stackgraph_diagnosed("python", large.as_bytes()).unwrap_err();
+    assert_eq!(capped.reason, DegradedReason::NodeCap);
+    assert!(capped.detail.contains("too large or minified"), "{}", capped.detail);
+}
+
+#[test]
+fn first_syntax_error_locates_the_broken_node() {
+    if grammar_missing("python") {
+        return;
+    }
+    assert_eq!(first_syntax_error("python", b"x = 1\ny = 2\n"), None);
+    let located = first_syntax_error("python", b"x = 1\ny = (\n").expect("a parse error");
+    assert!(located.starts_with("2:") || located.starts_with("3:"), "{located}");
+}
