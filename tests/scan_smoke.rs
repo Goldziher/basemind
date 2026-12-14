@@ -1300,6 +1300,9 @@ fn deferred_embed_mode_indexes_symbols_and_keyword_lane_but_writes_no_vectors() 
     let keyword = basemind::search::bm25::bm25_search(&db.view(), "parse", 10);
     assert!(!keyword.is_empty(), "deferred scan must populate the BM25 keyword lane");
 
+    // A build without the in-core store creates no `code-lance/` directory either; the lane it
+    // would name is not linked, so the assertion is the in-core build's.
+    #[cfg(feature = "intelligence")]
     assert!(
         !store.code_stores_exist(),
         "deferred scan must not write LanceDB vector rows"

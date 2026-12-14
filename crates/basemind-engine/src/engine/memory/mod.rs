@@ -7,7 +7,7 @@
 
 pub mod lexical;
 pub mod ops;
-#[cfg(test)]
+#[cfg(all(test, feature = "intelligence"))]
 pub mod test_support;
 pub mod transfer;
 pub mod vectors;

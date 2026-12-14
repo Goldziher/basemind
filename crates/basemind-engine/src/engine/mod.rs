@@ -75,6 +75,7 @@ pub mod types;
 #[path = "vector_backend_tests.rs"]
 mod vector_backend_tests;
 pub mod workspace;
+#[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
 pub mod workspace_embedder;
 mod workspace_open;
 #[cfg(test)]

@@ -108,6 +108,6 @@ fn lacking(held: usize, of: usize) -> f32 {
     1.0 - held as f32 / of as f32
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "intelligence"))]
 #[path = "lexical_tests.rs"]
 mod tests;

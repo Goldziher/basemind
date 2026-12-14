@@ -80,8 +80,8 @@ impl WorkspaceEmbedder {
     ///
     /// An empty text in the batch is refused, as an empty batch is not: it answers no vectors.
     #[cfg_attr(
-        not(any(feature = "memory", feature = "code-search")),
-        allow(dead_code, reason = "the memory and code-search lanes are its callers")
+        not(feature = "memory"),
+        allow(dead_code, reason = "the memory lane is its only caller")
     )]
     pub(crate) fn embed_batch(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>, RetrievalError> {
         if texts.is_empty() {

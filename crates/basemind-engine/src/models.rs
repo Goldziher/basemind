@@ -5,8 +5,9 @@
 //! directory when one is set and to xberg's tessdata cache otherwise. A prefetch on a connected
 //! machine lets an air-gapped one run from a copied cache.
 //!
-//! What is listed and fetched follows the build: an embedding needs `intelligence`, a reranker
-//! `code-search` or `documents`, the tokenizer `tokenizer`, trained data `documents-ocr`.
+//! What is listed and fetched follows the build: an embedding and a reranker need `intelligence`
+//! (a `semantic` component owns its own model, and lists it itself), the tokenizer `tokenizer`,
+//! trained data `documents-ocr`.
 
 use serde::Serialize;
 
@@ -80,7 +81,7 @@ impl Selection {
             } else {
                 Vec::new()
             },
-            rerankers: if cfg!(any(feature = "code-search", feature = "documents")) {
+            rerankers: if cfg!(feature = "intelligence") {
                 vec![crate::config::RerankerConfig::default().preset]
             } else {
                 Vec::new()
@@ -137,7 +138,7 @@ pub fn list() -> Vec<ModelEntry> {
         repo: preset.model_repo.clone(),
         description: preset.description.clone(),
     }));
-    #[cfg(any(feature = "code-search", feature = "documents"))]
+    #[cfg(feature = "intelligence")]
     entries.extend(xberg::reranking::RERANKER_PRESETS.iter().map(|preset| ModelEntry {
         kind: ModelKind::Reranker,
         name: preset.name.clone(),
@@ -236,7 +237,7 @@ fn resolve(selection: &Selection) -> Result<Vec<ModelEntry>, ModelError> {
         wanted.push(find(ModelKind::Embedding, "embedding", "intelligence", name)?);
     }
     for name in &selection.rerankers {
-        wanted.push(find(ModelKind::Reranker, "reranker", "code-search", name)?);
+        wanted.push(find(ModelKind::Reranker, "reranker", "intelligence", name)?);
     }
     if selection.tokenizer {
         let name = available
@@ -271,7 +272,7 @@ fn fetch_kind(entry: &ModelEntry) -> Result<(), String> {
             crate::config::engine::model_cache_dir(),
         )
         .map_err(|error| error.to_string()),
-        #[cfg(any(feature = "code-search", feature = "documents"))]
+        #[cfg(feature = "intelligence")]
         ModelKind::Reranker => {
             let config = xberg::core::config::RerankerConfig {
                 model: xberg::core::config::RerankerModelType::Preset {

@@ -367,6 +367,7 @@ internal_module!(
 mod scanner_source;
 mod scanner_stamp;
 internal_module!(
+    #[cfg(feature = "intelligence")]
     pub mod scanner_vectors;
 );
 internal_module!(
