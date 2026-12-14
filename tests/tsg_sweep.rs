@@ -30,7 +30,7 @@ const MAX_LISTED_FAILURES: usize = 25;
 /// margin once its first sweep has run. Measured: Java 1.11% (gson, 3 of 271 files, all `node_cap`)
 /// and C# 3.79% (Newtonsoft.Json, 36 of 951) before the conditional-compilation retry.
 const CEILING_JAVA: f64 = 1.5;
-const CEILING_CSHARP: f64 = 4.0;
+const CEILING_CSHARP: f64 = 1.5;
 const CEILING_GO: f64 = 1.0;
 const CEILING_BASH: f64 = 20.0;
 const CEILING_STARLARK: f64 = 1.0;
