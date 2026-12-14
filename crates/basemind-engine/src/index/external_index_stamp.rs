@@ -18,13 +18,17 @@ impl IndexDb {
         Ok(self.meta.get(&key(rel))?.map(|bytes| bytes.to_vec()))
     }
 
-    /// Record the last ingest of the external index at `rel`.
+    /// Record the last ingest of the external index at `rel`. Only the SCIP ingest writes one, so a
+    /// build without it does not carry the setter.
+    #[cfg(feature = "code-intel-scip")]
     pub(crate) fn set_external_index_record(&self, rel: &str, record: &[u8]) -> Result<(), IndexError> {
         self.meta.insert(&key(rel), record)?;
         Ok(())
     }
 
-    /// Forget the record of the external index at `rel`, so the next scan reads it again.
+    /// Forget the record of the external index at `rel`, so the next scan reads it again. Set beside
+    /// the write above; a build without the ingest does not carry it.
+    #[cfg(feature = "code-intel-scip")]
     pub(crate) fn clear_external_index_record(&self, rel: &str) -> Result<(), IndexError> {
         self.meta.remove(&key(rel))?;
         Ok(())
