@@ -114,8 +114,6 @@ pub(crate) mod python_facts;
 /// policy and the per-worker memory budget.
 #[cfg(feature = "code-intel-ty")]
 pub mod python_hybrid;
-/// Classification, summary and seeded sampling of two engines' edge sets over one tree (#772).
-pub mod engine_diff;
 /// The ty database one resolve worker reuses across Python files (feature `code-intel-ty`).
 #[cfg(feature = "code-intel-ty")]
 mod ty_db;
