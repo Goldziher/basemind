@@ -140,7 +140,9 @@ pub use crate::extract::SCHEMA_VER;
 /// - 51: C# files with a qualified namespace name of six to eight segments build their stack graph, so they gain facts.
 /// - 52: C# files record the names their `using` aliases bind as imports, and keep the edges from a use to
 ///   an alias in `import_bound` for the import join.
-pub const RESOLVE_EPOCH: u16 = 52;
+/// - 53: Scala files record their `import a.b.C` names as imports and their top-level types as exports,
+///   and keep the edges from a use to an import binding in `import_bound` for the import join.
+pub const RESOLVE_EPOCH: u16 = 53;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

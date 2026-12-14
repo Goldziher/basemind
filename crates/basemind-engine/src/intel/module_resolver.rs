@@ -203,7 +203,7 @@ impl ModuleResolver {
             "java" => Some(Self::Java(JavaPackages::default())),
             "csharp" => Some(Self::CSharp(CSharpNamespaces::default())),
             "kotlin" => Some(Self::Kotlin(KotlinNamespaces::default())),
-            "scala" => Some(Self::Scala(ScalaNamespaces)),
+            "scala" => Some(Self::Scala(ScalaNamespaces::default())),
             "php" => Some(Self::Php(PhpNamespaces::default())),
             "ruby" => Some(Self::Ruby(RubyRequires)),
             "lua" => Some(Self::Lua(LuaRequires::default())),
@@ -277,6 +277,9 @@ impl ModuleResolver {
                 resolver.join(store, probe, importer, imports, &refs)
             }),
             Self::CSharp(resolver) => refs().map_or_else(Join::default, |refs| {
+                resolver.join(store, probe, importer, imports, &refs)
+            }),
+            Self::Scala(resolver) => refs().map_or_else(Join::default, |refs| {
                 resolver.join(store, probe, importer, imports, &refs)
             }),
             Self::Terraform(resolver) => {
