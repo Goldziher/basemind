@@ -38,7 +38,7 @@ impl Retrieval {
         // searching documents while the host backend covers memory.
         #[cfg(all(feature = "documents", not(feature = "code-search")))]
         {
-            self.documents = std::sync::Arc::new(crate::scanner_docs_lane::DocumentLane);
+            self.documents = std::sync::Arc::new(crate::scanner_docs_lane::DocumentLane::new());
             self.documents_local = true;
         }
         self
@@ -67,7 +67,7 @@ impl Retrieval {
         let retrieval = Self::none();
         #[cfg(feature = "code-search")]
         let mut retrieval = retrieval.embedder(std::sync::Arc::new(crate::embeddings::ScanEmbedder::with_component(
-            component,
+            component.clone(),
         )));
         #[cfg(feature = "code-search")]
         {
@@ -80,7 +80,9 @@ impl Retrieval {
         #[cfg(all(feature = "intelligence", any(feature = "documents", feature = "code-search")))]
         let retrieval = retrieval.vectors(std::sync::Arc::new(crate::scanner_vectors::LanceVectors));
         #[cfg(feature = "documents")]
-        let retrieval = retrieval.documents(std::sync::Arc::new(crate::scanner_docs_lane::DocumentLane));
+        let retrieval = retrieval.documents(std::sync::Arc::new(
+            crate::scanner_docs_lane::DocumentLane::with_component(component.clone()),
+        ));
         #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
         let retrieval = retrieval.mark_local();
         retrieval

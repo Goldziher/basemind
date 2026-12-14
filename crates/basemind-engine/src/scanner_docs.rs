@@ -31,7 +31,7 @@ use xberg::embeddings::{EMBEDDING_PRESETS, EmbeddingPreset};
 
 use crate::config::{DocumentsConfig, ResourcesConfig};
 use crate::extract::ExtractError;
-use crate::extract::doc::{DocBlobs, DocConfig, FileMapDoc, extract_doc};
+use crate::extract::doc::{DocBlobs, DocConfig, FileMapDoc};
 use crate::hashing::{self, Hash};
 use crate::scan_retrieval::PendingDocBatch;
 use crate::scanner::EmbedMode;
@@ -179,11 +179,24 @@ fn extract_document(
     doc_config: &DocConfig,
 ) -> Result<(FileMapDoc, bool), anyhow::Error> {
     use crate::extract::doc::ComponentDoc;
-    let builtin = || extract_doc(abs, Some(mime_type), doc_config).with_context(|| format!("extract document {rel}"));
+    // The `semantic` component's embedder, when one is installed: document vectors come from it
+    // before this build's in-process model (ADR-0063, ADR-0064).
+    let component = store.embedder().cloned();
+    let builtin = || {
+        crate::extract::doc::extract_doc_with(abs, Some(mime_type), doc_config, component.clone())
+            .with_context(|| format!("extract document {rel}"))
+    };
     let Some(extractor) = store.document_extractor() else {
         return builtin().map(|doc| (doc, false));
     };
-    match crate::extract::doc::extract_with_component(abs, rel, mime_type, doc_config, extractor.as_ref())? {
+    match crate::extract::doc::extract_with_component_using(
+        abs,
+        rel,
+        mime_type,
+        doc_config,
+        extractor.as_ref(),
+        component.clone(),
+    )? {
         ComponentDoc::Extracted(doc) => Ok((*doc, false)),
         ComponentDoc::NotUsed => builtin().map(|doc| (doc, false)),
         ComponentDoc::Failed(reason) => {

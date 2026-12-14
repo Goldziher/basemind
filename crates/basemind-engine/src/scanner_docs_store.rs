@@ -544,7 +544,7 @@ impl BackendDocuments {
         wiring: Arc<std::sync::Mutex<crate::scan_retrieval::HostWiring>>,
     ) -> Self {
         Self {
-            inner: DocumentLane,
+            inner: DocumentLane::new(),
             backend,
             wiring,
         }

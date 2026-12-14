@@ -15,6 +15,7 @@
 //! [`super::doc_record`], which compiles without xberg so the ungated helper path can store it.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use xberg::core::config::ExtractionConfig;
@@ -28,6 +29,7 @@ pub use super::doc_record::{
 use super::{ExtractError, SCHEMA_VER};
 use crate::config::DocumentModelProfile;
 use crate::config::engine::DocIsolation;
+use crate::embed_seam::Embedder;
 
 #[path = "doc_text.rs"]
 pub(crate) mod text;
@@ -41,15 +43,29 @@ use map::{entity_rows, keyword_rows, map_language_confidences, metadata_pairs, s
 
 pub(crate) use super::doc_component::ComponentDoc;
 
-/// Extract `path` through an installed helper, then give its document the vectors this build's
-/// embedder produces. The component half runs in both builds; embedding is the part only a
-/// `documents` build links.
+/// [`extract_with_component_using`] with no component: the parity tests' entry, which compares the
+/// helper's answer with the in-core extractor's.
+#[cfg(test)]
 pub(crate) fn extract_with_component(
     path: &Path,
     rel: &str,
     mime_type: &str,
     config: &DocConfig,
     extractor: &dyn super::doc_seam::DocumentExtractor,
+) -> Result<ComponentDoc, ExtractError> {
+    extract_with_component_using(path, rel, mime_type, config, extractor, None)
+}
+
+/// Extract `path` through an installed helper, then give its document the vectors `component`
+/// produces, or this build's in-process embedder's. The component half runs in both builds;
+/// embedding is the part only a `documents` build links.
+pub(crate) fn extract_with_component_using(
+    path: &Path,
+    rel: &str,
+    mime_type: &str,
+    config: &DocConfig,
+    extractor: &dyn super::doc_seam::DocumentExtractor,
+    component: Option<Arc<dyn Embedder>>,
 ) -> Result<ComponentDoc, ExtractError> {
     let outcome = super::doc_component::extract_with_component(path, rel, mime_type, config, extractor)?;
     Ok(match outcome {
@@ -60,7 +76,12 @@ pub(crate) fn extract_with_component(
             } else {
                 Vec::new()
             };
-            ComponentDoc::Extracted(Box::new(embed_extracted(path, Extracted { doc: *doc, dense }, config)))
+            ComponentDoc::Extracted(Box::new(embed_extracted(
+                path,
+                Extracted { doc: *doc, dense },
+                config,
+                component,
+            )))
         }
         ComponentDoc::NotUsed => ComponentDoc::NotUsed,
         ComponentDoc::Failed(reason) => ComponentDoc::Failed(reason),
@@ -157,6 +178,17 @@ fn retry_budget(
 /// Extraction runs on a thread of this process or, under [`DocIsolation::Process`], in a pooled worker
 /// process; embedding always runs here, because the embedder lives in this process.
 pub fn extract_doc(path: &Path, mime_type: Option<&str>, config: &DocConfig) -> Result<FileMapDoc, ExtractError> {
+    extract_doc_with(path, mime_type, config, None)
+}
+
+/// [`extract_doc`], with `component` asked for the document's vectors before this build's
+/// in-process embedder (ADR-0063, ADR-0064).
+pub(crate) fn extract_doc_with(
+    path: &Path,
+    mime_type: Option<&str>,
+    config: &DocConfig,
+    component: Option<Arc<dyn Embedder>>,
+) -> Result<FileMapDoc, ExtractError> {
     if let Some(phase) = &config.phase {
         admit_to_phase(path, phase)?;
     }
@@ -164,7 +196,7 @@ pub fn extract_doc(path: &Path, mime_type: Option<&str>, config: &DocConfig) -> 
         DocIsolation::Thread => extract_unembedded(path, mime_type, config)?,
         DocIsolation::Process => super::doc_pool::extract(path, mime_type, config)?,
     };
-    Ok(embed_extracted(path, extracted, config))
+    Ok(embed_extracted(path, extracted, config, component))
 }
 
 /// A document extracted and chunked, before any vector exists: what crosses the pipe from an
@@ -313,7 +345,12 @@ pub(crate) fn extract_unembedded(
 /// Give an [`Extracted`] document its vectors, in this process. An embedder that cannot load or run
 /// leaves the document indexed without vectors: it is still found by the lexical lane, and the vector
 /// lane says it has none (review M1).
-pub(crate) fn embed_extracted(path: &Path, extracted: Extracted, config: &DocConfig) -> FileMapDoc {
+pub(crate) fn embed_extracted(
+    path: &Path,
+    extracted: Extracted,
+    config: &DocConfig,
+    component: Option<Arc<dyn Embedder>>,
+) -> FileMapDoc {
     let Extracted { mut doc, dense } = extracted;
     if !(embedding_requested(config) && !dense.is_empty()) {
         return doc;
@@ -325,6 +362,7 @@ pub(crate) fn embed_extracted(path: &Path, extracted: Extracted, config: &DocCon
             config.embed_max_threads,
             config.embed_batch_size,
             config.onnx_provider,
+            component.as_ref(),
             inputs,
         )
     });
@@ -334,7 +372,7 @@ pub(crate) fn embed_extracted(path: &Path, extracted: Extracted, config: &DocCon
             if dim > 0 {
                 doc.embedding_model = config.embedding_preset.as_deref().map_or_else(
                     || "default".to_string(),
-                    |p| crate::embeddings::model_key(p).into_owned(),
+                    |p| crate::embed_presets::model_key(p).into_owned(),
                 );
             }
         }
