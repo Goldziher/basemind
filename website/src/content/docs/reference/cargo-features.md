@@ -35,7 +35,10 @@ every feature of the `basemind` crate and of `basemind-engine`; the
 | `otel` | none | OpenTelemetry export of the engine's spans and a small metric set, over OTLP HTTP/protobuf or a JSON Lines file. A build without it contains no OpenTelemetry code. Never part of `full`. See [Observability](/reference/observability/). | no |
 | `system-allocator` | none | The system allocator instead of mimalloc, for leak checking only. Never shipped. | no |
 | `test-support` | none | Helpers that the tests of dependent crates use. Not for production builds. | no |
-| `full` | see the "In `full`" column | `documents`, `documents-ocr`, `documents-heic`, `documents-ner`, `intelligence`, `memory`, `comms`, `code-intel` and `code-search`. | not applicable |
+| `bundle-semantic` | `intelligence`, `code-search`, `memory`, `documents-ner`, `tokenizer` | The `semantic` helper's in-core stack linked in-process, for parity tests and distributors (epic #843). `slim` answers through the helper instead. | yes |
+| `bundle-documents` | `documents`, `documents-ocr`, `documents-heic`, `intelligence` | The `documents` helper's in-core stack linked in-process: extraction, OCR and HEIC. `slim` answers through the helper instead. | yes |
+| `bundle-resolver-python` | `code-intel-python` | ty's module resolver linked in-process, the parity baseline for `resolver-python`. `slim` answers through the helper instead. | yes |
+| `full` | see the "In `full`" column | The three `bundle-*` sets plus `comms`, `code-intel`, `code-intel-scip` and `sql-ast`: every engine linked in-process for parity tests and distributors. | not applicable |
 
 `documents` alone includes neither OCR nor NER. Without `documents-ocr`, raster images are not indexed
 as documents and a PDF with no text layer is indexed with no text, with a warning naming the file and
