@@ -15,15 +15,8 @@ use lancedb::query::{ExecutableQuery, QueryBase};
 
 use super::schema::{MEMORY_TABLE, memory_schema};
 use super::{LanceStore, MemoryHit, MemoryRow, escape_sql_literal, memory_namespace_predicate};
+use crate::lance_rows::MemoryStamps;
 use crate::scan_retrieval::RetrievalError;
-
-/// The rows of one memory namespace, by key: the `updated_at` each was embedded from, and the keys
-/// that have more than one row (two processes upserting the same note at once).
-#[derive(Debug, Default)]
-pub struct MemoryStamps {
-    pub stamps: ahash::AHashMap<String, i64>,
-    pub duplicated: ahash::AHashSet<String>,
-}
 
 /// Predicate selecting the rows of `keys` in one `(scope, visibility, agent_id)` namespace.
 pub(super) fn memory_keys_predicate(scope: &str, visibility: &str, agent_id: &str, keys: &[&str]) -> String {

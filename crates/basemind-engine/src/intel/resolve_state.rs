@@ -54,7 +54,7 @@ use crate::index::view::IndexView;
 use crate::intel::model::RESOLVE_EPOCH;
 use crate::intel::python_resolver;
 use crate::intel::resolve_cache;
-use crate::intel::resolve_pass::{PathDelta, resolve_pass, resolve_pass_incremental};
+use crate::intel::resolve_pass::{PathDelta, apply_external_indexes, resolve_pass, resolve_pass_incremental};
 use crate::intel::resolver_io::{self, Cursor, HASH_LEN, Hash, Recorded, Recording, Seen};
 use crate::path::RelPath;
 use crate::store::Store;
@@ -592,7 +592,10 @@ pub(crate) fn resolve_for_scan(
         ),
     }
     if mode == ResolveMode::Skipped {
-        return (true, mode);
+        // Nothing changed under the recorded state, but an index rebuilt since the last scan still has to
+        // be read, and the stage leaves the index as it is when the edges it computes are the ones there.
+        let applied = apply_external_indexes(root, store, precise, footprint, intel, events);
+        return (applied, mode);
     }
     let recording = Recording::begin(root, {
         let indexed = indexed_paths(store);
@@ -614,6 +617,7 @@ pub(crate) fn resolve_for_scan(
         ),
         _ => resolve_pass(root, store, precise, footprint, intel, events),
     };
+    let complete = complete && apply_external_indexes(root, store, precise, footprint, intel, events);
     let observed = recording.finish();
     if complete {
         let reads = match (mode, recorded) {

@@ -195,6 +195,63 @@ pub(crate) fn resolve_pass(
     committed
 }
 
+/// The external-index stage of a scan's resolve phase (issues #811, #819, #820): after the per-file
+/// engines' edges are in, the configured indexes' edges replace them at the uses the indexes cover.
+/// Does nothing, and reads nothing, unless `[code_intel.external_indexes]` is enabled and the build has
+/// `code-intel-scip`.
+///
+/// Files whose index edges were withdrawn (they changed after the index was built) are resolved again
+/// by the scoped pass, which restores the engines' edges for them and for their importers, and the
+/// stage runs once more to give back the index's edges that pass cleared in them. Returns whether
+/// every commit succeeded.
+#[cfg(feature = "code-intel-scip")]
+pub(crate) fn apply_external_indexes(
+    root: &Path,
+    store: &Store,
+    precise: bool,
+    footprint: MaxFootprint,
+    intel: &CodeIntelConfig,
+    events: &crate::events::Sink,
+) -> bool {
+    let config = &intel.external_indexes;
+    let Some(index_db) = store.index_db.as_ref().filter(|_| config.enabled) else {
+        return true;
+    };
+    let run = || {
+        crate::intel::scip::stage::run_stage(&crate::intel::scip::stage::StageInputs {
+            root,
+            store,
+            index_db,
+            config,
+            commits_behind: &|_| None,
+        })
+    };
+    let first = run();
+    if first.reresolve.is_empty() {
+        return first.committed;
+    }
+    let delta = PathDelta {
+        changed: &first.reresolve,
+        removed: &[],
+        other: &[],
+    };
+    let resolved = resolve_pass_incremental(root, store, &delta, precise, footprint, intel, events);
+    first.committed && resolved && run().committed
+}
+
+/// Without the `code-intel-scip` feature no external index is read.
+#[cfg(not(feature = "code-intel-scip"))]
+pub(crate) fn apply_external_indexes(
+    _root: &Path,
+    _store: &Store,
+    _precise: bool,
+    _footprint: MaxFootprint,
+    _intel: &CodeIntelConfig,
+    _events: &crate::events::Sink,
+) -> bool {
+    true
+}
+
 /// What a watcher event touched. `changed` are the re-indexed files, `removed` the files that left
 /// the index, `other` paths that are not indexed (a `tsconfig.json`, a `package.json`) but that a
 /// resolver may have read or probed for. All are repo-relative.

@@ -190,12 +190,26 @@ fn a_damaged_index_fails_that_index_only() {
 }
 
 #[test]
-fn an_index_in_another_format_is_not_ingested() {
-    let fixture = fixture();
-    let mut config = config(true);
-    config.index[0].format = ExternalIndexFormat::Hiedb;
-    let outcome = run(&fixture, &config);
-    assert!(matches!(&outcome.indexes[0].run, IndexRun::Skipped(reason) if reason.contains("hiedb")));
+fn a_compiler_index_that_cannot_be_read_fails_that_index_only() {
+    for format in [ExternalIndexFormat::Hiedb, ExternalIndexFormat::Indexstore] {
+        let fixture = fixture();
+        let mut config = config(true);
+        config.index[0].format = format;
+        if format == ExternalIndexFormat::Indexstore {
+            let store = fixture.root.join("store");
+            std::fs::create_dir(&store).expect("store dir");
+            std::fs::write(store.join("garbage"), b"not a store").expect("write");
+            config.index[0].path = "store".to_string();
+        }
+        let outcome = run(&fixture, &config);
+        assert!(
+            matches!(&outcome.indexes[0].run, IndexRun::Failed(_)),
+            "{}: {:?}",
+            format.as_str(),
+            outcome.indexes[0].run
+        );
+        assert!(outcome.committed);
+    }
 }
 
 #[test]

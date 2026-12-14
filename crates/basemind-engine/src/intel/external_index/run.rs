@@ -24,8 +24,10 @@ const POLL: Duration = Duration::from_millis(25);
 pub struct IndexerCommand {
     pub program: String,
     pub args: Vec<String>,
-    /// The index file the command writes, absolute.
+    /// The index the command writes, absolute: a regular file, or with `directory` a directory.
     pub output: PathBuf,
+    /// Whether `output` is a directory (an index store) rather than a file.
+    pub directory: bool,
     /// The output's size cap, in bytes.
     pub max_bytes: u64,
     pub timeout: Duration,
@@ -54,7 +56,7 @@ pub enum RunError {
         status: String,
         log: PathBuf,
     },
-    #[error("`{program}` finished but its output {output} is not a regular file")]
+    #[error("`{program}` finished but its output {output} is not a regular file or directory as expected")]
     NoOutput { program: String, output: PathBuf },
     #[error("`{program}` wrote {size} bytes to {output}, over the {max} byte cap")]
     TooLarge {
@@ -65,7 +67,7 @@ pub enum RunError {
     },
 }
 
-/// Run `command` in `root`, logging to `log`. Returns the output's size in bytes.
+/// Run `command` in `root`, logging to `log`. Returns the output's size in bytes (zero for a directory).
 pub fn run_indexer(root: &Path, command: &IndexerCommand, log: &Path) -> Result<u64, RunError> {
     let open = || {
         OpenOptions::new()
@@ -123,16 +125,20 @@ pub fn run_indexer(root: &Path, command: &IndexerCommand, log: &Path) -> Result<
 }
 
 fn check_output(command: &IndexerCommand) -> Result<u64, RunError> {
-    let meta = std::fs::symlink_metadata(&command.output)
-        .ok()
-        .filter(std::fs::Metadata::is_file);
+    let meta = std::fs::symlink_metadata(&command.output).ok().filter(|meta| {
+        if command.directory {
+            meta.is_dir()
+        } else {
+            meta.is_file()
+        }
+    });
     let Some(meta) = meta else {
         return Err(RunError::NoOutput {
             program: command.program.clone(),
             output: command.output.clone(),
         });
     };
-    if meta.len() > command.max_bytes {
+    if !command.directory && meta.len() > command.max_bytes {
         return Err(RunError::TooLarge {
             program: command.program.clone(),
             output: command.output.clone(),
@@ -140,7 +146,7 @@ fn check_output(command: &IndexerCommand) -> Result<u64, RunError> {
             max: command.max_bytes,
         });
     }
-    Ok(meta.len())
+    Ok(if command.directory { 0 } else { meta.len() })
 }
 
 #[cfg(test)]

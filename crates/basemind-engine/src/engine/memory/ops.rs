@@ -267,7 +267,7 @@ fn remove_record(idx: &IndexDb, scope: &str, vis_byte: u8, owner: &str, key: &st
 
 /// Micro-timestamp source shared with the LanceDB row stamping so both stores agree.
 fn now_micros() -> i64 {
-    crate::lance::now_micros()
+    crate::lance_rows::now_micros()
 }
 
 /// Read-modify-write core for `memory_put`: preserve any prior `created_at`, stamp a fresh
