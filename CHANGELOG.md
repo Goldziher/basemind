@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `memory` no longer implies `intelligence` (#854, ADR-0064): a build with `memory` alone carries the notes' index, the lexical lane and the seams, and takes embeddings and the dataset from the `semantic` component (ADR-0065). `full` still carries `intelligence`, so the shipped binary is unchanged; a source build with `memory` alone needs the component, and answers a model-unavailable error naming `[components]` when it is not installed. `memory` now implies `embed-presets` (the preset table without ONNX Runtime).
+
 ### Added
 
 - The ty-backed Python name engine behind `[code_intel] python_resolver = "hybrid" | "ty"` (feature `code-intel-ty`, #770, #771, #774; outside `code-intel` and `full` and off by default, the default stays `stackgraph`): each resolve worker keeps one ty database and reuses it across files, binds plain names (loads and augmented-assignment targets) to the binding identifier of their definition in the file, and in `ty` mode also resolves attribute accesses through ty's type inference. Adds the golden-edge precision gate, `examples/python_resolver_dump.rs`, `scripts/measure_python_resolver.sh` and `scripts/check_ty_binary_size.sh` (#772, #773). The numbers behind the gate and the budgets are not recorded yet, so `hybrid` does not become the default (#776). `RESOLVE_EPOCH` is unchanged.
