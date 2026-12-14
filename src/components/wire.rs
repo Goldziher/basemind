@@ -163,6 +163,10 @@ fn vector_store_config(root: &Path) -> Option<ConfigV1> {
 
 /// [`vector_store_config`] under a given environment switch, so the gate can be tested without
 /// mutating the process environment (which races every parallel test).
+#[cfg(all(
+    feature = "intelligence",
+    any(feature = "documents", feature = "code-search", feature = "memory")
+))]
 fn vector_store_config_with(root: &Path, enabled: bool) -> Option<ConfigV1> {
     if !enabled {
         return None;
