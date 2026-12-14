@@ -17,7 +17,10 @@ use ahash::{AHashMap, AHashSet};
 
 use crate::extract::{FileMapL1, SymbolKind};
 use crate::index::keys::EdgeKinds;
+use crate::intel::model::FileResolvedRefs;
+use crate::intel::module_import_join::ExportCache;
 use crate::intel::module_resolver::{ModuleImport, ModuleTarget, Probe, parent_dir};
+use crate::intel::module_terraform::directory_join::Join;
 use crate::store::Store;
 
 /// The L1 `namespace` / `package` rows of every indexed file, by namespace and by file.
@@ -275,9 +278,25 @@ fn using_parts(raw: &str) -> Option<(Vec<String>, bool)> {
 
 /// Kotlin `import` resolution.
 #[derive(Debug, Default)]
-pub struct KotlinNamespaces;
+pub struct KotlinNamespaces {
+    /// What the files an `import` reaches export, for [`Self::join`].
+    exports: ExportCache,
+}
 
 impl KotlinNamespaces {
+    /// Bind the names the `import`s of `importer` (`refs`) bring in, and the uses of them, to the
+    /// top-level declarations of the files `resolved` (what [`Self::resolve`] returned) maps them to.
+    pub(crate) fn join(
+        &mut self,
+        store: &Store,
+        probe: &mut Probe<'_>,
+        importer: &str,
+        resolved: &[ModuleImport],
+        refs: &FileResolvedRefs,
+    ) -> Join {
+        self.exports.join(store, probe, importer, resolved, refs)
+    }
+
     pub(crate) fn resolve(
         &mut self,
         probe: &mut Probe<'_>,
@@ -482,7 +501,7 @@ mod tests {
             import("import com.acme.shapes.Circle"),
             import("import com.acme.shapes.*"),
         ];
-        let mut resolver = KotlinNamespaces;
+        let mut resolver = KotlinNamespaces::default();
         let targets: Vec<ModuleTarget> = resolver
             .resolve(
                 &mut Probe {
@@ -611,7 +630,7 @@ mod tests {
         let index = index.finish();
         let mut probes = ProbeSet::default();
         let lookup = |rel: &str| rel == "app/Util.kt";
-        let targets: Vec<ModuleTarget> = KotlinNamespaces
+        let targets: Vec<ModuleTarget> = KotlinNamespaces::default()
             .resolve(
                 &mut Probe {
                     root: Path::new("."),

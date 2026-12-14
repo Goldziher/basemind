@@ -239,22 +239,20 @@ mod scanned {
                 "{caller:?}"
             );
         }
-        // A caller is followed to the next depth only when its edge is proven.
-        let sea_proven = impact
-            .callers
-            .iter()
-            .any(|caller| caller.path == RelPath::from("src/c.rs") && caller.proven);
+        // `use crate::a::ay` joins to the item `ay` of `src/a.rs`, so both direct callers are proven and
+        // the one in `src/c.rs` is followed to the next depth.
+        assert!(
+            impact.callers.iter().filter(|caller| caller.depth == 1).all(|caller| caller.proven),
+            "{:?}",
+            impact.callers
+        );
         let indirect: Vec<_> = impact
             .callers
             .iter()
             .filter(|caller| caller.depth == 2)
             .map(|caller| (caller.path.to_string(), caller.line, caller.calls.as_str()))
             .collect();
-        if sea_proven {
-            assert_eq!(indirect, [("src/d.rs".to_string(), 2, "sea")]);
-        } else {
-            assert!(indirect.is_empty(), "{indirect:?}");
-        }
+        assert_eq!(indirect, [("src/d.rs".to_string(), 2, "sea")]);
         assert_eq!(impact.callers_truncated_reason, None);
 
         assert_eq!(impact.calls.len(), 1, "{:?}", impact.calls);
@@ -263,8 +261,9 @@ mod scanned {
             (callee.from.to_string(), callee.name.as_str()),
             ("src/a.rs".to_string(), "bee")
         );
-        assert_eq!(callee.proven, callee.path == Some(RelPath::from("src/b.rs")));
-        assert_eq!(callee.resolution, if callee.proven { "imported" } else { "name_only" });
+        assert_eq!(callee.path, Some(RelPath::from("src/b.rs")));
+        assert!(callee.proven);
+        assert_eq!(callee.resolution, "imported");
 
         let imports: Vec<_> = impact
             .dependencies
@@ -283,7 +282,7 @@ mod scanned {
         assert!(shallow.callers.iter().all(|caller| caller.depth == 1));
         assert_eq!(
             shallow.callers_truncated_reason,
-            sea_proven.then_some("depth".to_string()),
+            Some("depth".to_string()),
             "depth 1 stops short of the proven caller `sea`'s callers"
         );
     }

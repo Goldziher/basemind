@@ -24,6 +24,9 @@
 //! Inline modules (`mod tests { … }`) are scopes inside one file: `use super::*` in one resolves to
 //! the file itself, which is not an edge. `pub use` re-exports are not followed: an importer gets an
 //! edge to the module it names, the first hop.
+//!
+//! The name a `use` binds is joined to the item of that name in the module file its path reaches
+//! ([`RustModules::join`]), so a call of an imported function is proven to bind to its definition.
 
 use std::rc::Rc;
 
@@ -31,9 +34,13 @@ use ahash::{AHashMap, AHashSet};
 
 use crate::extract::{Import, Symbol, SymbolKind};
 use crate::index::keys::EdgeKinds;
+use crate::intel::model::FileResolvedRefs;
+use crate::intel::module_import_join::ExportCache;
 use crate::intel::module_resolver::{ModuleImport, ModuleTarget, Probe, join, parent_dir, strip_dir};
 use crate::intel::module_rust_crates::{CrateRef, Manifest, classify_crate, lib_root, normalize, parse_manifest};
+use crate::intel::module_terraform::directory_join::Join;
 use crate::intel::resolver_io::{self, Coverage};
+use crate::store::Store;
 
 /// Where a crate's module tree is rooted.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -132,6 +139,8 @@ struct DeclaredModule {
 pub struct RustModules {
     manifests: AHashMap<String, Option<Rc<Manifest>>>,
     includers: AHashMap<String, Vec<String>>,
+    /// What the files a `use` reaches export, for [`Self::join`].
+    exports: ExportCache,
 }
 
 /// The package an importer belongs to: its manifest's directory and parse.
@@ -145,6 +154,21 @@ struct Bound<'a> {
 }
 
 impl RustModules {
+    /// Bind the names the `use` declarations of `importer` (`refs`) bring in, and the uses of them, to
+    /// the items of the module files `resolved` (what [`Self::resolve`] returned) maps them to. A
+    /// `pub use` re-export is no item of the file that spells it, so a name imported through one stays
+    /// unbound.
+    pub(crate) fn join(
+        &mut self,
+        store: &Store,
+        probe: &mut Probe<'_>,
+        importer: &str,
+        resolved: &[ModuleImport],
+        refs: &FileResolvedRefs,
+    ) -> Join {
+        self.exports.join(store, probe, importer, resolved, refs)
+    }
+
     /// Resolve one importer whose outline (`symbols`, `imports`) was extracted from the content
     /// `content_hash`. The source is re-read only to tell `mod x;` from `mod x { … }` and to find
     /// `#[path]`; when it no longer hashes to `content_hash` the outline's offsets do not fit it,

@@ -463,6 +463,7 @@ attribute node_symbol = node            => symbol = (source-text node), source_n
 
 (marker_annotation name: (_) @name) @this {
   node @this.ref
+  node @this.lexical_scope
   attr (@this.ref) node_reference = @name
 }
 
@@ -561,7 +562,9 @@ attribute node_symbol = node            => symbol = (source-text node), source_n
   attr (@method.lexical_scope -> @param.def) precedence = 1
 }
 
-(formal_parameter type: (_) @type (_) @name) @param
+; The name is matched by its field: an unanchored `(_)` after the type also matched the `dimensions` of
+; `String args[]`, ran the rule twice and aborted the build on the duplicate scoped variable.
+(formal_parameter type: (_) @type name: (_) @name) @param
 {
   node @param.def
   node @param.lexical_scope
@@ -721,7 +724,7 @@ attribute node_symbol = node            => symbol = (source-text node), source_n
   edge @expr_stmt.after_scope -> @expr_stmt.before_scope
 }
 
-(enhanced_for_statement type: (_) @type (_) @name value: (_) @value body: (_) @body) @stmt {
+(enhanced_for_statement type: (_) @type name: (_) @name value: (_) @value body: (_) @body) @stmt {
   edge @type.lexical_scope -> @stmt.before_scope
   edge @value.lexical_scope -> @stmt.before_scope
   node def

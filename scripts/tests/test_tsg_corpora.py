@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SWEPT = {"java", "csharp", "go", "bash", "starlark", "hcl", "terraform", "proto"}
+SWEPT = {"java", "csharp", "go", "bash", "starlark", "hcl", "terraform", "proto", "python"}
 COMMIT = re.compile(r"^[0-9a-f]{40}$")
 
 
