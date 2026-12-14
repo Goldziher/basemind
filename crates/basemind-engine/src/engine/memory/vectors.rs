@@ -643,30 +643,6 @@ fn still_current(ws: &Workspace, vis_byte: u8, owner: &str, written: Vec<(String
         .all(|((_, embedded_from), stamp)| *stamp == Some(*embedded_from)))
 }
 
-/// A seam inside a backfill pass, between reading a batch's notes and embedding them, where a
-/// test saves one of them again.
-#[cfg(test)]
-pub(crate) mod test_hooks {
-    use std::sync::Mutex;
-
-    use crate::engine::Workspace;
-
-    pub type Hook = Box<dyn FnOnce(&Workspace) + Send + Sync>;
-
-    static WHILE_EMBEDDING: Mutex<Option<(String, Hook)>> = Mutex::new(None);
-
-    /// Run `hook` once, in the next backfill pass of the workspace whose scope is `scope`.
-    pub(crate) fn once_while_embedding(scope: &str, hook: Hook) {
-        *WHILE_EMBEDDING.lock().unwrap() = Some((scope.to_string(), hook));
-    }
-
-    pub(crate) fn while_embedding(ws: &Workspace) {
-        let hook = WHILE_EMBEDDING.lock().unwrap().take_if(|(scope, _)| *scope == ws.scope);
-        if let Some((_, hook)) = hook {
-            hook(ws);
-        }
-    }
-}
 /// The notes of `listed` with their whole text. A listing truncates a long value to a preview;
 /// only those notes are read again, and one deleted since the listing is left out.
 pub(crate) fn whole_notes(
@@ -914,3 +890,32 @@ pub(crate) fn search(ws: &Workspace, params: MemorySearchParams) -> Result<Memor
 #[cfg(all(test, feature = "intelligence"))]
 #[path = "vectors_tests.rs"]
 mod tests;
+
+/// A seam inside a backfill pass, between reading a batch's notes and embedding them, where a
+/// test saves one of them again.
+#[cfg(test)]
+pub(crate) mod test_hooks {
+    use std::sync::Mutex;
+
+    use crate::engine::Workspace;
+
+    pub type Hook = Box<dyn FnOnce(&Workspace) + Send + Sync>;
+
+    static WHILE_EMBEDDING: Mutex<Option<(String, Hook)>> = Mutex::new(None);
+
+    /// Run `hook` once, in the next backfill pass of the workspace whose scope is `scope`.
+    #[cfg_attr(
+        not(feature = "intelligence"),
+        allow(dead_code, reason = "the in-core backfill test is its only caller")
+    )]
+    pub(crate) fn once_while_embedding(scope: &str, hook: Hook) {
+        *WHILE_EMBEDDING.lock().unwrap() = Some((scope.to_string(), hook));
+    }
+
+    pub(crate) fn while_embedding(ws: &Workspace) {
+        let hook = WHILE_EMBEDDING.lock().unwrap().take_if(|(scope, _)| *scope == ws.scope);
+        if let Some((_, hook)) = hook {
+            hook(ws);
+        }
+    }
+}
