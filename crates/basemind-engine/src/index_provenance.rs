@@ -63,12 +63,23 @@ pub struct Builder {
 impl Builder {
     /// The build of this binary under `config`.
     pub fn current(config: &Config) -> Self {
+        Self::current_with_component(config, None)
+    }
+
+    /// [`Self::current`] with the engine tag of a documents helper that answered, when one did: the
+    /// tag is part of the document digest (#855).
+    pub fn current_with_component(config: &Config, component_tag: Option<&str>) -> Self {
+        let doc_digest = rules::doc_digest(&config.documents, &config.resources);
+        let doc_digest = match component_tag {
+            Some(tag) => rules::mark_component(doc_digest, tag),
+            None => doc_digest,
+        };
         Self {
             version: env!("CARGO_PKG_VERSION").to_string(),
             format: crate::version::BLOB_FORMAT,
             extract_epoch: crate::extract::EXTRACT_EPOCH,
             code_digest: rules::code_digest(&config.code_search),
-            doc_digest: rules::doc_digest(&config.documents, &config.resources),
+            doc_digest,
             embedding_model: config.documents.embedding_preset.clone(),
         }
     }
@@ -214,10 +225,11 @@ pub(crate) fn record_scan(store: &mut Store, root: &Path, config: &Config, sourc
     let at = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs());
+    let tag = store.document_extractor().and_then(|extractor| extractor.engine_tag());
     store.index.provenance = Some(Provenance::after_scan(
         store.index.provenance.as_ref(),
         revision,
-        Builder::current(config),
+        Builder::current_with_component(config, tag.as_deref()),
         at,
     ));
 }

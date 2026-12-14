@@ -544,6 +544,10 @@ pub(crate) fn scan_with_observer_capped_with_sink(
 
     let submodule_roots = submodule_roots_for_source(root, &source);
     let mut filters = Filters::build(config, submodule_roots, retrieval)?;
+    if let Some(tag) = store.document_extractor().and_then(|extractor| extractor.engine_tag()) {
+        filters.doc_digest = crate::config::rules::mark_component(std::mem::take(&mut filters.doc_digest), &tag);
+        filters.doc_guard_digest = crate::config::rules::doc_guard_digest(&config.documents, &filters.doc_digest);
+    }
     filters.events = events.clone();
     filters.cap = crate::scanner_cap::ScanCap::with_caps(&store.basemind_dir, caps);
     let policy = matches!(source, ScanSource::WorkingTree)

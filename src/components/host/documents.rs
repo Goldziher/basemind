@@ -20,6 +20,7 @@ pub struct DocumentHelperProxy {
     supervisor: Arc<Supervisor>,
     component: String,
     engine: String,
+    version: Option<String>,
 }
 
 impl DocumentHelperProxy {
@@ -30,7 +31,15 @@ impl DocumentHelperProxy {
             supervisor,
             component: component.into(),
             engine: engine.into(),
+            version: None,
         }
+    }
+
+    /// The locked component version, named in the engine tag the document digest carries.
+    #[must_use]
+    pub fn with_version(mut self, version: impl Into<String>) -> Self {
+        self.version = Some(version.into());
+        self
     }
 
     /// The component id this proxy serves.
@@ -69,6 +78,12 @@ impl DocumentExtractor for DocumentHelperProxy {
         // install failures go with it, or a component installed since would be reported missing for
         // as long as the store stays open.
         self.supervisor.begin_pass();
+    }
+
+    fn engine_tag(&self) -> Option<String> {
+        self.version
+            .as_ref()
+            .map(|version| format!("{}@{version}", self.component))
     }
 }
 

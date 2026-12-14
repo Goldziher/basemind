@@ -258,6 +258,13 @@ pub fn doc_digest(cfg: &DocumentsConfig, resources: &ResourcesConfig) -> String 
     )
 }
 
+/// Stamp `digest` with the `<component>@<version>` engine tag of the documents helper that answered
+/// extraction, so installing or updating the helper re-extracts the documents it covers (#855).
+#[must_use]
+pub fn mark_component(digest: String, component_tag: &str) -> String {
+    format!("{digest}/component={component_tag}")
+}
+
 /// Digest-tag suffix naming the document tiers this binary lacks. A document extracted without OCR,
 /// NER or HEIC decoding is missing text or entities that a build with the tier produces, so the two
 /// builds must not share a digest: swapping binaries then re-extracts. Empty when every tier is
@@ -810,6 +817,21 @@ mod tests {
         assert_eq!(expand_pattern("/"), vec!["/".to_string()]);
         assert!(!matches(&["/"], "a"));
         assert!(!matches(&["/"], "src/lib.rs"));
+    }
+
+    #[test]
+    fn marking_a_component_stamps_the_document_digest_with_its_tag() {
+        let cfg = DocumentsConfig::default();
+        let resources = ResourcesConfig::default();
+        let base = doc_digest(&cfg, &resources);
+        let marked = mark_component(base.clone(), "documents@0.36.0");
+        assert_ne!(marked, base);
+        assert!(marked.ends_with("/component=documents@0.36.0"), "{marked}");
+        assert_ne!(
+            mark_component(base, "documents@0.36.0"),
+            mark_component(doc_digest(&cfg, &resources), "documents@0.36.1"),
+            "updating the helper changes the digest"
+        );
     }
 
     proptest::proptest! {

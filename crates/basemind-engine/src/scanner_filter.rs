@@ -797,7 +797,7 @@ pub fn ignore_walk_builder(dir: &Path, respect_gitignore: bool, follow_links: bo
 /// case a single flat `Gitignore` matcher gets wrong — while each level still reads the ignore
 /// files of its parent directories, so a root `*.log` rule reaches `sub/x.log`.
 pub struct IndexFilter {
-    filters: Filters,
+    pub(crate) filters: Filters,
     root: PathBuf,
     respect_gitignore: bool,
     /// Mirror of `config.scan.follow_symlinks`. Threaded into the per-directory shallow walks so the
