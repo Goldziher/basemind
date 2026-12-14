@@ -198,13 +198,19 @@ fn edge(use_range: (u32, u32), definition_range: (u32, u32), text: &str) -> Reso
     }
 }
 
-/// Narrow a definition's focus range to the identifier it binds. ty focuses an alias on the alias
-/// name and a plain assignment, parameter or `with`/`except`/`for` target on its name, which are
-/// already identifiers; only `import a.b` focuses the dotted path, and it binds `a`.
+/// Narrow a definition's focus range to the identifier it binds. ty focuses an import on the whole
+/// alias node: `x as y` binds `y` and `import a.b` focuses the dotted path, which binds `a`. A plain
+/// assignment, parameter or `with`/`except`/`for` target is focused on its name already.
 pub(crate) fn binding_identifier(text: &str, (start, end): (u32, u32)) -> (u32, u32) {
     let Some(slice) = text.get(start as usize..end as usize) else {
         return (start, end);
     };
+    let mut words = slice.split_whitespace().rev();
+    if let (Some(name), Some("as")) = (words.next(), words.next())
+        && let Ok(length) = u32::try_from(name.len())
+    {
+        return (end - length, end);
+    }
     match slice.find('.') {
         Some(dot) if slice[..dot].chars().all(|c| c.is_alphanumeric() || c == '_') && dot > 0 => {
             (start, start + u32::try_from(dot).unwrap_or(0))

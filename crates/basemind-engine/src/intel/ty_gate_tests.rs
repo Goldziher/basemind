@@ -86,12 +86,12 @@ const NAME_CASES: &[Case] = &[
     Case {
         name: "nonlocal reads the enclosing binding",
         source: "def outer():\n    n = 0  # outer\n\n    def inner():\n        nonlocal n\n        return n  # read\n\n    return inner\n",
-        expect: &[(("return n  # read", "n", 0), ("n = 0  # outer", "n", 0))],
+        expect: &[(("return n  # read", "n", 1), ("n = 0  # outer", "n", 0))],
         forbid: &[],
     },
     Case {
         name: "with, except and for targets bind their names",
-        source: "def f(path):\n    with open(path) as fh:\n        fh.read()  # with\n    try:\n        pass\n    except ValueError as err:\n        raise err  # except\n    for k, v in {}.items():\n        print(k, v)  # for\n",
+        source: "def f(path):\n    with open(path) as fh:\n        fh.read()  # with\n    try:\n        risky()\n    except ValueError as err:\n        raise err  # except\n    for k, v in {}.items():\n        print(k, v)  # for\n",
         expect: &[
             (("fh.read()", "fh", 0), ("as fh", "fh", 0)),
             (("raise err", "err", 0), ("as err", "err", 0)),
@@ -104,7 +104,7 @@ const NAME_CASES: &[Case] = &[
         name: "walrus and match captures bind their names",
         source: "def f(data):\n    if (n := len(data)) > 3:\n        return n  # walrus\n    match data:\n        case [first, *rest]:\n            return first  # match\n",
         expect: &[
-            (("return n  # walrus", "n", 0), ("(n := len", "n", 0)),
+            (("return n  # walrus", "n", 1), ("(n := len", "n", 0)),
             (("return first", "first", 0), ("[first, *rest]", "first", 0)),
         ],
         forbid: &[],
@@ -131,12 +131,9 @@ const NAME_CASES: &[Case] = &[
         forbid: &[],
     },
     Case {
-        name: "several import a.* lines all bind a",
+        name: "several import a.* lines: the last rebinding of a reaches the use",
         source: "import a.b\nimport a.c\na.b.run()\n",
-        expect: &[
-            (("a.b.run", "a", 0), ("import a.b", "a", 0)),
-            (("a.b.run", "a", 0), ("import a.c", "a", 0)),
-        ],
+        expect: &[(("a.b.run", "a", 0), ("import a.c", "a", 0))],
         forbid: &[],
     },
 ];
