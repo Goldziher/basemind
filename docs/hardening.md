@@ -371,7 +371,9 @@ rates compare run to run: `scripts/hardening/tsg_corpora.tsv` pins one public re
 language, and `scripts/hardening/fetch_tsg_corpus.sh LANG DEST` fetches it at that commit and prints
 the sweep command. Corpus-run recipe: fetch the pinned checkout (`fetch_tsg_corpus.sh csharp /tmp/tsg-csharp`), run
 `BASEMIND_TSG_CORPUS_CSHARP=/tmp/tsg-csharp cargo test --features code-intel-stack --test tsg_sweep tsg_sweep_csharp -- --ignored --nocapture`,
-read the `failure causes` list to categorise the `error` files, then set the language's `CEILING_<LANG>`. The ruleset robustness fixes (#862, #836) use this sweep to measure
+read the `failure causes` list to categorise the `error` files, then set the language's `CEILING_<LANG>`. `BASEMIND_TSG_CEILING_<LANG>` (a percent) overrides a language's ceiling for one run, and a malformed value fails the run.
+`scripts/hardening/tsg_sweep_all.sh [DEST [LANG...]]` fetches every pinned corpus (or the named languages) into one
+directory and prints one sweep command each. The ruleset robustness fixes (#862, #836) use this sweep to measure
 their effect.
 
 ## CI (`.github/workflows/hardening.yaml`)
