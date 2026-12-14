@@ -28,15 +28,15 @@ const MAX_LISTED_FAILURES: usize = 25;
 /// Ceiling, in percent of the files swept, on the share that degrade. Permissive until each
 /// language has a measured baseline; ratchet a value down to the measured rate plus a small
 /// margin once its first sweep has run.
-const CEILING_JAVA: f64 = 100.0;
-const CEILING_CSHARP: f64 = 100.0;
-const CEILING_GO: f64 = 100.0;
-const CEILING_BASH: f64 = 100.0;
-const CEILING_STARLARK: f64 = 100.0;
-const CEILING_HCL: f64 = 100.0;
-const CEILING_TERRAFORM: f64 = 100.0;
-const CEILING_PROTO: f64 = 100.0;
-const CEILING_PYTHON: f64 = 100.0;
+const CEILING_JAVA: f64 = 3.0;
+const CEILING_CSHARP: f64 = 20.0;
+const CEILING_GO: f64 = 1.0;
+const CEILING_BASH: f64 = 20.0;
+const CEILING_STARLARK: f64 = 1.0;
+const CEILING_HCL: f64 = 1.0;
+const CEILING_TERRAFORM: f64 = 1.0;
+const CEILING_PROTO: f64 = 1.0;
+const CEILING_PYTHON: f64 = 3.0;
 
 /// The ceiling of a language run: `BASEMIND_TSG_CEILING_<suffix>` when it parses as a percent,
 /// else the language's `CEILING_*` constant.

@@ -1188,6 +1188,9 @@ dependencies = [
  "tree-sitter",
  "tree-sitter-language-pack",
  "ty_module_resolver",
+ "ty_python_core",
+ "ty_python_semantic",
+ "ty_vendored",
  "ureq",
  "xberg",
  "zstd 0.14.5",
@@ -4587,6 +4590,7 @@ dependencies = [
  "compact_str 0.10.0",
  "get-size-derive2",
  "hashbrown 0.17.2",
+ "indexmap 2.14.2",
  "ordermap",
  "smallvec",
  "thin-vec",
@@ -11577,6 +11581,7 @@ checksum = "889be21253e167c4c4481030e82ad49d97a976db78caf80f6e5410cfa989bd80"
 dependencies = [
  "get-size2",
  "ruff_macros",
+ "salsa",
 ]
 
 [[package]]
@@ -11641,6 +11646,58 @@ dependencies = [
  "salsa",
  "thin-vec",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "ruff_python_codegen"
+version = "0.0.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ea72e9b46039920104da6e581783a30b019d5724fe033470a45ae26e36eb598c"
+dependencies = [
+ "ruff_python_ast",
+ "ruff_python_literal",
+ "ruff_python_parser",
+ "ruff_source_file",
+ "ruff_text_size",
+]
+
+[[package]]
+name = "ruff_python_edits"
+version = "0.0.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "58b2df0fd8de0fcb44e03e4cae9bff9f937d572dc9ae5f79ae32eae872e8b5e5"
+dependencies = [
+ "ruff_python_ast",
+ "ruff_source_file",
+ "ruff_text_size",
+]
+
+[[package]]
+name = "ruff_python_importer"
+version = "0.0.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fb351d3dcf2436b74f1e87a429acc88ab8ab881d8353f6d1e8588bbd5c7c621f"
+dependencies = [
+ "anyhow",
+ "ruff_diagnostics",
+ "ruff_python_ast",
+ "ruff_python_codegen",
+ "ruff_python_trivia",
+ "ruff_source_file",
+ "ruff_text_size",
+]
+
+[[package]]
+name = "ruff_python_literal"
+version = "0.0.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "577c1fec1be8f7bc277113414f46fb5f3c885c0027954c0ad6dd33315452f1ea"
+dependencies = [
+ "bitflags 2.13.2",
+ "icu_normalizer",
+ "icu_properties",
+ "itertools 0.15.0",
+ "ruff_python_ast",
 ]
 
 [[package]]
@@ -11709,6 +11766,19 @@ dependencies = [
  "rustc-hash 2.1.4",
  "unicode-ident",
  "unicode-normalization",
+]
+
+[[package]]
+name = "ruff_ranged_value"
+version = "0.0.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5b0a12a512b1d7ae279daf1760397957ff369f10a9952334391c01deddc490dc"
+dependencies = [
+ "ruff_db",
+ "ruff_python_ast",
+ "ruff_text_size",
+ "serde",
+ "toml 1.2.3+spec-1.1.0",
 ]
 
 [[package]]
@@ -11981,6 +12051,7 @@ dependencies = [
  "indexmap 2.14.2",
  "intrusive-collections",
  "inventory",
+ "ordermap",
  "parking_lot 0.12.5",
  "portable-atomic",
  "rustc-hash 2.1.4",
@@ -13794,6 +13865,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ty_combine"
+version = "0.0.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "932af845652080beb7800a1955b6f8cd574dca011004d0e08944958fd59615a5"
+dependencies = [
+ "ordermap",
+ "ruff_db",
+ "ruff_python_ast",
+ "ruff_ranged_value",
+]
+
+[[package]]
 name = "ty_module_resolver"
 version = "0.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -13821,12 +13904,123 @@ dependencies = [
 ]
 
 [[package]]
+name = "ty_python_core"
+version = "0.0.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c2b7ac058dcb084042b75b2414614ef72a615feaa6b3a98995b7ddd9fc6452ae"
+dependencies = [
+ "bitflags 2.13.2",
+ "bitvec",
+ "char_str",
+ "get-size2",
+ "hashbrown 0.17.2",
+ "itertools 0.15.0",
+ "ruff_db",
+ "ruff_index",
+ "ruff_memory_usage",
+ "ruff_python_ast",
+ "ruff_python_parser",
+ "ruff_text_size",
+ "rustc-hash 2.1.4",
+ "salsa",
+ "smallvec",
+ "static_assertions",
+ "thin-vec",
+ "tracing",
+ "ty_combine",
+ "ty_module_resolver",
+ "ty_site_packages",
+ "ty_vendored",
+]
+
+[[package]]
+name = "ty_python_semantic"
+version = "0.0.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "83a0e1af3f44f7d786ce2e52f81b1a194f2fc842901b58c17f42939b2926d2f9"
+dependencies = [
+ "bitflags 2.13.2",
+ "char_str",
+ "compact_str 0.10.0",
+ "drop_bomb",
+ "get-size2",
+ "indexmap 2.14.2",
+ "itertools 0.15.0",
+ "memchr",
+ "ordermap",
+ "rayon",
+ "ruff_db",
+ "ruff_diagnostics",
+ "ruff_index",
+ "ruff_macros",
+ "ruff_memory_usage",
+ "ruff_python_ast",
+ "ruff_python_codegen",
+ "ruff_python_edits",
+ "ruff_python_importer",
+ "ruff_python_literal",
+ "ruff_python_parser",
+ "ruff_python_stdlib",
+ "ruff_python_trivia",
+ "ruff_source_file",
+ "ruff_text_size",
+ "rustc-hash 2.1.4",
+ "salsa",
+ "smallvec",
+ "static_assertions",
+ "strum 0.28.0",
+ "strum_macros 0.28.0",
+ "thiserror 2.0.21",
+ "tracing",
+ "ty_combine",
+ "ty_module_resolver",
+ "ty_python_core",
+ "ty_site_packages",
+ "ty_static",
+]
+
+[[package]]
+name = "ty_site_packages"
+version = "0.0.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3f9971055d942f8bcb963a5381b58c47b73f59255e7f71f74e0f43e2b7585e55"
+dependencies = [
+ "camino",
+ "colored",
+ "get-size2",
+ "indexmap 2.14.2",
+ "ruff_annotate_snippets",
+ "ruff_db",
+ "ruff_python_ast",
+ "ruff_python_trivia",
+ "ruff_source_file",
+ "ruff_text_size",
+ "strum 0.28.0",
+ "strum_macros 0.28.0",
+ "tracing",
+ "ty_static",
+]
+
+[[package]]
 name = "ty_static"
 version = "0.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a1a72a8791d53b26590ba067b74930926e20bdc50f8928c75dc13662d6b878b2"
 dependencies = [
  "ruff_macros",
+]
+
+[[package]]
+name = "ty_vendored"
+version = "0.0.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "45c54d77272ac0fcdbf32964fa8d64fbbe74d05161fbb01fbe374467c1d557a8"
+dependencies = [
+ "path-slash",
+ "ruff_db",
+ "static_assertions",
+ "walkdir",
+ "zip",
 ]
 
 [[package]]
