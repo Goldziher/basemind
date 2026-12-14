@@ -339,10 +339,17 @@ fn scan_paths_inner(
     let nothing_removed = removed.is_empty() && doc_removed.is_empty();
     #[cfg(not(feature = "documents"))]
     let nothing_removed = removed.is_empty();
+    // A rebuilt external index is not code and no resolver probes it, so it is named before the
+    // probed-only filter drops it.
+    let external_touched = crate::intel::external_index::touches_configured_index(
+        root,
+        &config.code_intel.external_indexes,
+        &other,
+    );
     let other = store.index_db.as_ref().map_or_else(Vec::new, |db| {
         crate::intel::resolve_pass::probed_only(&db.view(), other)
     });
-    if rels.is_empty() && nothing_removed && other.is_empty() {
+    if rels.is_empty() && nothing_removed && other.is_empty() && !external_touched {
         return Ok(ScanReport::default());
     }
 
@@ -491,21 +498,40 @@ fn scan_paths_inner(
         let complete = pool.install(crate::spans::carry(|| {
             // The resolve pass builds its admission gate on this pool worker. ~keep
             let _scope = crate::engine::pools::enter(&resolve_pools);
-            crate::intel::resolve_state::run_watcher_pass(root, store, precise, &covered, resolve_was_owed, || {
-                crate::intel::resolve_pass::resolve_pass_incremental(
+            let complete = crate::intel::resolve_state::run_watcher_pass(
+                root,
+                store,
+                precise,
+                &covered,
+                resolve_was_owed,
+                || {
+                    crate::intel::resolve_pass::resolve_pass_incremental(
+                        root,
+                        store,
+                        &crate::intel::resolve_pass::PathDelta {
+                            changed: &rels,
+                            removed: &removed,
+                            other: &other,
+                        },
+                        precise,
+                        config.resources.max_footprint_mb,
+                        &config.code_intel,
+                        events,
+                    )
+                },
+            );
+            // The pass re-resolved the changed files, so a rebuilt index is read again, not reused.
+            let indexes_applied = !external_touched
+                || crate::intel::resolve_pass::apply_external_indexes(
                     root,
                     store,
-                    &crate::intel::resolve_pass::PathDelta {
-                        changed: &rels,
-                        removed: &removed,
-                        other: &other,
-                    },
                     precise,
                     config.resources.max_footprint_mb,
                     &config.code_intel,
                     events,
-                )
-            })
+                    false,
+                );
+            complete && indexes_applied
         }));
         resolved = complete;
         if complete

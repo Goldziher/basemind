@@ -107,6 +107,11 @@ pub struct StatusResponse {
     /// none did (or the index predates the summary), so a healthy index answers as before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolution_degraded: Option<crate::intel::degraded::DegradedResolution>,
+    /// The external indexes (`[code_intel.external_indexes]`) the workspace uses: each one's path and
+    /// format, how its last ingest ended, and how many documents and edges it gave. Absent when none
+    /// is configured or the feature is off.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub external_indexes: Vec<crate::intel::external_index::record::ExternalIndexCoverage>,
     /// The engine components this build can run and their state on this machine (ADR-0063).
     /// Absent when no lock is embedded and no component exists; a missing component is not an
     /// error, because the built-in engine answered.

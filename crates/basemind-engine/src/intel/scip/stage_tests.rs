@@ -72,7 +72,24 @@ fn run(fixture: &Fixture, config: &ExternalIndexesConfig) -> StageOutcome {
         index_db,
         config,
         commits_behind: &|_| None,
+        reuse_unchanged: false,
     })
+}
+
+fn run_reusing(fixture: &Fixture, config: &ExternalIndexesConfig) -> StageOutcome {
+    let index_db = fixture.store.index_db.as_ref().expect("index db");
+    run_stage(&StageInputs {
+        root: &fixture.root,
+        store: &fixture.store,
+        index_db,
+        config,
+        commits_behind: &|_| None,
+        reuse_unchanged: true,
+    })
+}
+
+fn stored(fixture: &Fixture) -> Option<IngestRecord> {
+    IngestRecord::stored(fixture.store.index_db.as_ref().expect("index db"), "index.scip")
 }
 
 fn definition_of(fixture: &Fixture, use_rel: &str, use_start: u32) -> Option<(String, u32)> {
@@ -231,6 +248,7 @@ fn an_index_far_behind_head_is_reported_stale_and_still_used() {
         index_db,
         config: &config(true),
         commits_behind: &|head| (head == "abc").then_some(51),
+        reuse_unchanged: false,
     });
     assert!(
         outcome.indexes[0]
@@ -240,4 +258,95 @@ fn an_index_far_behind_head_is_reported_stale_and_still_used() {
             .contains("51 commits behind")
     );
     assert_eq!(definition_of(&fixture, "b.go", 26), Some(("a.go".to_string(), 16)));
+}
+
+#[test]
+fn an_index_unchanged_since_its_ingest_is_left_alone_when_the_edges_are_in_place() {
+    let fixture = fixture();
+    run(&fixture, &config(true));
+    let outcome = run_reusing(&fixture, &config(true));
+    assert!(
+        matches!(&outcome.indexes[0].run, IndexRun::Skipped(reason) if reason == UNCHANGED_REASON),
+        "{:?}",
+        outcome.indexes[0].run
+    );
+    assert!(outcome.committed);
+    assert_eq!(definition_of(&fixture, "b.go", 26), Some(("a.go".to_string(), 16)));
+}
+
+#[test]
+fn an_index_never_ingested_is_read_even_when_unchanged_indexes_may_be_reused() {
+    let fixture = fixture();
+    let outcome = run_reusing(&fixture, &config(true));
+    assert!(matches!(outcome.indexes[0].run, IndexRun::Ingested(_)), "{:?}", outcome.indexes[0].run);
+    assert_eq!(definition_of(&fixture, "b.go", 26), Some(("a.go".to_string(), 16)));
+}
+
+#[test]
+fn without_the_edges_in_place_an_unchanged_index_is_read_again() {
+    let fixture = fixture();
+    run(&fixture, &config(true));
+    let outcome = run(&fixture, &config(true));
+    assert!(matches!(outcome.indexes[0].run, IndexRun::Ingested(_)));
+}
+
+#[test]
+fn a_rebuilt_index_is_read_again() {
+    let fixture = fixture();
+    run(&fixture, &config(true));
+    let rebuilt = std::fs::read(fixture.root.join("index.scip")).expect("read");
+    let mut padded = rebuilt;
+    padded.push(0);
+    std::fs::write(fixture.root.join("index.scip"), padded).expect("write");
+    let outcome = run_reusing(&fixture, &config(true));
+    assert!(
+        matches!(outcome.indexes[0].run, IndexRun::Ingested(_) | IndexRun::Failed(_)),
+        "a changed file is not skipped as unchanged: {:?}",
+        outcome.indexes[0].run
+    );
+}
+
+#[test]
+fn narrowing_the_languages_of_an_entry_reads_the_index_again() {
+    let fixture = fixture();
+    run(&fixture, &config(true));
+    let mut narrowed = config(true);
+    narrowed.index[0].languages = vec!["go".to_string()];
+    let outcome = run_reusing(&fixture, &narrowed);
+    assert!(matches!(outcome.indexes[0].run, IndexRun::Ingested(_)), "{:?}", outcome.indexes[0].run);
+}
+
+#[test]
+fn a_failed_index_is_read_again_not_reused() {
+    let fixture = fixture();
+    std::fs::write(fixture.root.join("index.scip"), b"\x12\xff\xff\xff").expect("write");
+    run(&fixture, &config(true));
+    assert_eq!(stored(&fixture).map(|record| record.state), Some(IngestState::Failed));
+    let outcome = run_reusing(&fixture, &config(true));
+    assert!(matches!(outcome.indexes[0].run, IndexRun::Failed(_)), "{:?}", outcome.indexes[0].run);
+}
+
+#[test]
+fn the_record_of_an_ingest_holds_its_counts() {
+    let fixture = fixture();
+    let outcome = run(&fixture, &config(true));
+    let IndexRun::Ingested(report) = &outcome.indexes[0].run else {
+        panic!("expected an ingest");
+    };
+    let record = stored(&fixture).expect("a record");
+    assert_eq!(record.state, IngestState::Ingested);
+    assert_eq!(record.documents, report.documents);
+    assert_eq!(record.edges, 1);
+    assert_eq!(record.stale, 0);
+    assert!(!record.fingerprint.is_empty());
+}
+
+#[test]
+fn a_missing_index_leaves_a_skipped_record_with_the_reason() {
+    let fixture = fixture();
+    std::fs::remove_file(fixture.root.join("index.scip")).expect("remove");
+    run(&fixture, &config(true));
+    let record = stored(&fixture).expect("a record");
+    assert_eq!(record.state, IngestState::Skipped);
+    assert!(record.note.expect("note").contains("does not exist"));
 }

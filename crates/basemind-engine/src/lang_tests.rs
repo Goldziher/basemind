@@ -189,3 +189,9 @@ fn implementations_query_compiles_for_all_override_languages() {
         );
     }
 }
+
+#[test]
+fn a_haskell_source_file_has_a_language_so_hiedb_edges_are_not_dropped() {
+    assert_eq!(detect(Path::new("src/Main.hs")), Some("haskell"));
+    assert_eq!(detect(Path::new("app/Lib/Types.hs")), Some("haskell"));
+}

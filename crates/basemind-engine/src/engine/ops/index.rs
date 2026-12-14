@@ -188,6 +188,7 @@ impl Workspace {
                 queued_scan,
                 degraded: None,
                 resolution_degraded: None,
+                external_indexes: Vec::new(),
                 components: None,
                 indexing,
                 index_build_ms,
@@ -262,6 +263,11 @@ impl Workspace {
                 .as_ref()
                 .and_then(crate::store::StatusSidecar::degraded_summary),
             resolution_degraded: last_scan.as_ref().and_then(|status| status.resolution_degraded.clone()),
+            external_indexes: crate::intel::external_index::record::coverage(
+                &self.root,
+                &self.config.code_intel.external_indexes,
+                store.index_db.as_ref(),
+            ),
             components: None,
             indexing,
             index_build_ms,
