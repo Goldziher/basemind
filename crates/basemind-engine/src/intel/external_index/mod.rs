@@ -119,14 +119,45 @@ pub fn resolve_configured(root: &Path, config: &ExternalIndexesConfig) -> Vec<Re
 /// directory). What the watcher asks to know whether an index was rebuilt under it. Nothing is read
 /// from the disk unless `config` is enabled.
 pub fn touches_configured_index(root: &Path, config: &ExternalIndexesConfig, rels: &[String]) -> bool {
-    resolve_configured(root, config).iter().any(|index| {
-        let Ok(relative) = index.path.strip_prefix(root) else {
-            return false;
-        };
-        let relative = relative.to_string_lossy().replace('\\', "/");
-        rels.iter()
-            .any(|rel| *rel == relative || rel.strip_prefix(&relative).is_some_and(|rest| rest.starts_with('/')))
-    })
+    !touched_configured_indexes(root, config, rels).is_empty()
+}
+
+/// The repo-relative `rels` that are a configured index, or inside one. The watcher forwards these even
+/// though no scan indexes them (a `.scip` or `.hiedb` file is not source, and is usually gitignored).
+/// Resolves the configuration once for all of `rels`; nothing is read unless `config` is enabled.
+pub fn touched_configured_indexes(root: &Path, config: &ExternalIndexesConfig, rels: &[String]) -> Vec<String> {
+    let relatives: Vec<String> = resolve_configured(root, config)
+        .iter()
+        .filter_map(|index| index.path.strip_prefix(root).ok())
+        .map(|relative| relative.to_string_lossy().replace('\\', "/"))
+        .collect();
+    rels.iter()
+        .filter(|rel| {
+            relatives
+                .iter()
+                .any(|relative| *rel == relative || rel.strip_prefix(relative.as_str()).is_some_and(|rest| rest.starts_with('/')))
+        })
+        .cloned()
+        .collect()
+}
+
+/// The absolute `dropped` event paths that are a configured external index or inside one. The watcher's
+/// path filter drops a `.scip` or `.hiedb` file as unindexable (not source, usually gitignored); a
+/// rebuilt index must still reach the scan, which re-ingests it.
+pub fn rebuilt_index_paths(root: &Path, config: &ExternalIndexesConfig, dropped: &[PathBuf]) -> Vec<PathBuf> {
+    if !config.enabled || dropped.is_empty() {
+        return Vec::new();
+    }
+    let rels: Vec<String> = dropped
+        .iter()
+        .filter_map(|p| p.strip_prefix(root).ok())
+        .filter(|rel| rel.components().all(|c| c.as_os_str() != crate::config::BASEMIND_DIR))
+        .map(|rel| rel.to_string_lossy().replace('\\', "/"))
+        .collect();
+    touched_configured_indexes(root, config, &rels)
+        .into_iter()
+        .map(|rel| root.join(rel))
+        .collect()
 }
 
 fn resolve_entry(root: &Path, entry: &ExternalIndexEntry) -> ResolvedIndex {
