@@ -98,7 +98,6 @@ impl EngineError {
 /// [`RetrievalError::retryable`] before converting.
 ///
 /// [`RetrievalError::retryable`]: crate::scan_retrieval::RetrievalError::retryable
-#[cfg(feature = "intelligence")]
 impl From<crate::scan_retrieval::RetrievalError> for EngineError {
     fn from(error: crate::scan_retrieval::RetrievalError) -> Self {
         use crate::scan_retrieval::RetrievalError;

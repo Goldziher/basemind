@@ -32,7 +32,7 @@ pub mod import_graph;
 mod index_view_tests;
 pub mod l1_cache;
 pub mod l1_shared;
-#[cfg(feature = "memory")]
+#[cfg(all(feature = "memory", feature = "intelligence"))]
 pub mod lance_cell;
 pub mod manifests;
 pub mod map_cache;

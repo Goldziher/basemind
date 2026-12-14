@@ -106,7 +106,7 @@ pub struct Workspace {
     #[cfg(feature = "memory")]
     pub memory_owner: String,
     /// The repo group's memory vector store (see `engine::memory::vectors`). Lazy-init on first use.
-    #[cfg(feature = "memory")]
+    #[cfg(all(feature = "memory", feature = "intelligence"))]
     pub(crate) memory_lance: crate::engine::lance_cell::LanceCell,
     /// Memory namespaces `(vis_byte, owner)` whose vector rows a search in this process is bringing
     /// up to date with the notes, or has.
@@ -313,7 +313,7 @@ pub struct Workspace {
     #[cfg(feature = "memory")]
     pub(crate) memory_owner: String,
     /// The repo group's memory vector store (see `engine::memory::vectors`). Lazy-init on first use.
-    #[cfg(feature = "memory")]
+    #[cfg(all(feature = "memory", feature = "intelligence"))]
     pub(crate) memory_lance: crate::engine::lance_cell::LanceCell,
     /// Memory namespaces `(vis_byte, owner)` whose vector rows a search in this process is bringing
     /// up to date with the notes, or has.

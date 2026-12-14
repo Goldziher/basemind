@@ -8,6 +8,7 @@ use crate::config::Config;
 use crate::embeddings::SharedEmbedder;
 #[cfg(feature = "code-search")]
 use crate::lance::PendingBatch;
+#[cfg(feature = "code-search")]
 use crate::lance_rows::CodeRow;
 use crate::scan_retrieval::{RetrievalError, VectorStore};
 #[cfg(feature = "code-search")]
