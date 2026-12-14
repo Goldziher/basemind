@@ -20,7 +20,10 @@ ceiling. A crash fails that one batch; the scan carries on with the built-in eng
 `documents` answers the extracted text, the chunks and the enrichment of a file: the core stores what
 it receives, and the parity test asserts the same text, the same chunks (page ranges included) and the
 same enrichment as the built-in path for every covered format, so a scan through the helper writes the
-blob the built-in extractor would have written.
+blob the built-in extractor would have written. The document digest carries the helper's
+`<component>@<version>` tag when one answered, so installing or updating the helper re-extracts the
+documents through it, and a document the helper fails leaves its siblings indexed while the scan
+carries on.
 
 A format the helper does not cover — an image in a build without the `ocr` tier, or HEIC/HEIF
 without the `heic` tier — is declined, and the built-in extractor answers it. The release build of

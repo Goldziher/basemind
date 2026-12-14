@@ -289,6 +289,10 @@ pub(crate) fn process_doc(
 }
 
 #[cfg(test)]
+#[path = "scanner_docs_component_fault_tests.rs"]
+mod fault_tests;
+
+#[cfg(test)]
 #[path = "scanner_docs_component_stamp_tests.rs"]
 mod stamp_tests;
 
