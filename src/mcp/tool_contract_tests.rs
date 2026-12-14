@@ -153,7 +153,7 @@ async fn a_populated_index_carries_no_empty_index_notice() {
 }
 
 /// The `index_rebuilding` notice every verb tool attaches while the last scan is partial.
-#[cfg(any(feature = "code-search", feature = "documents"))]
+#[cfg(any(feature = "code-search", all(feature = "documents", feature = "intelligence")))]
 fn index_rebuilding_notice() -> Value {
     serde_json::json!({
         "state": "index_rebuilding",
@@ -165,7 +165,7 @@ fn index_rebuilding_notice() -> Value {
 }
 
 /// Record the workspace's last scan as stopped short, as an interrupted first build leaves it.
-#[cfg(any(feature = "code-search", feature = "documents"))]
+#[cfg(any(feature = "code-search", all(feature = "documents", feature = "intelligence")))]
 fn mark_scan_partial(root: &std::path::Path) {
     crate::store::write_status_sidecar(
         &crate::store::workspace_cache_dir(root),
