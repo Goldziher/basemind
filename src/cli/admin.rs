@@ -40,9 +40,10 @@ pub enum AdminCmd {
         tool: Option<String>,
     },
     /// Count tokens in text with the real o200k tokenizer and print just the integer (needs the
-    /// `tokenizer` feature, which `documents` also includes). No `--json` envelope and no MCP
-    /// round trip — this is the CLI-only primitive `benchmarks/run.sh` scripts against so both
-    /// sides of a benchmark task get scored with the same tokenizer.
+    /// `tokenizer` feature, which `documents` also includes, or an installed `semantic` component).
+    /// No `--json` envelope and no MCP round trip — this is the CLI-only primitive
+    /// `benchmarks/run.sh` scripts against so both sides of a benchmark task get scored with the
+    /// same tokenizer.
     #[command(after_long_help = crate::cli::help::ADMIN_TOKENS)]
     Tokens {
         /// Read text from stdin. Currently the only input source; kept as an explicit flag so
@@ -59,28 +60,23 @@ pub enum AdminCmd {
 
 /// Count tokens in stdin and print just the integer, so a shell script can pipe straight into it.
 /// Bypasses the tool dispatch entirely: it is a CLI-only convenience over [`crate::engine::tokens::count_tokens`], not an agent-facing operation.
-#[cfg(feature = "tokenizer")]
 pub(crate) fn run_tokens(out: &mut impl Write) -> Result<()> {
+    let root = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+    if !crate::engine::tokens::tokenizer_available_at(&root) {
+        anyhow::bail!(
+            "`admin tokens` requires the `tokenizer` feature or an installed `semantic` component, \
+             neither of which is available here. Rebuild with `--features tokenizer` (or `--features \
+             documents`, which includes it), or install the component with `basemind component install \
+             semantic`."
+        );
+    }
     let text = read_stdin()?;
-    let count = crate::engine::tokens::count_tokens(&text);
+    let count = crate::engine::tokens::count_tokens_at(&root, &text);
     writeln!(out, "{count}").context("write token count")?;
     Ok(())
 }
 
-/// `tokenizer` (and therefore `documents`) was not compiled in: fail loudly rather than silently
-/// falling back to the `bytes/4` heuristic, which would quietly poison any benchmark comparing
-/// basemind against a baseline.
-#[cfg(not(feature = "tokenizer"))]
-pub(crate) fn run_tokens(_out: &mut impl Write) -> Result<()> {
-    anyhow::bail!(
-        "`admin tokens` requires the `tokenizer` feature, which is not compiled into this \
-         basemind binary. Rebuild with `--features tokenizer` (or `--features documents`, which \
-         includes it)."
-    )
-}
-
 /// Read the whole of stdin as lossy UTF-8, so non-UTF-8 input never aborts the pipe.
-#[cfg(feature = "tokenizer")]
 fn read_stdin() -> Result<String> {
     use std::io::Read;
 

@@ -148,7 +148,19 @@ internal_module!(
     pub mod embed_seam;
 );
 internal_module!(
+    /// The named-entity recognition seam: a factory keyed by the workspace root, so a `semantic`
+    /// component's ONNX backend can extract entities without the core linking `documents-ner`
+    /// (#854). Not gated: every build carries the seam.
+    pub mod ner_seam;
+);
+internal_module!(
     pub mod embed_observer;
+);
+internal_module!(
+    /// The tokenizer seam: a factory keyed by the workspace root (or none for a process-wide
+    /// caller), so a `semantic` component's o200k counter can answer without the core linking
+    /// `tokenizer` (#854). Not gated: every build carries the seam.
+    pub mod token_seam;
 );
 internal_module!(
     pub mod embed_progress;

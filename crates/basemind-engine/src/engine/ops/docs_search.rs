@@ -197,8 +197,13 @@ mod enabled {
                 keywords: p.keywords,
                 path: p.path,
             };
-            let filters =
-                Filters::parse(&request, crate::extract::doc_tiers::entity_filter_unavailable()).map_err(tool_error)?;
+            let ner_available = crate::extract::doc_tiers::ner_compiled()
+                || self.store_read().ner_extractor().is_some();
+            let filters = Filters::parse(
+                &request,
+                crate::extract::doc_tiers::entity_filter_unavailable_with(ner_available),
+            )
+            .map_err(tool_error)?;
             // Applied only to an empty answer: a scan run with CLI or environment overrides can have
             // extracted keywords and entities that the served config does not name.
             let refusal = crate::extract::doc_tiers::extractor_filter_refusal(

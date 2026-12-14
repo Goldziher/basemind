@@ -30,6 +30,7 @@ use super::{ExtractError, SCHEMA_VER};
 use crate::config::DocumentModelProfile;
 use crate::config::engine::DocIsolation;
 use crate::embed_seam::Embedder;
+use crate::ner_seam::NerExtractor;
 
 #[path = "doc_text.rs"]
 pub(crate) mod text;
@@ -53,7 +54,7 @@ pub(crate) fn extract_with_component(
     config: &DocConfig,
     extractor: &dyn super::doc_seam::DocumentExtractor,
 ) -> Result<ComponentDoc, ExtractError> {
-    extract_with_component_using(path, rel, mime_type, config, extractor, None)
+    extract_with_component_using(path, rel, mime_type, config, extractor, None, None)
 }
 
 /// Extract `path` through an installed helper, then give its document the vectors `component`
@@ -66,10 +67,12 @@ pub(crate) fn extract_with_component_using(
     config: &DocConfig,
     extractor: &dyn super::doc_seam::DocumentExtractor,
     component: Option<Arc<dyn Embedder>>,
+    ner: Option<Arc<dyn NerExtractor>>,
 ) -> Result<ComponentDoc, ExtractError> {
     let outcome = super::doc_component::extract_with_component(path, rel, mime_type, config, extractor)?;
     Ok(match outcome {
-        ComponentDoc::Extracted(doc) => {
+        ComponentDoc::Extracted(mut doc) => {
+            super::doc_ner::apply_component_ner(&mut doc, config, ner.as_ref());
             let asked = embedding_requested(config) && doc.chunks.len() <= config.max_chunks_per_document;
             let dense: Vec<String> = if asked {
                 doc.chunks.iter().map(|chunk| chunk.text.clone()).collect()
@@ -178,24 +181,27 @@ fn retry_budget(
 /// Extraction runs on a thread of this process or, under [`DocIsolation::Process`], in a pooled worker
 /// process; embedding always runs here, because the embedder lives in this process.
 pub fn extract_doc(path: &Path, mime_type: Option<&str>, config: &DocConfig) -> Result<FileMapDoc, ExtractError> {
-    extract_doc_with(path, mime_type, config, None)
+    extract_doc_with(path, mime_type, config, None, None)
 }
 
 /// [`extract_doc`], with `component` asked for the document's vectors before this build's
-/// in-process embedder (ADR-0063, ADR-0064).
+/// in-process embedder and `ner` asked for its entities before the tier compiled into the core
+/// (ADR-0063, ADR-0064, #854).
 pub(crate) fn extract_doc_with(
     path: &Path,
     mime_type: Option<&str>,
     config: &DocConfig,
     component: Option<Arc<dyn Embedder>>,
+    ner: Option<Arc<dyn NerExtractor>>,
 ) -> Result<FileMapDoc, ExtractError> {
     if let Some(phase) = &config.phase {
         admit_to_phase(path, phase)?;
     }
-    let extracted = match config.isolation {
+    let mut extracted = match config.isolation {
         DocIsolation::Thread => extract_unembedded(path, mime_type, config)?,
         DocIsolation::Process => super::doc_pool::extract(path, mime_type, config)?,
     };
+    super::doc_ner::apply_component_ner(&mut extracted.doc, config, ner.as_ref());
     Ok(embed_extracted(path, extracted, config, component))
 }
 

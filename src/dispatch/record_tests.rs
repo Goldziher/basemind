@@ -12,6 +12,7 @@ fn record(result: &Result<CallToolResult, McpError>) -> (Vec<(String, Outcome)>,
     let telemetry = Telemetry::new(dir.path());
     recorded::take_tool_calls();
     record_call_to(
+        std::path::Path::new("/served"),
         &telemetry,
         0,
         "code_grep",

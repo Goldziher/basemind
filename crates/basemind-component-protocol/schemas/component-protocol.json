@@ -700,6 +700,125 @@
         "specifier"
       ]
     },
+    "NerBatch": {
+      "description": "A named-entity recognition batch: one document text and the backend settings the host chose.",
+      "type": "object",
+      "properties": {
+        "categories": {
+          "description": "Entity categories to surface; empty uses the backend's default set.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "config_id": {
+          "description": "The configuration generation this batch was built under; a component refuses a batch whose\nid does not match the session's `Configure`.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 0,
+          "minimum": 0
+        },
+        "custom_labels": {
+          "description": "Caller-supplied zero-shot labels.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "engine": {
+          "description": "The engine id the host expects entities from.",
+          "type": "string"
+        },
+        "model": {
+          "description": "Override the backend's default model, when the host's configuration sets one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "description": "The document text to run NER over.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "engine",
+        "text"
+      ]
+    },
+    "NerEntity": {
+      "description": "One named entity found by a [`NerBatch`].",
+      "type": "object",
+      "properties": {
+        "category": {
+          "description": "Lowercase category name (`person`, `organization`, …), or a custom label.",
+          "type": "string"
+        },
+        "confidence": {
+          "description": "Backend confidence in `[0.0, 1.0]`, when the backend reports one.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "float"
+        },
+        "end": {
+          "description": "UTF-8 byte offset where the mention ends (exclusive).",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "start": {
+          "description": "UTF-8 byte offset where the mention starts.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "text": {
+          "description": "The mention exactly as it appeared in the text.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "category",
+        "start",
+        "end"
+      ]
+    },
+    "NerResult": {
+      "description": "The entities a [`NerBatch`] found, in the backend's order.\n\nNot `Eq`: confidences are `f32`.",
+      "type": "object",
+      "properties": {
+        "entities": {
+          "description": "The entities found.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NerEntity"
+          }
+        },
+        "model": {
+          "description": "The model override echoed back, so the host can refuse an answer for another model.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reads": {
+          "description": "Paths the component read outside the batch. A semantic helper reads none.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProbeRecord"
+          }
+        }
+      },
+      "required": [
+        "entities",
+        "reads"
+      ]
+    },
     "ProbeClass": {
       "description": "How a component reached a path outside its batch.",
       "oneOf": [
@@ -884,6 +1003,32 @@
           "additionalProperties": false,
           "required": [
             "rerank"
+          ]
+        },
+        {
+          "description": "Extract named entities from one document text.",
+          "type": "object",
+          "properties": {
+            "ner": {
+              "$ref": "#/$defs/NerBatch"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "ner"
+          ]
+        },
+        {
+          "description": "Count o200k tokens for a batch of texts.",
+          "type": "object",
+          "properties": {
+            "tokenize": {
+              "$ref": "#/$defs/TokenizeBatch"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "tokenize"
           ]
         },
         {
@@ -1231,6 +1376,32 @@
           ]
         },
         {
+          "description": "The named entities found in the document text.",
+          "type": "object",
+          "properties": {
+            "nered": {
+              "$ref": "#/$defs/NerResult"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "nered"
+          ]
+        },
+        {
+          "description": "One o200k token count per input text, in request order.",
+          "type": "object",
+          "properties": {
+            "tokenized": {
+              "$ref": "#/$defs/TokenizeResult"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "tokenized"
+          ]
+        },
+        {
           "description": "The rows the dataset holds from the batch.",
           "type": "object",
           "properties": {
@@ -1339,6 +1510,60 @@
           "type": "string",
           "const": "shutting_down"
         }
+      ]
+    },
+    "TokenizeBatch": {
+      "description": "A tokenizer batch: texts whose o200k token counts the helper answers.\n\nThe texts travel in the header, like an embedding batch, so the host bounds a batch by the frame\ncap and splits it into chunks.",
+      "type": "object",
+      "properties": {
+        "config_id": {
+          "description": "The configuration generation this batch was built under; a component refuses a batch whose\nid does not match the session's `Configure`.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 0,
+          "minimum": 0
+        },
+        "engine": {
+          "description": "The engine id the host expects counts from.",
+          "type": "string"
+        },
+        "texts": {
+          "description": "The texts, in the order the host wants counts back. Empty is a well-formed batch.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "engine",
+        "texts"
+      ]
+    },
+    "TokenizeResult": {
+      "description": "One token count per [`TokenizeBatch`] text, in request order.",
+      "type": "object",
+      "properties": {
+        "counts": {
+          "description": "The counts, one per input text.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "reads": {
+          "description": "Paths the component read outside the batch. A semantic helper reads none.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProbeRecord"
+          }
+        }
+      },
+      "required": [
+        "counts",
+        "reads"
       ]
     },
     "VectorClear": {

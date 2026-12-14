@@ -46,15 +46,49 @@ impl TokenEstimate for BytesPerFour {
     }
 }
 
-/// Count the tokens in `text`.
-#[cfg(feature = "tokenizer")]
+/// Count the tokens in `text`: the counter compiled into the core (`tokenizer`) when present, else
+/// the installed helper, else the `bytes / 4` heuristic (#854). A source build with `tokenizer`
+/// keeps counting in process; a build without it asks the helper.
 pub fn count_tokens(text: &str) -> u64 {
+    count_for_root(None, text)
+}
+
+/// [`count_tokens`] for `root`'s workspace, asking the helper whose `[components]` that repository
+/// allows when this build has no in-core tokenizer.
+pub fn count_tokens_at(root: &std::path::Path, text: &str) -> u64 {
+    count_for_root(Some(root), text)
+}
+
+fn count_for_root(root: Option<&std::path::Path>, text: &str) -> u64 {
+    if cfg!(feature = "tokenizer") {
+        return local_count_tokens(text);
+    }
+    count_with(crate::token_seam::host_tokenizer(root), text)
+}
+
+fn count_with(host: Option<std::sync::Arc<dyn crate::token_seam::Tokenizer>>, text: &str) -> u64 {
+    if let Some(tokenizer) = host {
+        match tokenizer.count_batch(&[text]) {
+            Ok(counts) if counts.len() == 1 => return counts[0],
+            Ok(counts) => tracing::debug!(
+                counts = counts.len(),
+                "the semantic tokenizer answered the wrong number of counts; using the in-core counter"
+            ),
+            Err(reason) => tracing::debug!(%reason, "the semantic tokenizer failed; using the in-core counter"),
+        }
+    }
+    local_count_tokens(text)
+}
+
+/// The counter compiled into the core: xberg's o200k tokenizer under `tokenizer`, else `bytes/4`.
+#[cfg(feature = "tokenizer")]
+fn local_count_tokens(text: &str) -> u64 {
     xberg::chunking::count_tokens(text, None) as u64
 }
 
 /// `bytes / 4` fallback when no tokenizer is compiled in.
 #[cfg(not(feature = "tokenizer"))]
-pub fn count_tokens(text: &str) -> u64 {
+fn local_count_tokens(text: &str) -> u64 {
     (text.len() as u64) / 4
 }
 
@@ -64,25 +98,27 @@ pub const TOKENS_ARE_COUNTED: bool = cfg!(feature = "tokenizer");
 
 /// A string whose o200k count differs from the offline word estimate (2), so a count of it tells
 /// the real tokenizer from the fallback. `benchmarks/eval/run_gate.sh` checks the same pair.
-#[cfg(feature = "tokenizer")]
 pub(crate) const O200K_PROBE: &str = "Hello, world!";
 /// The o200k token count of [`O200K_PROBE`].
-#[cfg(feature = "tokenizer")]
 pub(crate) const O200K_PROBE_TOKENS: u64 = 4;
 
-/// `true` when [`count_tokens`] really counts o200k: the `tokenizer` feature is on and the
-/// tokenizer loaded, which `O200K_PROBE` proves because the word-estimate fallback (an offline
-/// first use) counts it differently. Probed once.
+/// `true` when [`count_tokens`] really counts o200k: an installed helper or the `tokenizer` feature
+/// answered, which `O200K_PROBE` proves because the word-estimate fallback (an offline first use)
+/// counts it differently. Probed once.
 pub fn o200k_counted() -> bool {
-    #[cfg(feature = "tokenizer")]
-    {
-        static COUNTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        *COUNTED.get_or_init(|| count_tokens(O200K_PROBE) == O200K_PROBE_TOKENS)
-    }
-    #[cfg(not(feature = "tokenizer"))]
-    {
-        false
-    }
+    static COUNTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *COUNTED.get_or_init(|| count_tokens(O200K_PROBE) == O200K_PROBE_TOKENS)
+}
+
+/// `true` when [`count_tokens_at`] really counts o200k for `root`'s workspace.
+pub fn o200k_counted_at(root: &std::path::Path) -> bool {
+    count_tokens_at(root, O200K_PROBE) == O200K_PROBE_TOKENS
+}
+
+/// Whether `root` has a tokenizer that can count: the `tokenizer` feature compiled in, or an
+/// installed helper answering for that workspace (#854).
+pub fn tokenizer_available_at(root: &std::path::Path) -> bool {
+    cfg!(feature = "tokenizer") || crate::token_seam::host_tokenizer(Some(root)).is_some()
 }
 
 #[cfg(test)]
@@ -90,7 +126,6 @@ mod tests {
     use super::*;
 
     /// The word estimate must not equal the probe's o200k count, or the probe could not tell them apart.
-    #[cfg(feature = "tokenizer")]
     #[test]
     fn probe_is_not_what_the_word_estimate_counts() {
         assert_ne!(O200K_PROBE.split_whitespace().count() as u64, O200K_PROBE_TOKENS);

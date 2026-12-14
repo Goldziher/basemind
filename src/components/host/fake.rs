@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 
 use basemind_component_protocol::{
     BatchFile, Describe, EmbedBatchResult, ExtractBatchResult, ExtractOutcome, ExtractedChunk, ExtractedDocument,
-    FileOutcome, ModuleBatchResult, ModuleItem, PROTOCOL_VERSION, ProbeRecord, Request, ResolveBatchResult, Response,
-    WireEngine, WireFileFacts, decode_request, encode_response,
+    FileOutcome, ModuleBatchResult, ModuleItem, NerEntity, NerResult, PROTOCOL_VERSION, ProbeRecord, Request,
+    ResolveBatchResult, Response, TokenizeResult, WireEngine, WireFileFacts, decode_request, encode_response,
 };
 
 use super::sidecar::{OpenRequest, Sidecar};
@@ -279,6 +279,38 @@ impl FakeSidecar {
                     model: batch.model.clone(),
                     dimensions: FAKE_DIMENSIONS,
                     vectors: vec![vec![FAKE_VECTOR; FAKE_DIMENSIONS as usize]; batch.texts.len()],
+                    reads: Vec::new(),
+                }))?);
+            }
+            Request::Ner(batch) => {
+                let entities = batch
+                    .text
+                    .find("Ada")
+                    .map(|start| {
+                        let start = u32::try_from(start).unwrap_or(u32::MAX);
+                        vec![NerEntity {
+                            text: "Ada".to_owned(),
+                            category: "person".to_owned(),
+                            start,
+                            end: start.saturating_add(3),
+                            confidence: Some(0.5),
+                        }]
+                    })
+                    .unwrap_or_default();
+                return Ok(encode_response(&Response::Nered(NerResult {
+                    model: batch.model.clone(),
+                    entities,
+                    reads: Vec::new(),
+                }))?);
+            }
+            Request::Tokenize(batch) => {
+                let counts = batch
+                    .texts
+                    .iter()
+                    .map(|text| u64::try_from(text.len()).unwrap_or(u64::MAX))
+                    .collect();
+                return Ok(encode_response(&Response::Tokenized(TokenizeResult {
+                    counts,
                     reads: Vec::new(),
                 }))?);
             }

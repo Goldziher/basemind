@@ -182,8 +182,15 @@ fn extract_document(
     // The `semantic` component's embedder, when one is installed: document vectors come from it
     // before this build's in-process model (ADR-0063, ADR-0064).
     let component = store.embedder().cloned();
+    let ner = store.ner_extractor().cloned();
     let builtin = || {
-        crate::extract::doc::extract_doc_with(abs, Some(mime_type), doc_config, component.clone())
+        crate::extract::doc::extract_doc_with(
+            abs,
+            Some(mime_type),
+            doc_config,
+            component.clone(),
+            ner.clone(),
+        )
             .with_context(|| format!("extract document {rel}"))
     };
     let Some(extractor) = store.document_extractor() else {
@@ -196,6 +203,7 @@ fn extract_document(
         doc_config,
         extractor.as_ref(),
         component.clone(),
+        ner.clone(),
     )? {
         ComponentDoc::Extracted(doc) => Ok((*doc, false)),
         ComponentDoc::NotUsed => builtin().map(|doc| (doc, false)),

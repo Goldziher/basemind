@@ -16,8 +16,9 @@ engines='^(salsa|ruff_|ty_|ty-)'
 # The document stack: xberg and the format/parser/native crates its extraction features pull in.
 # `xberg-tesseract` vendors Tesseract and leptonica; `heifer` is the HEIC decoder.
 documents='^(xberg|xberg-.*|tesseract.*|lept.*|leptonica.*|libheif.*|libde265.*|heifer|pdfium-render|lopdf|calamine|quick-xml|cfb|biblatex|typst-syntax|html-to-markdown-rs|mail-parser|outlook-pst)$'
-# The retrieval stack: LanceDB, DataFusion, Arrow and the ONNX Runtime the embeddings and NER use.
-retrieval='^(lancedb|lancedb-.*|datafusion|datafusion-.*|arrow|arrow-.*|ort|ort-sys)$'
+# The retrieval stack: LanceDB, DataFusion, Arrow, the ONNX Runtime the embeddings and NER use,
+# and the o200k tokenizer tables.
+retrieval='^(lancedb|lancedb-.*|datafusion|datafusion-.*|arrow|arrow-.*|ort|ort-sys|tokenizers)$'
 
 check() {
   local label="$1" pattern="$2" offenders

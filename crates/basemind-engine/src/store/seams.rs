@@ -49,4 +49,17 @@ impl Store {
         self.embedder = Some(embedder);
         self
     }
+
+    /// The named-entity extractor an installed `semantic` component backs, if the host set one.
+    #[must_use]
+    pub fn ner_extractor(&self) -> Option<&std::sync::Arc<dyn crate::ner_seam::NerExtractor>> {
+        self.ner_extractor.as_ref()
+    }
+
+    /// Install `extractor` as the document pass's named-entity extractor for tests.
+    #[must_use]
+    pub fn with_ner_extractor(mut self, extractor: std::sync::Arc<dyn crate::ner_seam::NerExtractor>) -> Self {
+        self.ner_extractor = Some(extractor);
+        self
+    }
 }
