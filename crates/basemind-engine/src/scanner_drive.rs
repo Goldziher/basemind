@@ -619,7 +619,7 @@ where
     }
 
     stats.footprint_ceiling_hit |= ceiling_hit.get();
-    #[cfg(feature = "documents")]
+    #[cfg(all(feature = "documents", feature = "intelligence"))]
     {
         stats.abandoned_extractions = drive.filters.retrieval.documents.abandoned_extractions();
         if stats.abandoned_extractions > 0 {

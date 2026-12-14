@@ -22,10 +22,12 @@
 )]
 
 use serde::Serialize;
+#[cfg(any(feature = "code-search", all(feature = "documents", feature = "intelligence")))]
 use serde::de::DeserializeOwned;
 
 use super::EngineError;
 use super::cursor::{Cursor, stale_cursor};
+#[cfg(any(feature = "code-search", all(feature = "documents", feature = "intelligence")))]
 use super::ranked_cache::RankedCache;
 
 /// Hits per page when the caller passes no `limit`.
@@ -50,6 +52,7 @@ pub(crate) const REASON_DEPTH: &str = "depth";
 /// `generation`, or what `retrieve` returns, kept for the pages and repeats that follow when
 /// `cacheable` says so. A degraded or empty ranking should not be: it is the one most likely to be
 /// different a moment later.
+#[cfg(any(feature = "code-search", all(feature = "documents", feature = "intelligence")))]
 pub(crate) fn ranked_retrieval<R: Serialize + DeserializeOwned>(
     cache: &RankedCache,
     tool: &str,
@@ -213,6 +216,7 @@ mod tests {
         assert!(last.depth_cut);
     }
 
+    #[cfg(any(feature = "code-search", all(feature = "documents", feature = "intelligence")))]
     #[test]
     fn a_later_page_and_a_repeat_do_not_run_the_retrieval_again() {
         use std::sync::atomic::{AtomicUsize, Ordering};

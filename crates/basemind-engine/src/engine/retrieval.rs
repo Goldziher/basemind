@@ -7,14 +7,41 @@
 
 #![cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
 
-use std::sync::{Arc, PoisonError};
+use std::sync::Arc;
+#[cfg(any(
+    feature = "memory",
+    feature = "code-search",
+    all(feature = "documents", feature = "intelligence")
+))]
+use std::sync::PoisonError;
 
 use super::Workspace;
-#[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+#[cfg(any(
+    feature = "memory",
+    feature = "code-search",
+    all(feature = "documents", feature = "intelligence")
+))]
 use super::error::EngineError;
-#[cfg(not(feature = "intelligence"))]
+#[cfg(all(
+    not(feature = "intelligence"),
+    any(
+        feature = "memory",
+        feature = "code-search",
+        all(feature = "documents", feature = "intelligence")
+    )
+))]
 use super::workspace_embedder::ComponentEmbedder;
+#[cfg(any(
+    feature = "memory",
+    feature = "code-search",
+    all(feature = "documents", feature = "intelligence")
+))]
 use super::workspace_embedder::WorkspaceEmbedder;
+#[cfg(any(
+    feature = "memory",
+    feature = "code-search",
+    all(feature = "documents", feature = "intelligence")
+))]
 use crate::scan_retrieval::RetrievalError;
 
 impl Workspace {
@@ -25,6 +52,11 @@ impl Workspace {
     ///
     /// Why no engine could be had: a model that will not load, or a build without the in-process
     /// embedding stack and no `semantic` component installed.
+    #[cfg(any(
+        feature = "memory",
+        feature = "code-search",
+        all(feature = "documents", feature = "intelligence")
+    ))]
     pub(crate) fn embedder(&self) -> Result<Arc<WorkspaceEmbedder>, RetrievalError> {
         if let Some(embedder) = self.embedder.get() {
             return Ok(Arc::clone(embedder));
@@ -39,7 +71,14 @@ impl Workspace {
 
     /// The engine compiled into the core: xberg's preset for `[documents] embedding_preset`, with
     /// the `semantic` component asked first when one is installed.
-    #[cfg(feature = "intelligence")]
+    #[cfg(all(
+        feature = "intelligence",
+        any(
+            feature = "memory",
+            feature = "code-search",
+            all(feature = "documents", feature = "intelligence")
+        )
+    ))]
     fn load_embedder(&self) -> Result<WorkspaceEmbedder, RetrievalError> {
         let config = &self.config;
         let embedder = crate::embeddings::SharedEmbedder::load_with_provider(
@@ -59,7 +98,14 @@ impl Workspace {
 
     /// The `semantic` component's engine: this build has no in-process model, so the component is the
     /// only one there is and its absence is the failure.
-    #[cfg(not(feature = "intelligence"))]
+    #[cfg(all(
+        not(feature = "intelligence"),
+        any(
+            feature = "memory",
+            feature = "code-search",
+            all(feature = "documents", feature = "intelligence")
+        )
+    ))]
     fn load_embedder(&self) -> Result<WorkspaceEmbedder, RetrievalError> {
         let Some(component) = self.store_read().embedder().cloned() else {
             return Err(RetrievalError::ModelUnavailable(
@@ -84,7 +130,7 @@ impl Workspace {
 
     /// The reranker a search runs: the host's engine-wide one, the installed component's for this
     /// workspace, or xberg's `preset` with the configured acceleration.
-    #[cfg(any(feature = "documents", feature = "code-search"))]
+    #[cfg(any(feature = "code-search", all(feature = "documents", feature = "intelligence")))]
     pub(crate) fn reranker_for(&self, preset: &str) -> Arc<dyn crate::rerank_seam::Reranker> {
         self.reranker.get().map_or_else(
             || {
@@ -209,14 +255,22 @@ impl Workspace {
     /// The backend the workspace's retrieval stack names, when it names one: a host that supplied
     /// its own, or a scan that bound the host's store ([`Workspace::host_vector_backend`]). One
     /// lock-free load, so the searches can ask it per call.
-    #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+    #[cfg(any(
+        feature = "memory",
+        feature = "code-search",
+        all(feature = "documents", feature = "intelligence")
+    ))]
     fn named_backend(&self) -> Option<Arc<dyn crate::vector_backend::VectorBackend>> {
         self.retrieval.load_full()?.host_backend()
     }
 
     /// The host factory's answer for this workspace ([`crate::vector_seam`]), asked once and kept:
     /// the scan that writes through it and every search that reads it share one handle.
-    #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+    #[cfg(any(
+        feature = "memory",
+        feature = "code-search",
+        all(feature = "documents", feature = "intelligence")
+    ))]
     fn seam_backend(&self) -> Option<Arc<dyn crate::vector_backend::VectorBackend>> {
         self.host_vector
             .get_or_init(|| {
@@ -231,7 +285,11 @@ impl Workspace {
     /// The host-owned vector store this workspace's scans must write through, when one answers and
     /// the retrieval stack does not already name a backend of its own: the workspace opted into the
     /// `semantic` helper's store (ADR-0065). `None` keeps this build's own store, locally written.
-    #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+    #[cfg(any(
+        feature = "memory",
+        feature = "code-search",
+        all(feature = "documents", feature = "intelligence")
+    ))]
     pub(crate) fn host_vector_backend(&self) -> Option<Arc<dyn crate::vector_backend::VectorBackend>> {
         if self.named_backend().is_some() {
             // A host bundle already names its backend: nothing a scan may replace.
@@ -245,7 +303,11 @@ impl Workspace {
     /// ADR-0065), else this build's LanceDB backend over the workspace's repository group. The
     /// chosen backend is kept; a retrieval stack rewritten after that wins over the kept answer,
     /// so a search never reads a store the scan no longer writes.
-    #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+    #[cfg(any(
+        feature = "memory",
+        feature = "code-search",
+        all(feature = "documents", feature = "intelligence")
+    ))]
     pub(crate) fn vector_backend(&self) -> Result<Arc<dyn crate::vector_backend::VectorBackend>, EngineError> {
         if let Some(backend) = self.vector_backend.get() {
             return Ok(self.named_backend().unwrap_or_else(|| Arc::clone(backend)));
@@ -275,21 +337,29 @@ impl Workspace {
 
     /// Whether this workspace answers its searches and writes its scan rows through this build's
     /// own LanceDB stores.
-    #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+    #[cfg(any(
+        feature = "memory",
+        feature = "code-search",
+        all(feature = "documents", feature = "intelligence")
+    ))]
     pub(crate) fn uses_local_backend(&self) -> bool {
         self.retrieval().uses_local_backend()
     }
 
     /// Whether document search reads this build's own document lane: true in a documents-only
     /// build, whose host document sink the wiring cannot install.
-    #[cfg(feature = "documents")]
+    #[cfg(all(feature = "documents", feature = "intelligence"))]
     pub(crate) fn uses_local_documents(&self) -> bool {
         self.retrieval().uses_local_documents()
     }
 
     /// The namespace the workspace's vectors live in: its repository group, and the embedding
     /// model and dimension the configured preset produces.
-    #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+    #[cfg(any(
+        feature = "memory",
+        feature = "code-search",
+        all(feature = "documents", feature = "intelligence")
+    ))]
     pub(crate) fn vector_namespace(&self) -> Result<crate::vector_backend::VectorNamespace, EngineError> {
         let host = !self.uses_local_backend();
         let (model, dim) = if !host {
@@ -350,6 +420,11 @@ fn require_text(text: &str, query: bool) -> Result<(), EngineError> {
 /// refuses is the caller's to fix, and anything else is internal.
 #[cfg(any(feature = "memory", feature = "code-search"))]
 fn embed_error(error: crate::scan_retrieval::RetrievalError) -> EngineError {
+    #[cfg(any(
+        feature = "memory",
+        feature = "code-search",
+        all(feature = "documents", feature = "intelligence")
+    ))]
     use crate::scan_retrieval::RetrievalError;
     let message = match &error {
         RetrievalError::ModelUnavailable(reason) | RetrievalError::Runtime(reason) => format!("embed: {reason}"),

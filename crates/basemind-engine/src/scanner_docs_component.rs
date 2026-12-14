@@ -84,12 +84,12 @@ pub(crate) fn lane_active(config: &Config, store: &Store) -> bool {
 /// component is installed and `[documents]` is on — otherwise there is nowhere for them to go, so
 /// they keep their grammar.
 pub(crate) fn routes_to_documents(lang: &str, rel: &str, enabled: bool, component_installed: bool) -> bool {
-    #[cfg(feature = "documents")]
+    #[cfg(all(feature = "documents", feature = "intelligence"))]
     {
         let _ = component_installed;
         crate::lang::is_non_code(lang) || (enabled && crate::lang::is_document_markup(lang, Path::new(rel)))
     }
-    #[cfg(not(feature = "documents"))]
+    #[cfg(not(all(feature = "documents", feature = "intelligence")))]
     {
         enabled
             && component_installed
@@ -100,7 +100,7 @@ pub(crate) fn routes_to_documents(lang: &str, rel: &str, enabled: bool, componen
 /// Drop the document entries and tombstones of the paths a pass no longer tracks, in a build with no
 /// document rows to flush: the entry is the whole tracking state, and the `.doc.msgpack` blob follows
 /// the blob GC once nothing names it (ADR-0064).
-#[cfg(not(feature = "documents"))]
+#[cfg(not(all(feature = "documents", feature = "intelligence")))]
 pub(crate) fn purge_entries(store: &mut Store, paths: &[String]) {
     for rel in paths {
         store.remove_doc(rel);

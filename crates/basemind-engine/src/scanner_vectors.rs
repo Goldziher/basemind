@@ -25,7 +25,7 @@ pub(crate) fn test_retrieval() -> crate::scan_retrieval::Retrieval {
     let retrieval = crate::scan_retrieval::Retrieval::none().vectors(std::sync::Arc::new(LanceVectors));
     #[cfg(feature = "code-search")]
     let retrieval = retrieval.embedder(std::sync::Arc::new(crate::embeddings::ScanEmbedder::new()));
-    #[cfg(feature = "documents")]
+    #[cfg(all(feature = "documents", feature = "intelligence"))]
     let retrieval = retrieval.documents(std::sync::Arc::new(crate::scanner_docs_lane::DocumentLane::new()));
     retrieval
 }

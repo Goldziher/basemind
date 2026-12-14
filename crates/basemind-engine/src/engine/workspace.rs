@@ -221,21 +221,38 @@ impl Workspace {
             cache_generation: AtomicU32::new(1),
             symbol_ids: Default::default(),
             index_generation: AtomicU32::new(1),
+            #[cfg(any(feature = "code-search", all(feature = "documents", feature = "intelligence")))]
             ranked: Default::default(),
             import_graph: Default::default(),
             scope,
-            #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+            #[cfg(any(
+                feature = "memory",
+                feature = "code-search",
+                all(feature = "documents", feature = "intelligence")
+            ))]
             embedder: std::sync::OnceLock::new(),
             #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
             retrieval: Default::default(),
-            #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+            #[cfg(any(
+                feature = "memory",
+                feature = "code-search",
+                all(feature = "documents", feature = "intelligence")
+            ))]
             vector_backend: std::sync::OnceLock::new(),
-            #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+            #[cfg(any(
+                feature = "memory",
+                feature = "code-search",
+                all(feature = "documents", feature = "intelligence")
+            ))]
             host_vector: std::sync::OnceLock::new(),
             #[cfg(any(feature = "documents", feature = "code-search"))]
             reranker: std::sync::OnceLock::new(),
             token_estimate: std::sync::OnceLock::new(),
-            #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+            #[cfg(any(
+                feature = "memory",
+                feature = "code-search",
+                all(feature = "documents", feature = "intelligence")
+            ))]
             embedder_loading: Mutex::new(()),
             #[cfg(all(feature = "memory", feature = "intelligence"))]
             memory_lance: Default::default(),

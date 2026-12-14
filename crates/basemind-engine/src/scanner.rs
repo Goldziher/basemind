@@ -889,9 +889,9 @@ pub(crate) fn scan_with_observer_capped_with_sink(
     run_optional_lane(LANE_CODE_REMOVALS, || {
         flush_code_removals_if_any(store, config, &filters, &stale);
     });
-    #[cfg(feature = "documents")]
+    #[cfg(all(feature = "documents", feature = "intelligence"))]
     crate::scanner_integrity::remove_docs_and_flush(store, config, &filters, &scope, &doc_stale)?;
-    #[cfg(not(feature = "documents"))]
+    #[cfg(not(all(feature = "documents", feature = "intelligence")))]
     crate::scanner_docs_component::purge_entries(store, &doc_stale);
     run_optional_lane(LANE_BM25_STATS, || {
         crate::scanner_flush::finish_bm25_pass(store, config, bm25_pass, true)

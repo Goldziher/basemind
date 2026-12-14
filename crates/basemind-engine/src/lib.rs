@@ -99,7 +99,7 @@ internal_module!(
     pub mod disk_space;
 );
 /// The byte budget on document extractions in flight, so concurrent large documents cannot add up.
-#[cfg(feature = "documents")]
+#[cfg(all(feature = "documents", feature = "intelligence"))]
 pub(crate) mod doc_budget;
 internal_module!(
     /// The `keywords` and `entity` filter rules of `docs_search`, ungated so both document search
@@ -291,7 +291,7 @@ internal_module!(
     pub mod scanner_code;
 );
 internal_module!(
-    #[cfg(feature = "documents")]
+    #[cfg(all(feature = "documents", feature = "intelligence"))]
     pub mod scanner_docs;
 );
 internal_module!(
@@ -307,7 +307,7 @@ internal_module!(
     pub mod scanner_docs_component;
 );
 internal_module!(
-    #[cfg(feature = "documents")]
+    #[cfg(all(feature = "documents", feature = "intelligence"))]
     pub mod scanner_docs_lane;
 );
 internal_module!(

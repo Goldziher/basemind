@@ -8,19 +8,19 @@ mod call_site_tests;
 mod const_signature_tests;
 #[cfg(test)]
 mod csharp_parity_tests;
-#[cfg(feature = "documents")]
+#[cfg(all(feature = "documents", feature = "intelligence"))]
 pub mod doc;
 pub(crate) mod doc_component;
-#[cfg(feature = "documents")]
+#[cfg(all(feature = "documents", feature = "intelligence"))]
 pub mod doc_cost;
-#[cfg(feature = "documents")]
+#[cfg(all(feature = "documents", feature = "intelligence"))]
 pub mod doc_fallback;
-#[cfg(feature = "documents")]
+#[cfg(all(feature = "documents", feature = "intelligence"))]
 pub mod doc_guard;
-#[cfg(feature = "documents")]
+#[cfg(all(feature = "documents", feature = "intelligence"))]
 pub mod doc_pool;
 pub mod doc_record;
-#[cfg(feature = "documents")]
+#[cfg(all(feature = "documents", feature = "intelligence"))]
 pub(crate) mod doc_sandbox;
 #[cfg(feature = "documents")]
 #[allow(
@@ -28,25 +28,25 @@ pub(crate) mod doc_sandbox;
     reason = "each platform builds its sandbox from one half of these filters; tests cover both"
 )]
 mod doc_sandbox_filters;
-#[cfg(all(feature = "documents", target_os = "linux"))]
+#[cfg(all(feature = "documents", feature = "intelligence", target_os = "linux"))]
 mod doc_sandbox_linux;
-#[cfg(all(feature = "documents", target_os = "macos"))]
+#[cfg(all(feature = "documents", feature = "intelligence", target_os = "macos"))]
 mod doc_sandbox_macos;
 #[cfg(feature = "documents")]
 #[allow(dead_code, reason = "the path queries are the policy table's test surface")]
 pub(crate) mod doc_sandbox_policy;
-#[cfg(all(feature = "documents", windows))]
+#[cfg(all(feature = "documents", feature = "intelligence", windows))]
 mod doc_sandbox_windows;
 pub mod doc_seam;
-#[cfg(feature = "documents")]
+#[cfg(all(feature = "documents", feature = "intelligence"))]
 pub(crate) mod doc_tessdata;
-#[cfg(feature = "documents")]
+#[cfg(all(feature = "documents", feature = "intelligence"))]
 pub mod doc_tiers;
-#[cfg(feature = "documents")]
+#[cfg(all(feature = "documents", feature = "intelligence"))]
 pub mod doc_worker;
-#[cfg(feature = "documents")]
+#[cfg(all(feature = "documents", feature = "intelligence"))]
 pub(crate) mod doc_worker_limits;
-#[cfg(feature = "documents")]
+#[cfg(all(feature = "documents", feature = "intelligence"))]
 mod doc_xberg;
 pub(crate) mod http;
 #[cfg(test)]

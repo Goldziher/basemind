@@ -40,7 +40,10 @@ pub(crate) struct EnginePools {
         allow(dead_code, reason = "no embedding tier compiles")
     )]
     embed_threads: Option<usize>,
-    #[cfg_attr(not(feature = "documents"), allow(dead_code, reason = "no document tier compiles"))]
+    #[cfg_attr(
+        not(all(feature = "documents", feature = "intelligence")),
+        allow(dead_code, reason = "no in-core document extraction compiles")
+    )]
     extract_threads: Option<usize>,
     #[cfg_attr(not(feature = "intelligence"), allow(dead_code, reason = "no vector store compiles"))]
     store_blocking_threads: Option<usize>,
@@ -48,7 +51,7 @@ pub(crate) struct EnginePools {
     scan: OnceLock<std::sync::Arc<rayon::ThreadPool>>,
     #[cfg(feature = "intelligence")]
     embed: OnceLock<std::sync::Arc<rayon::ThreadPool>>,
-    #[cfg(feature = "documents")]
+    #[cfg(all(feature = "documents", feature = "intelligence"))]
     extraction: OnceLock<Result<std::sync::Arc<tokio::runtime::Runtime>, String>>,
 }
 
@@ -115,7 +118,7 @@ impl EnginePools {
 
     /// The document-extraction runtime: the process default, or one this engine owns with the
     /// configured worker count.
-    #[cfg(feature = "documents")]
+    #[cfg(all(feature = "documents", feature = "intelligence"))]
     pub(crate) fn extraction_runtime(
         &self,
     ) -> Result<std::sync::Arc<tokio::runtime::Runtime>, crate::scan_retrieval::RetrievalError> {

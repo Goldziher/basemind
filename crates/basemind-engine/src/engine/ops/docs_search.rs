@@ -7,7 +7,7 @@
 //! (`super::docs_search_keyword`), so it answers the same query shape with a notice saying the
 //! ranking is lexical (ADR-0064).
 
-#[cfg(not(feature = "documents"))]
+#[cfg(not(all(feature = "documents", feature = "intelligence")))]
 impl crate::engine::workspace::Workspace {
     /// `docs_search` in a build without the document tier: a keyword ranking over the `.doc.msgpack`
     /// blobs the ungated component lane stored.
@@ -20,7 +20,7 @@ impl crate::engine::workspace::Workspace {
     }
 }
 
-#[cfg(feature = "documents")]
+#[cfg(all(feature = "documents", feature = "intelligence"))]
 mod enabled {
     use std::sync::atomic::Ordering;
 

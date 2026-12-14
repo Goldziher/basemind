@@ -14,8 +14,8 @@ every feature of the `basemind` crate and of `basemind-engine`; the
 
 | Feature | Implies | Adds | In `full` |
 |---|---|---|---|
-| `documents` | `intelligence`, `tokenizer` | Document search over local files: PDF text layers, Office formats, spreadsheets, email, HTML, XML (SVG text included), Markdown/MDX and notebooks, with chunking, language detection, quality scoring, keyword extraction, extractive summaries, embeddings and the cross-encoder reranker. No OCR and no named-entity recognition. | yes |
-| `documents-ocr` | `documents` | Tesseract OCR for raster images and PDFs with no text layer. It compiles leptonica and tesseract from source with cmake. | yes |
+| `documents` | `embed-presets`, `tokenizer` | The document collection: doc blobs and entries, routing, and the keyword search lane. The extraction pipeline (PDF text layers, Office formats, spreadsheets, email, HTML, XML, Markdown/MDX, notebooks) is the `intelligence` tier; with it the documents are chunked, enriched and embedded in core, and without it a `documents` component extracts them and `docs_search` ranks by keyword (ADR-0064). No OCR and no named-entity recognition. | yes |
+| `documents-ocr` | `documents`, `intelligence` | Tesseract OCR for raster images and PDFs with no text layer, in core. It compiles leptonica and tesseract from source with cmake. | yes |
 | `documents-heic` | `documents-ocr` | HEIC and HEIF photos, decoded through libheif (with libde265) and then OCR'd like any raster image. Links the system libheif dynamically; needs libheif 1.19 or newer. | yes |
 | `documents-ner` | `documents` | ONNX named-entity recognition: `[documents.ner]` and the `entity` filter of `docs_search`. | yes |
 | `documents-ocr-paddle` | `documents-ocr` | PaddleOCR as an extra OCR stage. Source builds only; not in the published binaries. | no |
@@ -29,13 +29,13 @@ every feature of the `basemind` crate and of `basemind-engine`; the
 | `code-intel-js` | none | Scope- and import-resolved JavaScript and TypeScript `code_refs` (oxc). | yes, through `code-intel` |
 | `code-intel-stack` | none | Stack-graph resolution of Python and Java references. | yes, through `code-intel` |
 | `code-intel-python` | `code-intel-stack` | Python import resolution through the ty module resolver: `src` layout, namespace and stub-only packages, and a project nested in a monorepo. Adds salsa and ruff's parser to the binary. | yes, through `code-intel` |
-| `intelligence` | `embed-presets` | The in-process vector store, embedding and reranker stack (xberg with its ONNX runtime, LanceDB): the core's own embedder, cross-encoder and datasets. Enabled by `documents`; `memory` and `code-search` use it when it is on and the `semantic` component otherwise. | yes, through `documents` |
+| `intelligence` | `embed-presets` | The in-process retrieval stack: xberg with its ONNX runtime and format readers (PDF, Office, spreadsheets, email, HTML, XML), LanceDB, the core's own embedder, cross-encoder and document extraction. `documents`, `memory` and `code-search` use it when it is on and a component otherwise. | yes |
 | `tokenizer` | none | The o200k token counter behind `basemind admin tokens` and the savings estimate, without the vector-store dependencies. Enabled by `documents`. | yes, through `documents` |
 | `profiling` | none | `BASEMIND_TRACE=<path>` writes the engine's spans as a Chrome trace for Perfetto. Records span names, timing and thread names only. A diagnostic, never part of `full`. See [Chrome trace file](/manual/trace-file/). | no |
 | `otel` | none | OpenTelemetry export of the engine's spans and a small metric set, over OTLP HTTP/protobuf or a JSON Lines file. A build without it contains no OpenTelemetry code. Never part of `full`. See [Observability](/reference/observability/). | no |
 | `system-allocator` | none | The system allocator instead of mimalloc, for leak checking only. Never shipped. | no |
 | `test-support` | none | Helpers that the tests of dependent crates use. Not for production builds. | no |
-| `full` | see the "In `full`" column | `documents`, `documents-ocr`, `documents-heic`, `documents-ner`, `memory`, `comms`, `code-intel` and `code-search`. | not applicable |
+| `full` | see the "In `full`" column | `documents`, `documents-ocr`, `documents-heic`, `documents-ner`, `intelligence`, `memory`, `comms`, `code-intel` and `code-search`. | not applicable |
 
 `documents` alone includes neither OCR nor NER. Without `documents-ocr`, raster images are not indexed
 as documents and a PDF with no text layer is indexed with no text, with a warning naming the file and
