@@ -37,7 +37,7 @@
 ;; qualified type name (`Ns.Box b`), a target-typed `new()` without a declared type, `out var`, a
 ;; conditional access (`b?.M()`) and a call result (`F().M()`) have no type here and stay unresolved.
 ;; `this.f.M()` resolves `f` in the enclosing type and then `M` in the type of `f`. A member access
-;; otherwise binds through a type name, a namespace name or `this`. A qualified namespace name (`namespace A.B.C`, up to five segments) defines each segment inside the
+;; otherwise binds through a type name, a namespace name or `this`. A qualified namespace name (`namespace A.B.C`, up to eight segments) defines each segment inside the
 ;; one before it, as nested namespaces do. A qualified type name or `using` directive resolves up to
 ;; four segments.
 ;; ================================================================================================
@@ -177,31 +177,30 @@ inherit .members
 ; The first segment is defined in the members around the declaration.
 (_
   [
-    (namespace_declaration name: (qualified_name qualifier: (identifier) @first name: (identifier) @second))
+    (namespace_declaration
+      name: (qualified_name qualifier: (identifier) @first name: (identifier) @second))
     (namespace_declaration
       name: (qualified_name qualifier: (qualified_name qualifier: (identifier) @first name: (identifier) @second)))
     (namespace_declaration
-      name: (qualified_name
-        qualifier: (qualified_name
-          qualifier: (qualified_name qualifier: (identifier) @first name: (identifier) @second))))
+      name: (qualified_name qualifier: (qualified_name qualifier: (qualified_name qualifier: (identifier) @first name: (identifier) @second))))
     (namespace_declaration
-      name: (qualified_name
-        qualifier: (qualified_name
-          qualifier: (qualified_name
-            qualifier: (qualified_name qualifier: (identifier) @first name: (identifier) @second)))))
+      name: (qualified_name qualifier: (qualified_name qualifier: (qualified_name qualifier: (qualified_name qualifier: (identifier) @first name: (identifier) @second)))))
+    (namespace_declaration
+      name: (qualified_name qualifier: (qualified_name qualifier: (qualified_name qualifier: (qualified_name qualifier: (qualified_name qualifier: (identifier) @first name: (identifier) @second))))))
+    (namespace_declaration
+      name: (qualified_name qualifier: (qualified_name qualifier: (qualified_name qualifier: (qualified_name qualifier: (qualified_name qualifier: (qualified_name qualifier: (identifier) @first name: (identifier) @second)))))))
     (file_scoped_namespace_declaration
       name: (qualified_name qualifier: (identifier) @first name: (identifier) @second))
     (file_scoped_namespace_declaration
       name: (qualified_name qualifier: (qualified_name qualifier: (identifier) @first name: (identifier) @second)))
     (file_scoped_namespace_declaration
-      name: (qualified_name
-        qualifier: (qualified_name
-          qualifier: (qualified_name qualifier: (identifier) @first name: (identifier) @second))))
+      name: (qualified_name qualifier: (qualified_name qualifier: (qualified_name qualifier: (identifier) @first name: (identifier) @second))))
     (file_scoped_namespace_declaration
-      name: (qualified_name
-        qualifier: (qualified_name
-          qualifier: (qualified_name
-            qualifier: (qualified_name qualifier: (identifier) @first name: (identifier) @second)))))
+      name: (qualified_name qualifier: (qualified_name qualifier: (qualified_name qualifier: (qualified_name qualifier: (identifier) @first name: (identifier) @second)))))
+    (file_scoped_namespace_declaration
+      name: (qualified_name qualifier: (qualified_name qualifier: (qualified_name qualifier: (qualified_name qualifier: (qualified_name qualifier: (identifier) @first name: (identifier) @second))))))
+    (file_scoped_namespace_declaration
+      name: (qualified_name qualifier: (qualified_name qualifier: (qualified_name qualifier: (qualified_name qualifier: (qualified_name qualifier: (qualified_name qualifier: (identifier) @first name: (identifier) @second)))))))
   ]) @parent {
   node @first.def
   node @first.dot
@@ -226,21 +225,27 @@ inherit .members
   (namespace_declaration
     name: (qualified_name qualifier: (qualified_name name: (identifier) @previous) name: (identifier) @name))
   (namespace_declaration
-    name: (qualified_name
-      qualifier: (qualified_name qualifier: (qualified_name name: (identifier) @previous) name: (identifier) @name)))
+    name: (qualified_name qualifier: (qualified_name qualifier: (qualified_name name: (identifier) @previous) name: (identifier) @name)))
   (namespace_declaration
-    name: (qualified_name
-      qualifier: (qualified_name
-        qualifier: (qualified_name qualifier: (qualified_name name: (identifier) @previous) name: (identifier) @name))))
+    name: (qualified_name qualifier: (qualified_name qualifier: (qualified_name qualifier: (qualified_name name: (identifier) @previous) name: (identifier) @name))))
+  (namespace_declaration
+    name: (qualified_name qualifier: (qualified_name qualifier: (qualified_name qualifier: (qualified_name qualifier: (qualified_name name: (identifier) @previous) name: (identifier) @name)))))
+  (namespace_declaration
+    name: (qualified_name qualifier: (qualified_name qualifier: (qualified_name qualifier: (qualified_name qualifier: (qualified_name qualifier: (qualified_name name: (identifier) @previous) name: (identifier) @name))))))
+  (namespace_declaration
+    name: (qualified_name qualifier: (qualified_name qualifier: (qualified_name qualifier: (qualified_name qualifier: (qualified_name qualifier: (qualified_name qualifier: (qualified_name name: (identifier) @previous) name: (identifier) @name)))))))
   (file_scoped_namespace_declaration
     name: (qualified_name qualifier: (qualified_name name: (identifier) @previous) name: (identifier) @name))
   (file_scoped_namespace_declaration
-    name: (qualified_name
-      qualifier: (qualified_name qualifier: (qualified_name name: (identifier) @previous) name: (identifier) @name)))
+    name: (qualified_name qualifier: (qualified_name qualifier: (qualified_name name: (identifier) @previous) name: (identifier) @name)))
   (file_scoped_namespace_declaration
-    name: (qualified_name
-      qualifier: (qualified_name
-        qualifier: (qualified_name qualifier: (qualified_name name: (identifier) @previous) name: (identifier) @name))))
+    name: (qualified_name qualifier: (qualified_name qualifier: (qualified_name qualifier: (qualified_name name: (identifier) @previous) name: (identifier) @name))))
+  (file_scoped_namespace_declaration
+    name: (qualified_name qualifier: (qualified_name qualifier: (qualified_name qualifier: (qualified_name qualifier: (qualified_name name: (identifier) @previous) name: (identifier) @name)))))
+  (file_scoped_namespace_declaration
+    name: (qualified_name qualifier: (qualified_name qualifier: (qualified_name qualifier: (qualified_name qualifier: (qualified_name qualifier: (qualified_name name: (identifier) @previous) name: (identifier) @name))))))
+  (file_scoped_namespace_declaration
+    name: (qualified_name qualifier: (qualified_name qualifier: (qualified_name qualifier: (qualified_name qualifier: (qualified_name qualifier: (qualified_name qualifier: (qualified_name name: (identifier) @previous) name: (identifier) @name)))))))
 ] {
   node @name.def
   node @name.dot
