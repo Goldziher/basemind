@@ -402,6 +402,7 @@ fn watch_with<W: notify::Watcher>(
     let pending = Arc::new(PendingPaths::default());
     let pending_producer = Arc::clone(&pending);
     let mut filter = crate::scanner_filter::IndexFilter::new(root, config, crate::retrieval_wiring::backend())?;
+    let mut external_indexes = config.code_intel.external_indexes.clone();
     let gate = Arc::new(EventGate::new(root, filter.exclusion_gate()));
     let gate_producer = Arc::clone(&gate);
     let debounce = Duration::from_millis(config.watch.debounce_ms);
@@ -562,6 +563,7 @@ fn watch_with<W: notify::Watcher>(
                     info!("config changed; watcher filter rebuilt");
                     gate.replace(rebuilt.exclusion_gate());
                     filter = rebuilt;
+                    external_indexes = fresh.code_intel.external_indexes.clone();
                 }
                 Err(error) => warn!(%error, "config changed but its filter does not build; keeping the previous one"),
             }
@@ -608,10 +610,10 @@ fn watch_with<W: notify::Watcher>(
             dir_watches.sync(&mut debouncer, &filter, &candidates);
             dir_watches.publish(health);
         }
-        let touched: Vec<PathBuf> = candidates
+        let (mut touched, dropped): (Vec<PathBuf>, Vec<PathBuf>) = candidates
             .into_iter()
-            .filter(|p| keep_event_path(&filter, root, p, dir_events.contains(p)))
-            .collect();
+            .partition(|p| keep_event_path(&filter, root, p, dir_events.contains(p)));
+        touched.extend(crate::intel::external_index::rebuilt_index_paths(root, &external_indexes, &dropped));
         if touched.is_empty() {
             continue;
         }
