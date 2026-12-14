@@ -810,4 +810,3 @@ pub fn get_query(lang: LangId, kind: QueryKind) -> Result<Arc<Query>, LangError>
 #[cfg(test)]
 #[path = "lang_tests.rs"]
 mod tests;
-

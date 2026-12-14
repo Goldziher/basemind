@@ -14,7 +14,11 @@
       "$ref": "#/$defs/Response"
     }
   },
-  "required": ["describe", "request", "response"],
+  "required": [
+    "describe",
+    "request",
+    "response"
+  ],
   "$defs": {
     "BatchFile": {
       "description": "One file in a [`ResolveBatch`].",
@@ -45,7 +49,13 @@
           "minimum": 0
         }
       },
-      "required": ["path", "language", "digest", "start", "len"]
+      "required": [
+        "path",
+        "language",
+        "digest",
+        "start",
+        "len"
+      ]
     },
     "Capability": {
       "description": "One capability a component provides.",
@@ -71,7 +81,12 @@
           }
         }
       },
-      "required": ["capability", "languages", "engine", "engine_version"]
+      "required": [
+        "capability",
+        "languages",
+        "engine",
+        "engine_version"
+      ]
     },
     "Configure": {
       "description": "Session configuration, sent once after the handshake and replayed after a restart. `fingerprint`\nis the host's digest of the effective configuration, so the component can refuse a replay it\ndoes not recognise.",
@@ -92,7 +107,11 @@
           "type": "string"
         }
       },
-      "required": ["config_id", "fingerprint", "toml"]
+      "required": [
+        "config_id",
+        "fingerprint",
+        "toml"
+      ]
     },
     "Describe": {
       "description": "What a component says about itself in answer to `describe`. Encoded with named fields, so a\nlater release can add one without breaking an older host.",
@@ -125,7 +144,13 @@
           "type": "string"
         }
       },
-      "required": ["component", "version", "input_hash", "protocol", "capabilities"]
+      "required": [
+        "component",
+        "version",
+        "input_hash",
+        "protocol",
+        "capabilities"
+      ]
     },
     "EmbedBatch": {
       "description": "A batch of texts to embed, the retrieval tier's question to a helper.\n\nThe texts travel in the header rather than a body: they are the content, not files to read. A\nhost therefore bounds a batch by the frame cap (`MAX_BATCH_BYTES`) as well as by its text count,\nand the answer is one vector per text, in the same order.",
@@ -154,7 +179,11 @@
           }
         }
       },
-      "required": ["engine", "model", "texts"]
+      "required": [
+        "engine",
+        "model",
+        "texts"
+      ]
     },
     "EmbedBatchResult": {
       "description": "The vectors of one [`EmbedBatch`].\n\nNot `Eq`: vectors are `f32` and a float has no total equality. The host compares a helper's\nvectors with its own by [`f32::to_bits`](f32::to_bits), so equal bytes answer equal vectors.",
@@ -189,7 +218,12 @@
           }
         }
       },
-      "required": ["model", "dimensions", "vectors", "reads"]
+      "required": [
+        "model",
+        "dimensions",
+        "vectors",
+        "reads"
+      ]
     },
     "ExtractBatch": {
       "description": "A batch of documents to extract, the document tier's question to a helper.\n\nMembers are independent: a file that does not parse fails alone. The batch reuses [`BatchFile`]\nfor its files, so `language` carries the file's MIME type here — the document tier names a\ncontent type where the resolve tier names a language, and the range, path and digest mean the\nsame in both.",
@@ -214,7 +248,10 @@
           }
         }
       },
-      "required": ["engine", "files"]
+      "required": [
+        "engine",
+        "files"
+      ]
     },
     "ExtractBatchResult": {
       "description": "The outcomes of one [`ExtractBatch`].",
@@ -235,7 +272,10 @@
           }
         }
       },
-      "required": ["items", "reads"]
+      "required": [
+        "items",
+        "reads"
+      ]
     },
     "ExtractOutcome": {
       "description": "What became of one document in a batch.",
@@ -249,7 +289,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["extracted"]
+          "required": [
+            "extracted"
+          ]
         },
         {
           "description": "The component does not cover this document; the host falls back to its built-in extractor.",
@@ -260,7 +302,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["declined"]
+          "required": [
+            "declined"
+          ]
         },
         {
           "description": "The component tried and failed; the host records the reason and falls back for this file.",
@@ -271,7 +315,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["failed"]
+          "required": [
+            "failed"
+          ]
         }
       ]
     },
@@ -293,13 +339,37 @@
         },
         "line_end": {
           "description": "Last source line the chunk covers, 1-based.",
-          "type": ["integer", "null"],
+          "type": [
+            "integer",
+            "null"
+          ],
           "format": "uint32",
           "minimum": 0
         },
         "line_start": {
           "description": "First source line the chunk covers, 1-based; text sources only.",
-          "type": ["integer", "null"],
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "page_end": {
+          "description": "Last page the chunk covers, 1-based; paged formats only.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "page_start": {
+          "description": "First page the chunk covers, 1-based; paged formats only (PDF, Office).",
+          "type": [
+            "integer",
+            "null"
+          ],
           "format": "uint32",
           "minimum": 0
         },
@@ -312,14 +382,21 @@
         },
         "source": {
           "description": "What the extracting engine classified the chunk as (`heading`, `table_like`,\n`code_block`, …); `None` when it does not classify chunks.",
-          "type": ["string", "null"]
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "text": {
           "description": "The chunk's text, as stored and searched.",
           "type": "string"
         }
       },
-      "required": ["text", "byte_start", "byte_end"]
+      "required": [
+        "text",
+        "byte_start",
+        "byte_end"
+      ]
     },
     "ExtractedDocument": {
       "description": "A document as the helper answers it: the text, the chunks it was cut into and the enrichment\nthe host stores beside them.\n\nThe shapes mirror the core's `FileMapDoc` field for field where they overlap, so a host copies\nthem into a blob instead of re-deriving them. `chunks` travel with the answer because the\nchunker is the helper's: the core would otherwise cut the text a second time with its own\ncopy of the rules (ADR-0064).",
@@ -381,7 +458,10 @@
         },
         "summary": {
           "description": "The document's summary, when the helper produced one.",
-          "type": ["string", "null"]
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "text": {
           "description": "The document's text, exactly as the extracting engine rendered it.",
@@ -418,7 +498,10 @@
           "type": "string"
         }
       },
-      "required": ["text", "category"]
+      "required": [
+        "text",
+        "category"
+      ]
     },
     "ExtractedKeyword": {
       "description": "One keyword an [`ExtractedDocument`] carries.",
@@ -439,7 +522,10 @@
           "type": "string"
         }
       },
-      "required": ["term", "score"]
+      "required": [
+        "term",
+        "score"
+      ]
     },
     "ExtractedLanguage": {
       "description": "One language detected in an [`ExtractedDocument`].",
@@ -455,7 +541,10 @@
           "type": "string"
         }
       },
-      "required": ["language", "confidence"]
+      "required": [
+        "language",
+        "confidence"
+      ]
     },
     "FileOutcome": {
       "description": "What became of one file in a batch.",
@@ -469,7 +558,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["facts"]
+          "required": [
+            "facts"
+          ]
         },
         {
           "description": "The component does not cover this file; the host falls back to its built-in engine.",
@@ -480,7 +571,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["declined"]
+          "required": [
+            "declined"
+          ]
         },
         {
           "description": "The component tried and failed; the host records the reason and falls back for this file.",
@@ -491,7 +584,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["failed"]
+          "required": [
+            "failed"
+          ]
         }
       ]
     },
@@ -518,7 +613,10 @@
           }
         }
       },
-      "required": ["engine", "lookups"]
+      "required": [
+        "engine",
+        "lookups"
+      ]
     },
     "ModuleBatchResult": {
       "description": "The lookups' answers.",
@@ -535,11 +633,17 @@
           "description": "One target per lookup, in request order: the repository-relative file the lookup names, or\n`None` when it names nothing the host may use. `None` is an answer, never an omission: the\nhost refuses a list whose length differs from the request, because an omitted element cannot\nbe told from a miss.",
           "type": "array",
           "items": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
-      "required": ["targets", "reads"]
+      "required": [
+        "targets",
+        "reads"
+      ]
     },
     "ModuleIndex": {
       "description": "The corpus a module resolver answers over: the repository's indexed Python sources.\n\nA module resolver cannot answer from one file: whether `import a.b` names a file depends on\nevery module the repository holds. The host sends the corpus once per session instead of\nrepeating it on every batch, and a session restart replays it.",
@@ -553,7 +657,9 @@
           }
         }
       },
-      "required": ["files"]
+      "required": [
+        "files"
+      ]
     },
     "ModuleItem": {
       "description": "One import lookup.",
@@ -561,7 +667,10 @@
       "properties": {
         "imported": {
           "description": "The name a `from` import binds, when the extractor recorded one. Required with `submodule`;\nignored otherwise.",
-          "type": ["string", "null"],
+          "type": [
+            "string",
+            "null"
+          ],
           "default": null
         },
         "importer": {
@@ -570,7 +679,10 @@
         },
         "package": {
           "description": "The file the module named by `specifier` resolved to, when the host already knows it: a\nsubmodule lookup starts from the package file rather than from the specifier alone. Read only\nwhen `submodule` is set.",
-          "type": ["string", "null"],
+          "type": [
+            "string",
+            "null"
+          ],
           "default": null
         },
         "specifier": {
@@ -583,7 +695,10 @@
           "default": false
         }
       },
-      "required": ["importer", "specifier"]
+      "required": [
+        "importer",
+        "specifier"
+      ]
     },
     "ProbeClass": {
       "description": "How a component reached a path outside its batch.",
@@ -625,7 +740,10 @@
         },
         "digest": {
           "description": "When `seen` is `hashed`, 16 bytes from blake3-256: a file's content bytes; a directory's\nsorted entries, each name's bytes followed by `[is_dir, 0]`; or a symlink target's bytes.\n`None` for every other observation.",
-          "type": ["array", "null"],
+          "type": [
+            "array",
+            "null"
+          ],
           "default": null,
           "items": {
             "type": "integer",
@@ -643,7 +761,11 @@
           "$ref": "#/$defs/ProbeSeen"
         }
       },
-      "required": ["path", "class", "seen"]
+      "required": [
+        "path",
+        "class",
+        "seen"
+      ]
     },
     "ProbeSeen": {
       "description": "What a component observed at a [`ProbeRecord`]'s path.",
@@ -682,7 +804,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["configure"]
+          "required": [
+            "configure"
+          ]
         },
         {
           "description": "Resolve a batch of files.",
@@ -693,7 +817,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["resolve"]
+          "required": [
+            "resolve"
+          ]
         },
         {
           "description": "Replace the corpus a module resolver sees.",
@@ -704,7 +830,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["index"]
+          "required": [
+            "index"
+          ]
         },
         {
           "description": "Resolve a batch of import specifiers to the files they name.",
@@ -715,7 +843,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["resolve_module"]
+          "required": [
+            "resolve_module"
+          ]
         },
         {
           "description": "Extract the text of a batch of documents.",
@@ -726,7 +856,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["extract"]
+          "required": [
+            "extract"
+          ]
         },
         {
           "description": "Embed a batch of texts.",
@@ -737,7 +869,22 @@
             }
           },
           "additionalProperties": false,
-          "required": ["embed"]
+          "required": [
+            "embed"
+          ]
+        },
+        {
+          "description": "Score the documents of a batch against one query.",
+          "type": "object",
+          "properties": {
+            "rerank": {
+              "$ref": "#/$defs/RerankBatch"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "rerank"
+          ]
         },
         {
           "description": "Write vector rows into a dataset the helper owns.",
@@ -748,7 +895,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["vector_upsert"]
+          "required": [
+            "vector_upsert"
+          ]
         },
         {
           "description": "Rank a dataset's rows by their distance from one query vector.",
@@ -759,7 +908,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["vector_search"]
+          "required": [
+            "vector_search"
+          ]
         },
         {
           "description": "Remove rows from a dataset by the keys its store deletes by.",
@@ -770,7 +921,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["vector_delete"]
+          "required": [
+            "vector_delete"
+          ]
         },
         {
           "description": "Report a dataset's recorded state.",
@@ -781,7 +934,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["vector_stats"]
+          "required": [
+            "vector_stats"
+          ]
         },
         {
           "description": "Ask which of a dataset's keys already have a row.",
@@ -792,7 +947,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["vector_present"]
+          "required": [
+            "vector_present"
+          ]
         },
         {
           "description": "Ask the write each of a dataset's rows was embedded from.",
@@ -803,7 +960,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["vector_stamps"]
+          "required": [
+            "vector_stamps"
+          ]
         },
         {
           "description": "Remove every row of a dataset passing a filter.",
@@ -814,7 +973,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["vector_clear"]
+          "required": [
+            "vector_clear"
+          ]
         },
         {
           "description": "Rank a dataset's rows by their lexical (BM25) match to one text.",
@@ -825,13 +986,110 @@
             }
           },
           "additionalProperties": false,
-          "required": ["vector_lexical"]
+          "required": [
+            "vector_lexical"
+          ]
         },
         {
           "description": "Release resources and exit.",
           "type": "string",
           "const": "shutdown"
         }
+      ]
+    },
+    "RerankBatch": {
+      "description": "A cross-encoder rerank batch: one query scored against the documents the host already fused.\n\nThe helper computes scores only. The host keeps the fusion, the order it will keep and the\ntruncation, so a helper can be swapped for the in-process reranker without moving a ranking.",
+      "type": "object",
+      "properties": {
+        "config_id": {
+          "description": "The configuration generation this batch was built under; a component refuses a batch whose\nid does not match the session's `Configure`.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 0,
+          "minimum": 0
+        },
+        "documents": {
+          "description": "The documents to score, in the order the host wants scores back.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "engine": {
+          "description": "The engine id the host expects the scores from: the reranker API the presets run on.",
+          "type": "string"
+        },
+        "model": {
+          "description": "The reranker preset the host's configuration selects (`bge-reranker-base`, …).",
+          "type": "string"
+        },
+        "query": {
+          "description": "The search query the documents are scored against.",
+          "type": "string"
+        },
+        "top": {
+          "description": "How many of the best documents the host will keep. A hint: the host truncates.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 0,
+          "minimum": 0
+        }
+      },
+      "required": [
+        "engine",
+        "model",
+        "query",
+        "documents"
+      ]
+    },
+    "RerankHit": {
+      "description": "One scored document of a [`RerankBatch`]: its position in the request and its score.",
+      "type": "object",
+      "properties": {
+        "index": {
+          "description": "Index into the batch's `documents`.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "score": {
+          "description": "The cross-encoder score; higher is better.",
+          "type": "number",
+          "format": "float"
+        }
+      },
+      "required": [
+        "index",
+        "score"
+      ]
+    },
+    "RerankResult": {
+      "description": "The best [`RerankBatch`] documents, best first.\n\nNot `Eq`: scores are `f32`. The host compares them by [`f32::to_bits`](f32::to_bits), so equal\nbytes rank equally.",
+      "type": "object",
+      "properties": {
+        "hits": {
+          "description": "The scored documents, best first; at most the batch's `top`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RerankHit"
+          }
+        },
+        "model": {
+          "description": "The preset the scores came from, echoed so the host refuses an answer for another model.",
+          "type": "string"
+        },
+        "reads": {
+          "description": "Paths the component read outside the batch. A semantic helper reads none.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProbeRecord"
+          }
+        }
+      },
+      "required": [
+        "model",
+        "hits",
+        "reads"
       ]
     },
     "ResolveBatch": {
@@ -865,7 +1123,10 @@
           "minimum": 0
         }
       },
-      "required": ["engine", "files"]
+      "required": [
+        "engine",
+        "files"
+      ]
     },
     "ResolveBatchResult": {
       "description": "The outcomes of one [`ResolveBatch`].",
@@ -886,7 +1147,10 @@
           }
         }
       },
-      "required": ["items", "reads"]
+      "required": [
+        "items",
+        "reads"
+      ]
     },
     "Response": {
       "description": "A component response.\n\nNot `Eq`: an embedding answer carries `f32` vectors, and a float has no total equality.",
@@ -905,7 +1169,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["resolved"]
+          "required": [
+            "resolved"
+          ]
         },
         {
           "description": "The corpus was replaced.",
@@ -921,7 +1187,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["modules"]
+          "required": [
+            "modules"
+          ]
         },
         {
           "description": "The batch's extraction outcomes, one per input file in request order.",
@@ -932,7 +1200,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["extracted"]
+          "required": [
+            "extracted"
+          ]
         },
         {
           "description": "The batch's vectors, one per input text in request order.",
@@ -943,7 +1213,22 @@
             }
           },
           "additionalProperties": false,
-          "required": ["embedded"]
+          "required": [
+            "embedded"
+          ]
+        },
+        {
+          "description": "The batch's scores, one per input document in request order.",
+          "type": "object",
+          "properties": {
+            "reranked": {
+              "$ref": "#/$defs/RerankResult"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "reranked"
+          ]
         },
         {
           "description": "The rows the dataset holds from the batch.",
@@ -954,7 +1239,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["vector_upserted"]
+          "required": [
+            "vector_upserted"
+          ]
         },
         {
           "description": "The nearest rows, closest first.",
@@ -965,7 +1252,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["vector_searched"]
+          "required": [
+            "vector_searched"
+          ]
         },
         {
           "description": "How many rows the delete removed.",
@@ -976,7 +1265,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["vector_deleted"]
+          "required": [
+            "vector_deleted"
+          ]
         },
         {
           "description": "The dataset's recorded state.",
@@ -987,7 +1278,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["vector_stated"]
+          "required": [
+            "vector_stated"
+          ]
         },
         {
           "description": "The request's keys that have a row, in request order.",
@@ -998,7 +1291,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["vector_presented"]
+          "required": [
+            "vector_presented"
+          ]
         },
         {
           "description": "The write each of the request's rows was embedded from.",
@@ -1009,7 +1304,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["vector_stamped"]
+          "required": [
+            "vector_stamped"
+          ]
         },
         {
           "description": "How many rows the clear removed.",
@@ -1020,7 +1317,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["vector_cleared"]
+          "required": [
+            "vector_cleared"
+          ]
         },
         {
           "description": "The matching rows, best first.",
@@ -1031,7 +1330,9 @@
             }
           },
           "additionalProperties": false,
-          "required": ["vector_lexed"]
+          "required": [
+            "vector_lexed"
+          ]
         },
         {
           "description": "The component is shutting down.",
@@ -1054,7 +1355,9 @@
           "$ref": "#/$defs/VectorStoreRef"
         }
       },
-      "required": ["store"]
+      "required": [
+        "store"
+      ]
     },
     "VectorCleared": {
       "description": "What one [`VectorClear`] removed.",
@@ -1067,7 +1370,9 @@
           "minimum": 0
         }
       },
-      "required": ["deleted"]
+      "required": [
+        "deleted"
+      ]
     },
     "VectorDelete": {
       "description": "Remove rows by the keys their store deletes by.",
@@ -1090,7 +1395,10 @@
           "$ref": "#/$defs/VectorStoreRef"
         }
       },
-      "required": ["store", "keys"]
+      "required": [
+        "store",
+        "keys"
+      ]
     },
     "VectorDeleteResult": {
       "description": "What one [`VectorDelete`] removed.",
@@ -1103,7 +1411,9 @@
           "minimum": 0
         }
       },
-      "required": ["deleted"]
+      "required": [
+        "deleted"
+      ]
     },
     "VectorFilter": {
       "description": "A typed predicate over the rows a [`VectorSearch`] may rank or a [`VectorDelete`] may address.\n\nThe fields mirror the engine's `vector_backend::Filter`: every one that is set must hold, and\nthe ones a store does not test are left `None`. `parents` is the core's current-view filter.",
@@ -1111,30 +1421,48 @@
       "properties": {
         "entity_category": {
           "description": "A category a document chunk's entities include.",
-          "type": ["string", "null"]
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "mime_group": {
           "description": "A document's coarse MIME group.",
-          "type": ["string", "null"]
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "mime_type": {
           "description": "A document's MIME type.",
-          "type": ["string", "null"]
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "owner": {
           "description": "A memory note's owner.",
-          "type": ["string", "null"]
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "parents": {
           "description": "Only the rows whose parent is in this set: the content hashes a code view holds or the\ndocument keys it can see. `None` leaves parents unrestricted, and `Some([])` names nothing,\nwhich ranks nothing rather than falling back to every row.",
-          "type": ["array", "null"],
+          "type": [
+            "array",
+            "null"
+          ],
           "items": {
             "type": "string"
           }
         },
         "scope": {
           "description": "A memory note's scope, which is also the row's parent.",
-          "type": ["string", "null"]
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "tags": {
           "description": "Tags of which a memory row holds at least one; empty leaves the rows unrestricted.",
@@ -1145,7 +1473,10 @@
         },
         "visibility": {
           "description": "A memory note's visibility.",
-          "type": ["string", "null"]
+          "type": [
+            "string",
+            "null"
+          ]
         }
       }
     },
@@ -1155,7 +1486,10 @@
       "properties": {
         "distance": {
           "description": "The metric's distance from the query (L2, lower is closer), matching the engine's\n`CodeChunkHit::distance` and `MemoryHit::distance`. `None` for a store that answers a\nranking without one.",
-          "type": ["number", "null"],
+          "type": [
+            "number",
+            "null"
+          ],
           "format": "float"
         },
         "id": {
@@ -1169,11 +1503,17 @@
         },
         "parent": {
           "description": "The row's parent: a code chunk's content hash, a document chunk's `doc_key`, or a memory\nrow's scope.",
-          "type": ["string", "null"]
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "path": {
           "description": "The path the row came from, when the store records one.",
-          "type": ["string", "null"]
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "span": {
           "description": "The span the row covers.",
@@ -1185,10 +1525,15 @@
         },
         "text": {
           "description": "The chunk's text when the store records it (documents do, code chunks do not: a hit is a\npointer, and the core hydrates it from the code map), `None` otherwise.",
-          "type": ["string", "null"]
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
-      "required": ["id"]
+      "required": [
+        "id"
+      ]
     },
     "VectorLexed": {
       "description": "The hits of one [`VectorLexical`], best first.\n\nOrder *is* the ranking: the store's score is a rank reciprocal (`1 / (rank + 1)`), which the core\nreconstructs from the position, so the wire hits carry no [`distance`](VectorHit::distance).",
@@ -1202,7 +1547,9 @@
           }
         }
       },
-      "required": ["hits"]
+      "required": [
+        "hits"
+      ]
     },
     "VectorLexical": {
       "description": "Rank the rows of a dataset by their lexical (BM25) match to one text.\n\nThe whole question is in the header, so the body is empty and a non-empty one is refused. Only\nthe document store has a lexical lane; the code and memory stores answer an empty list, exactly\nas the engine's own `VectorBackend::lexical` does, so a helper backend produces the same ranking\nthe core's does.",
@@ -1233,7 +1580,11 @@
           "type": "string"
         }
       },
-      "required": ["store", "text", "limit"]
+      "required": [
+        "store",
+        "text",
+        "limit"
+      ]
     },
     "VectorMetadata": {
       "description": "The store-specific columns of a row or hit.\n\nOne struct rather than one per store: the three datasets share most of their columns, the\noperation's [`VectorStore`] says which apply, and a non-Rust implementer reads one shape.",
@@ -1241,11 +1592,17 @@
       "properties": {
         "chunk_kind": {
           "description": "A document chunk's kind (`heading`, `table_like`, `code_block`, …).",
-          "type": ["string", "null"]
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "created_at": {
           "description": "When a memory note was created, microseconds since the unix epoch.",
-          "type": ["integer", "null"],
+          "type": [
+            "integer",
+            "null"
+          ],
           "format": "int64"
         },
         "entity_categories": {
@@ -1264,57 +1621,93 @@
         },
         "kind": {
           "description": "A code chunk's symbol kind, as the index recorded it.",
-          "type": ["string", "null"]
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "lang": {
           "description": "A code chunk's language id.",
-          "type": ["string", "null"]
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "mime_group": {
           "description": "A document's coarse MIME group (`pdf`, `markdown`, `office`, …).",
-          "type": ["string", "null"]
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "mime_type": {
           "description": "A document's MIME type.",
-          "type": ["string", "null"]
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "ordinal": {
           "description": "A document chunk's ordinal inside its document.",
-          "type": ["integer", "null"],
+          "type": [
+            "integer",
+            "null"
+          ],
           "format": "uint32",
           "minimum": 0
         },
         "owner": {
           "description": "A memory note's owner (agent id), empty for the group tier.",
-          "type": ["string", "null"]
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "package": {
           "description": "The dependency a document documents, written with its first chunk (ADR-0049).",
-          "type": ["string", "null"]
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "package_version": {
           "description": "That dependency's version.",
-          "type": ["string", "null"]
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "page_end": {
           "description": "Last page a document chunk covers.",
-          "type": ["integer", "null"],
+          "type": [
+            "integer",
+            "null"
+          ],
           "format": "uint32",
           "minimum": 0
         },
         "page_start": {
           "description": "First page a document chunk covers.",
-          "type": ["integer", "null"],
+          "type": [
+            "integer",
+            "null"
+          ],
           "format": "uint32",
           "minimum": 0
         },
         "section": {
           "description": "A document chunk's heading trail, outermost first.",
-          "type": ["string", "null"]
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "symbol": {
           "description": "A code chunk's symbol name.",
-          "type": ["string", "null"]
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "tags": {
           "description": "A memory note's tags.",
@@ -1325,16 +1718,25 @@
         },
         "title": {
           "description": "A document's title, written to the store's metadata row with the document's first chunk.",
-          "type": ["string", "null"]
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "updated_at": {
           "description": "The write of the note this row was embedded from, microseconds since the unix epoch. A row\nwhose stamp differs from the note's own was left behind by a newer write.",
-          "type": ["integer", "null"],
+          "type": [
+            "integer",
+            "null"
+          ],
           "format": "int64"
         },
         "visibility": {
           "description": "A memory note's visibility: `group` or `individual`.",
-          "type": ["string", "null"]
+          "type": [
+            "string",
+            "null"
+          ]
         }
       }
     },
@@ -1354,7 +1756,10 @@
           "$ref": "#/$defs/VectorStoreRef"
         }
       },
-      "required": ["store", "keys"]
+      "required": [
+        "store",
+        "keys"
+      ]
     },
     "VectorPresented": {
       "description": "The keys of one [`VectorPresent`] that have a row.",
@@ -1368,7 +1773,9 @@
           }
         }
       },
-      "required": ["present"]
+      "required": [
+        "present"
+      ]
     },
     "VectorRow": {
       "description": "One row of a [`VectorUpsert`].\n\nThe fields mirror the engine's row types (`lance::CodeRow`, `lance::DocChunkRow` and\n`lance::MemoryRow`) so a helper writes what the core would have written: every field is\npresent, and the ones a store does not use are `None` or empty.",
@@ -1385,11 +1792,17 @@
         },
         "parent": {
           "description": "The thing the row belongs to: a code chunk's content hash, a document chunk's `doc_key`\n(which is also part of [`id`](Self::id)), or a memory row's scope. `None` for a row that is\nits own parent; stores that sweep by parent default it to `id`.",
-          "type": ["string", "null"]
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "path": {
           "description": "The repository-relative path the row's content came from, when the caller has one: a code\nchunk names its file. None for a memory row, and for a document chunk, whose store keys rows\nby content rather than path.",
-          "type": ["string", "null"]
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "span": {
           "description": "The row's span in its source file.",
@@ -1405,7 +1818,9 @@
           "default": ""
         }
       },
-      "required": ["id"]
+      "required": [
+        "id"
+      ]
     },
     "VectorSearch": {
       "description": "Rank the rows of a dataset by their distance from one query vector.",
@@ -1427,7 +1842,10 @@
           "$ref": "#/$defs/VectorStoreRef"
         }
       },
-      "required": ["store", "limit"]
+      "required": [
+        "store",
+        "limit"
+      ]
     },
     "VectorSearchResult": {
       "description": "The hits of one [`VectorSearch`], best-first.",
@@ -1441,7 +1859,9 @@
           }
         }
       },
-      "required": ["hits"]
+      "required": [
+        "hits"
+      ]
     },
     "VectorSpan": {
       "description": "The span a row or hit covers in its source file.",
@@ -1463,13 +1883,19 @@
         },
         "line_end": {
           "description": "Last source line, 1-based.",
-          "type": ["integer", "null"],
+          "type": [
+            "integer",
+            "null"
+          ],
           "format": "uint32",
           "minimum": 0
         },
         "line_start": {
           "description": "First source line, 1-based; `None` for a store that records no lines.",
-          "type": ["integer", "null"],
+          "type": [
+            "integer",
+            "null"
+          ],
           "format": "uint32",
           "minimum": 0
         }
@@ -1489,7 +1915,10 @@
           "format": "int64"
         }
       },
-      "required": ["id", "updated_at"]
+      "required": [
+        "id",
+        "updated_at"
+      ]
     },
     "VectorStamped": {
       "description": "The stamps of the keys that have a row.\n\nA list rather than a map, so a non-Rust implementer reads one shape: an array of pairs is the\nsame document in every language, where a map keyed by a string containing U+0001 is not.",
@@ -1503,7 +1932,9 @@
           }
         }
       },
-      "required": ["stamps"]
+      "required": [
+        "stamps"
+      ]
     },
     "VectorStamps": {
       "description": "Ask the write each of `keys` that has a row was embedded from.",
@@ -1521,7 +1952,10 @@
           "$ref": "#/$defs/VectorStoreRef"
         }
       },
-      "required": ["store", "keys"]
+      "required": [
+        "store",
+        "keys"
+      ]
     },
     "VectorStats": {
       "description": "Report a dataset's recorded state without ranking or writing.",
@@ -1532,7 +1966,9 @@
           "$ref": "#/$defs/VectorStoreRef"
         }
       },
-      "required": ["store"]
+      "required": [
+        "store"
+      ]
     },
     "VectorStatsResult": {
       "description": "The state one [`VectorStats`] found.",
@@ -1562,7 +1998,12 @@
           "minimum": 0
         }
       },
-      "required": ["dim", "model", "rows", "store_version"]
+      "required": [
+        "dim",
+        "model",
+        "rows",
+        "store_version"
+      ]
     },
     "VectorStore": {
       "description": "Which dataset an operation addresses.",
@@ -1608,7 +2049,12 @@
           "$ref": "#/$defs/VectorStore"
         }
       },
-      "required": ["store", "dir", "model", "dim"]
+      "required": [
+        "store",
+        "dir",
+        "model",
+        "dim"
+      ]
     },
     "VectorUpsert": {
       "description": "Write a batch of vector rows, replacing the rows of the same keys.",
@@ -1626,7 +2072,10 @@
           "$ref": "#/$defs/VectorStoreRef"
         }
       },
-      "required": ["store", "rows"]
+      "required": [
+        "store",
+        "rows"
+      ]
     },
     "VectorUpsertResult": {
       "description": "The rows one [`VectorUpsert`] wrote.",
@@ -1639,7 +2088,9 @@
           "minimum": 0
         }
       },
-      "required": ["rows"]
+      "required": [
+        "rows"
+      ]
     },
     "WireEngine": {
       "description": "A resolution tier the core knows, the wire form of its `ResolveEngine`: a component's facts\nreplace the tier named by [`WireFileFacts::supersedes`].",
@@ -1681,7 +2132,10 @@
           "minimum": 0
         }
       },
-      "required": ["name", "name_start"]
+      "required": [
+        "name",
+        "name_start"
+      ]
     },
     "WireFileFacts": {
       "description": "Resolution facts for one file, the component's side of `FileResolvedRefs`. The core stamps the\nschema version and resolve epoch and writes the `.rref` blob; a component never writes the\nstore.",
@@ -1689,7 +2143,10 @@
       "properties": {
         "degraded": {
           "description": "Why the preferred engine did not produce them: `timeout`, `node_cap`, `non_utf8`, `error`,\n`unsupported`, `unavailable` (a component that is missing or incompatible) or `memory` (a\nhelper killed for exceeding its budget).",
-          "type": ["string", "null"],
+          "type": [
+            "string",
+            "null"
+          ],
           "default": null
         },
         "dialect": {
@@ -1699,7 +2156,10 @@
         },
         "engine_tag": {
           "description": "The engine tag, `<component>@<version>`, so the cache key changes exactly when the\ncomponent does.",
-          "type": ["string", "null"],
+          "type": [
+            "string",
+            "null"
+          ],
           "default": null
         },
         "exports": {
@@ -1755,7 +2215,10 @@
           "default": null
         }
       },
-      "required": ["language", "precise"]
+      "required": [
+        "language",
+        "precise"
+      ]
     },
     "WireImportEdge": {
       "description": "An import binding this file introduces.",
@@ -1763,7 +2226,10 @@
       "properties": {
         "imported": {
           "description": "The imported name in the source module, `None` for a default or namespace import.",
-          "type": ["string", "null"],
+          "type": [
+            "string",
+            "null"
+          ],
           "default": null
         },
         "is_type": {
@@ -1791,7 +2257,11 @@
           "type": "string"
         }
       },
-      "required": ["local", "specifier", "local_start"]
+      "required": [
+        "local",
+        "specifier",
+        "local_start"
+      ]
     },
     "WireNamedReexport": {
       "description": "The two names a named re-export `export { imported as exported } from './m'` carries.",
@@ -1806,7 +2276,10 @@
           "type": "string"
         }
       },
-      "required": ["exported", "imported"]
+      "required": [
+        "exported",
+        "imported"
+      ]
     },
     "WireReexportEdge": {
       "description": "A re-export this file forwards from another module.",
@@ -1840,7 +2313,10 @@
           "minimum": 0
         }
       },
-      "required": ["specifier", "specifier_start"]
+      "required": [
+        "specifier",
+        "specifier_start"
+      ]
     },
     "WireResolvedEdge": {
       "description": "A resolved use inside one file: the use span and the definition span it binds to.",
@@ -1871,7 +2347,12 @@
           "minimum": 0
         }
       },
-      "required": ["use_start", "use_end", "def_start", "def_end"]
+      "required": [
+        "use_start",
+        "use_end",
+        "def_start",
+        "def_end"
+      ]
     }
   }
 }

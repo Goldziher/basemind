@@ -115,7 +115,6 @@ impl Reranker for NoReranker {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
