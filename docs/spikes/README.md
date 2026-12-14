@@ -16,3 +16,25 @@ Each spike belongs to the parent tracking issue #797. The gate in #797 is at mos
 | [828](828-nil-nix.md) | nil | Nix | No | Do not adopt; add `module_nix.rs` file edges |
 
 Facts the pages did not show (last-commit dates, contributor counts, dependency lists) are marked as not established rather than guessed.
+
+## Additions
+
+| Issue | Page | Recommendation |
+|---|---|---|
+| [842](842-rust-analyzer-deep-mode.md) | rust-analyzer `ra_ap_*` deep mode | Adopt behind a feature, helper-binary packaging first |
+| [799](799-stack-graphs-archived-plan.md) | stack-graphs archived upstream | Adopt maintain-only policy; defer fork removal |
+| [859](859-ruleset-vs-engine-plan.md) | ruleset-versus-engine plan | Adopt with changes: measured gate over score |
+
+## Repository facts read on 2026-12-14
+
+| Repository | Last push | Licence | Stars |
+|---|---|---|---|
+| `bash-spbu/kotlin-analyzer` | 2026-12-03 | Apache-2.0 | 6 |
+| `l0ng-ai/java-analyzer` | 2026-12-13 | none detected by GitHub | 69 |
+| `CppCXY/cpp_ls` | 2026-12-14 | MIT | 9 |
+| `jolars/arity` | 2026-12-14 | MIT | not read |
+| `WhatsApp/erlang-language-platform` | 2026-12-13 | Apache-2.0 | 441 |
+| `martinohmann/hcl-rs` | 2026-12-08 | Apache-2.0 | not read |
+| `oxalica/nil` | 2026-07-26 | Apache-2.0 | 1,939 |
+
+All seven are active within two weeks except `nil` (about five months). `java-analyzer` has no detected licence, which blocks adoption on its own. crates.io: `hcl-edit` 0.10.1 (5.0M downloads), `arity` 0.32.0 (727 downloads).
