@@ -142,10 +142,12 @@ pub use crate::extract::SCHEMA_VER;
 ///   an alias in `import_bound` for the import join.
 /// - 53: Scala files record their `import a.b.C` names as imports and their top-level types as exports,
 ///   and keep the edges from a use to an import binding in `import_bound` for the import join.
-/// - 54: Swift files record their `import struct Foo.Bar` names as imports and their top-level declarations as
+/// - 54: C# files whose conditional compilation (`#if` in a switch section or a type-parameter list) the grammar
+///   cannot parse build their stack graph with the conditional directives neutralised, so they gain facts.
+/// - 55: Swift files record their `import struct Foo.Bar` names as imports and their top-level declarations as
 ///   exports, and keep the edges from a use to an import binding in `import_bound` for the import join; Scala files
 ///   bind the uses of an imported name too.
-pub const RESOLVE_EPOCH: u16 = 54;
+pub const RESOLVE_EPOCH: u16 = 55;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
