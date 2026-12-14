@@ -18,3 +18,5 @@ class App
 //                                     ^ defined: 1
 //                                          ^ defined: 3
 //                                               ^ defined: 5
+    }
+}
