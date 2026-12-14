@@ -859,3 +859,30 @@ fn should_keep_a_renamed_directory_matching_a_file_level_exclude() {
         true
     ));
 }
+
+/// A rebuilt `.scip` is not source and is usually gitignored, so `keep_event_path` drops it; the
+/// external-index pass must still forward it so the scan re-ingests the index.
+#[test]
+fn should_forward_a_rebuilt_external_index_file_to_the_scan() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let index = root.path().join("index.scip");
+    std::fs::write(&index, b"x").expect("index");
+    let mut config = crate::config::default_for_root(root.path());
+    config.code_intel.external_indexes.enabled = true;
+    config.code_intel.external_indexes.index = vec![crate::config::ExternalIndexEntry {
+        path: "index.scip".to_string(),
+        format: crate::config::ExternalIndexFormat::Scip,
+        languages: Vec::new(),
+        command: None,
+        args: Vec::new(),
+        max_mb: 8,
+    }];
+    assert_eq!(
+        crate::intel::external_index::rebuilt_index_paths(
+            root.path(),
+            &config.code_intel.external_indexes,
+            std::slice::from_ref(&index)
+        ),
+        vec![index]
+    );
+}
