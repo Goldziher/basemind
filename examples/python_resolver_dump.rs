@@ -41,10 +41,19 @@ fn main() {
 fn real_main() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (command, rest) = args.split_first().ok_or("usage: run | compare (see the file header)")?;
-    let flag = |name: &str| rest.iter().position(|arg| arg == name).and_then(|at| rest.get(at + 1)).map(String::as_str);
+    let flag = |name: &str| {
+        rest.iter()
+            .position(|arg| arg == name)
+            .and_then(|at| rest.get(at + 1))
+            .map(String::as_str)
+    };
     let required = |name: &str| flag(name).ok_or_else(|| format!("missing {name}"));
     match command.as_str() {
-        "run" => run(required("--engine")?, Path::new(required("--root")?), Path::new(required("--out")?)),
+        "run" => run(
+            required("--engine")?,
+            Path::new(required("--root")?),
+            Path::new(required("--out")?),
+        ),
         "compare" => {
             let sampling = flag("--sample")
                 .map(|n| n.parse::<usize>().map_err(|e| format!("--sample: {e}")))
@@ -114,7 +123,9 @@ fn rss_kb() -> u64 {
 fn run(engine_name: &str, root: &Path, out: &Path) -> Result<(), String> {
     let engine = parse_engine(engine_name)?;
     if python_resolver::configure(engine) != engine {
-        return Err(format!("this build cannot run {engine_name}: build with --features code-intel-ty"));
+        return Err(format!(
+            "this build cannot run {engine_name}: build with --features code-intel-ty"
+        ));
     }
     let _ = basemind::lang::ensure_grammars();
     let started = Instant::now();
@@ -125,9 +136,17 @@ fn run(engine_name: &str, root: &Path, out: &Path) -> Result<(), String> {
         files += 1;
         failed += usize::from(facts.degraded_reason.is_some());
         edges += facts.intra.len();
-        let relative = path.strip_prefix(root).unwrap_or(&path).to_string_lossy().replace('\\', "/");
+        let relative = path
+            .strip_prefix(root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
         for edge in &facts.intra {
-            let _ = writeln!(rows, "{relative}\t{}\t{}\t{}\t{}", edge.use_start, edge.use_end, edge.def_start, edge.def_end);
+            let _ = writeln!(
+                rows,
+                "{relative}\t{}\t{}\t{}\t{}",
+                edge.use_start, edge.use_end, edge.def_start, edge.def_end
+            );
         }
     }
     std::fs::write(out, rows).map_err(|e| format!("{}: {e}", out.display()))?;
@@ -145,7 +164,10 @@ type FileEdges = BTreeMap<String, Vec<ResolvedEdge>>;
 
 fn read_edges(path: &Path) -> Result<FileEdges, String> {
     let mut by_file = FileEdges::new();
-    for row in std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?.lines() {
+    for row in std::fs::read_to_string(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?
+        .lines()
+    {
         let fields: Vec<&str> = row.split('\t').collect();
         let [file, use_start, use_end, def_start, def_end] = fields.as_slice() else {
             return Err(format!("{}: malformed row {row:?}", path.display()));
@@ -196,13 +218,20 @@ fn compare(
     let (a, b) = (read_edges(a_path)?, read_edges(b_path)?);
     let mut diff = Disagreements::default();
     for path in a.keys().chain(b.keys()).collect::<std::collections::BTreeSet<_>>() {
-        diff.add_file(path, a.get(path).map_or(&[][..], Vec::as_slice), b.get(path).map_or(&[][..], Vec::as_slice));
+        diff.add_file(
+            path,
+            a.get(path).map_or(&[][..], Vec::as_slice),
+            b.get(path).map_or(&[][..], Vec::as_slice),
+        );
     }
     let write = |name: String, text: String| std::fs::write(out.join(name), text).map_err(|e| e.to_string());
     for class in EdgeClass::ALL {
         write(format!("{}.tsv", class.as_str()), write_rows(&diff.rows(class)))?;
         if let Some((count, seed)) = sampling {
-            write(format!("sample_{}.tsv", class.as_str()), sample_text(root, &diff, class, count, seed))?;
+            write(
+                format!("sample_{}.tsv", class.as_str()),
+                sample_text(root, &diff, class, count, seed),
+            )?;
         }
     }
     let mut summary = write_summary(&[read_run(a_path, a_name)?, read_run(b_path, b_name)?], &diff);
@@ -212,7 +241,14 @@ fn compare(
             edge.zip(std::fs::read_to_string(root.join(&row.path)).ok())
                 .is_some_and(|(edge, text)| follows_dot(&text, edge.use_start))
         });
-        let _ = writeln!(summary, "{}_attribute\t{}\n{}_name\t{}", class.as_str(), attributes.len(), class.as_str(), names.len());
+        let _ = writeln!(
+            summary,
+            "{}_attribute\t{}\n{}_name\t{}",
+            class.as_str(),
+            attributes.len(),
+            class.as_str(),
+            names.len()
+        );
         write(format!("attribute_{}.tsv", class.as_str()), write_rows(&attributes))?;
     }
     write("summary.tsv".to_string(), summary.clone())?;
@@ -232,7 +268,10 @@ fn sample_text(root: &Path, diff: &Disagreements, class: EdgeClass, count: usize
             .and_then(|edge| {
                 let source = std::fs::read_to_string(root.join(&row.path)).ok()?;
                 let before = source.get(..edge.use_start as usize)?;
-                source.lines().nth(before.matches('\n').count()).map(|line| line.trim().to_string())
+                source
+                    .lines()
+                    .nth(before.matches('\n').count())
+                    .map(|line| line.trim().to_string())
             })
             .unwrap_or_default();
         let _ = writeln!(text, "# {}: {line}", row.path);

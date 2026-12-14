@@ -749,6 +749,12 @@ fn is_file_private(captures: &[tree_sitter::QueryCapture<'_>], storage_idx: Opti
 /// the import binds in this file, `@module` the module specifier, and `@imported` the name bound in
 /// that module. A match without `@imported` imports the module itself (Python `import a.b`), so its
 /// `imported` is `None`.
+/// The module path of an import capture: a whole `import a.b.C` declaration (Scala's grammar gives the
+/// path no node of its own) is cut down to `a.b.C`.
+fn import_specifier(captured: &str) -> String {
+    captured.strip_prefix("import ").unwrap_or(captured).trim().to_string()
+}
+
 fn extract_imports(lang: LangId, source: &[u8], root: tree_sitter::Node<'_>, out: &mut FileResolvedRefs) {
     use crate::intel::model::ImportEdge;
     use streaming_iterator::StreamingIterator;
@@ -792,7 +798,7 @@ fn extract_imports(lang: LangId, source: &[u8], root: tree_sitter::Node<'_>, out
         };
         out.imports.push(ImportEdge {
             local: local.to_string(),
-            specifier: text_of(module_idx).unwrap_or("").to_string(),
+            specifier: import_specifier(text_of(module_idx).unwrap_or("")),
             imported: text_of(imported_idx).map(str::to_string),
             is_type: false,
             local_start: local_node.start_byte() as u32,
@@ -822,7 +828,7 @@ const CSHARP_IMPORTS: &str = "\
 /// (`a.b.{C, D}`) and an import with a rename bind no single name here, so the path must be the last
 /// child of the declaration.
 const SCALA_IMPORTS: &str = "\
-(import_declaration path: (stable_identifier name: (identifier) @local @imported) @module .)";
+(import_declaration (identifier) @local @imported .) @module";
 
 fn build_import_query(lang: LangId) -> Option<Arc<tree_sitter::Query>> {
     let src = match lang {
