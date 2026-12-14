@@ -287,3 +287,37 @@ pub(crate) fn process_doc(
         },
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::routes_to_documents;
+
+    #[test]
+    fn prose_routes_to_documents_on_its_language_alone() {
+        // A language with no code grammar is a document whatever the tier and the helper: there is
+        // nowhere else for it to go.
+        assert!(routes_to_documents("markdown", "notes.md", false, false));
+        assert!(routes_to_documents("toml", "settings.toml", false, false));
+    }
+
+    #[test]
+    fn markup_routes_by_the_tier_this_build_links() {
+        let (lang, rel) = ("html", "page.html");
+        assert!(crate::lang::is_document_markup(lang, Path::new(rel)));
+        #[cfg(all(feature = "documents", feature = "intelligence"))]
+        {
+            // The in-core extractor reads markup: `[documents]` decides.
+            assert!(routes_to_documents(lang, rel, true, false));
+            assert!(!routes_to_documents(lang, rel, false, false));
+        }
+        #[cfg(not(all(feature = "documents", feature = "intelligence")))]
+        {
+            // The component lane reads it only when the helper is installed and `[documents]` is on.
+            assert!(routes_to_documents(lang, rel, true, true));
+            assert!(!routes_to_documents(lang, rel, true, false));
+            assert!(!routes_to_documents(lang, rel, false, true));
+        }
+    }
+}
