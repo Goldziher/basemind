@@ -22,9 +22,8 @@ pub(crate) use pool::{build_embed_pool, embed_pool};
 pub use windows::DEFAULT_BATCH_TOKENS;
 
 #[cfg(any(feature = "documents", feature = "code-search"))]
-pub use crate::rerank_seam::{
-    NoReranker, RerankControl, Reranker, RerankerFactory, host_reranker, install_host,
-};
+pub use crate::rerank_seam::{NoReranker, RerankControl, Reranker, RerankerFactory, host_reranker, install_host};
+#[cfg(any(feature = "documents", feature = "code-search"))]
 pub use reranker::XbergReranker;
 
 pub use failure::{embed_failure, known_preset_dimension};

@@ -1,5 +1,5 @@
 //! Coverage for the TSLP `tags.scm` fallback: scans a fixture in a language with no basemind
-//! override but with an upstream vendored tags.scm (lua), and asserts that the `adapt_tslp_tags`
+//! override but with an upstream vendored tags.scm (Elixir), and asserts that the `adapt_tslp_tags`
 //! adapter produces queries that the extractor consumes — symbols and call sites land in the index
 //! instead of dropping silently.
 
@@ -46,31 +46,28 @@ fn count_calls(store: &Store, root: &std::path::Path, rel: &str, needle: &str) -
 }
 
 #[test]
-fn lua_fallback_yields_symbols() {
+fn elixir_fallback_yields_symbols() {
     assert!(
-        !basemind::lang::has_override("lua"),
-        "lua must exercise the TSLP fallback, not an override"
+        !basemind::lang::has_override("elixir"),
+        "elixir must exercise the TSLP fallback, not an override"
     );
-    let (_dir, store) = scan_fixture("sample.lua");
-    let entry = store.lookup("sample.lua").expect("indexed");
-    assert_eq!(entry.language, "lua");
-
-    let greeter_hits = basemind::query::search_symbols(&store, "Greeter", None).expect("search");
-    assert!(
-        !greeter_hits.is_empty(),
-        "lua fallback: expected `Greeter` function symbol from TSLP tags.scm"
-    );
+    let (_dir, store) = scan_fixture("sample.ex");
+    let entry = store.lookup("sample.ex").expect("indexed");
+    assert_eq!(entry.language, "elixir");
 
     let hello_hits = basemind::query::search_symbols(&store, "hello", None).expect("search");
-    assert!(!hello_hits.is_empty(), "lua fallback: expected `hello` function symbol");
+    assert!(
+        !hello_hits.is_empty(),
+        "elixir fallback: expected the `hello` function symbol from TSLP tags.scm"
+    );
 }
 
 #[test]
-fn lua_fallback_yields_calls() {
-    let (dir, store) = scan_fixture("sample.lua");
-    let matches = count_calls(&store, dir.path(), "sample.lua", "hello");
+fn elixir_fallback_yields_calls() {
+    let (dir, store) = scan_fixture("sample.ex");
+    let matches = count_calls(&store, dir.path(), "sample.ex", "hello");
     assert!(
         matches >= 1,
-        "lua fallback: expected ≥ 1 call to `hello`, found {matches}"
+        "elixir fallback: expected at least one call to `hello`, found {matches}"
     );
 }

@@ -639,25 +639,42 @@ async fn code_refs_with_a_path_pins_the_definition_and_is_exact_too() {
 
 /// Where a language has no scope / import resolution, a `resolved_total: 0` would read as "nothing
 /// binds to this definition". The response grades every hit `name_only`, says resolution did not run, and tells a language with
-/// no resolution engine (rust) from a file of a supported one that bound nothing (the ruby fixture):
-/// the scan writes resolution facts only for a file that has some, so their absence alone does not
-/// say which.
+/// no resolution engine (markdown) from a file of a supported one that bound nothing (the ruby
+/// fixture): the scan writes resolution facts only for a file that has some, so their absence alone
+/// does not say which. Rust resolves now (its stack-graph ruleset), so it carries counts instead of
+/// a note.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_refs_says_why_no_hit_was_checked() {
-    let (_dir, client) = started().await;
+    let (_dir, client) = started_with(&[("docs/guide.md", "# Guide\n\nSome text.\n")]).await;
 
+    let markdown = call(
+        &client,
+        "code_refs",
+        json!({ "name": "Guide", "path": "docs/guide.md" }),
+    )
+    .await;
+    assert_eq!(markdown["resolution_note"], "unsupported for markdown", "{markdown}");
+
+    let ruby = call(&client, "code_refs", json!({ "name": "helper", "path": "worker.rb" })).await;
+    assert_eq!(ruby["resolution_note"], "no resolution facts for this file", "{ruby}");
+
+    // Rust has a resolution engine now: the same pinned definition reports what it resolved.
     let rust = call(
         &client,
         "code_refs",
         json!({ "name": "file_outline", "path": "src/outline.rs" }),
     )
     .await;
-    assert_eq!(rust["resolution_note"], "unsupported for rust", "{rust}");
+    assert!(
+        rust.get("resolution_note").is_none(),
+        "a resolved language carries no gap note: {rust}"
+    );
+    assert!(
+        rust.get("resolution_counts").is_some(),
+        "the resolved edges are counted: {rust}"
+    );
 
-    let ruby = call(&client, "code_refs", json!({ "name": "helper", "path": "worker.rb" })).await;
-    assert_eq!(ruby["resolution_note"], "no resolution facts for this file", "{ruby}");
-
-    for body in [&rust, &ruby] {
+    for body in [&markdown, &ruby] {
         assert!(
             body.get("resolved_total").is_none(),
             "a count that was never computed must not be reported as 0: {body}"
@@ -776,10 +793,13 @@ async fn code_refs_definition_takes_and_returns_one_based_positions() {
     )
     .await;
     assert_eq!(unresolved["column"], 9, "{unresolved}");
-    assert!(unresolved.get("definition").is_none(), "{unresolved}");
     assert_eq!(
-        unresolved["resolution_note"], "unsupported for rust",
-        "no binding is reported as resolution not having run, not as a silent miss: {unresolved}"
+        unresolved["definition"]["line"], 3,
+        "the Rust resolver binds the call to the definition: {unresolved}"
+    );
+    assert!(
+        unresolved.get("resolution_note").is_none(),
+        "a resolved language carries no gap note: {unresolved}"
     );
 }
 
