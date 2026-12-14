@@ -109,6 +109,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("index_provenance", Core),
     ("intel", Core),
     ("lance", Retrieval),
+    ("lance_layout", Retrieval),
     ("lance_rows", Core),
     ("lane_gate", Core),
     ("lang", Core),

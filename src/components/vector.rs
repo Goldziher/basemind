@@ -18,7 +18,6 @@ use basemind_component_protocol::{
     Request, Response, VectorClear, VectorDelete, VectorFilter, VectorHit as WireHit, VectorLexical, VectorPresent,
     VectorRow as WireRow, VectorSearch, VectorStore, VectorStoreRef, VectorUpsert, encode_vectors,
 };
-use basemind_engine::lance::backend::LanceBackend;
 use basemind_engine::scan_retrieval::RetrievalError;
 use basemind_engine::vector_backend::{
     Collection, Filter, KeySet, RowBatch, RowKey, VectorBackend, VectorCapabilities, VectorHit, VectorNamespace,
@@ -55,13 +54,13 @@ impl ComponentVectorBackend {
         namespace: &VectorNamespace,
     ) -> Result<Self, RetrievalError> {
         let model = namespace.model.0.clone();
-        let parents = LanceBackend::for_group(group.clone(), model.clone()).paths(namespace)?;
+        let dirs = basemind_engine::lance_layout::group_store_dirs(group, &model, namespace.dim);
         Ok(Self {
             supervisor,
             component: component.into(),
-            code: basemind_engine::lance::store_dir(&parents.code, &model, namespace.dim),
-            docs: basemind_engine::lance::store_dir(&parents.docs, &model, namespace.dim),
-            memory: basemind_engine::lance::store_dir(&parents.memory, &model, namespace.dim),
+            code: dirs.code,
+            docs: dirs.docs,
+            memory: dirs.memory,
             model,
             dim: namespace.dim,
         })

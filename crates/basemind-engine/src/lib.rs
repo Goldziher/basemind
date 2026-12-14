@@ -120,6 +120,12 @@ internal_module!(
     pub mod drift;
 );
 internal_module!(
+    /// Where the vector stores live: one directory per (group, model, dimension), as pure path
+    /// arithmetic, so a build without the in-core store still names the directories a `semantic`
+    /// component is handed (ADR-0064).
+    pub mod lance_layout;
+);
+internal_module!(
     /// The embedding preset table — model identity, dimension and query prefix — without ONNX
     /// Runtime, so a build that embeds through the `semantic` component still names the space it
     /// writes rows under (ADR-0064).

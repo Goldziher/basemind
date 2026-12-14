@@ -21,20 +21,11 @@ use basemind_engine::embed_seam::{Embedder, install_host as install_embed_host};
 use basemind_engine::embeddings::{Reranker, install_host as install_rerank_host};
 use basemind_engine::extract::doc_seam::{DocumentExtractor, install_host as install_document_host};
 use basemind_engine::intel::module_seam::{ModuleAnswer, ModuleResolver, install_host as install_module_host};
-#[cfg(all(
-    feature = "intelligence",
-    any(feature = "documents", feature = "code-search", feature = "memory")
-))]
+#[cfg(any(feature = "documents", feature = "code-search", feature = "memory"))]
 use basemind_engine::vector_backend::{ModelId, VectorBackend, VectorNamespace};
-#[cfg(all(
-    feature = "intelligence",
-    any(feature = "documents", feature = "code-search", feature = "memory")
-))]
+#[cfg(any(feature = "documents", feature = "code-search", feature = "memory"))]
 use basemind_engine::vector_seam::{VectorHostRequest, install_host as install_vector_host};
-#[cfg(all(
-    feature = "intelligence",
-    any(feature = "documents", feature = "code-search", feature = "memory")
-))]
+#[cfg(any(feature = "documents", feature = "code-search", feature = "memory"))]
 use basemind_engine::workspace_id::GroupId;
 
 #[cfg(feature = "intelligence")]
@@ -105,10 +96,7 @@ pub fn install() {
     install_rerank_host(Arc::new(rerank_for));
     // The vector store a `semantic` helper owns (ADR-0065): a workspace whose `[components]` names
     // the helper writes and ranks through it instead of this build's LanceDB store.
-    #[cfg(all(
-        feature = "intelligence",
-        any(feature = "documents", feature = "code-search", feature = "memory")
-    ))]
+    #[cfg(any(feature = "documents", feature = "code-search", feature = "memory"))]
     install_vector_host(Arc::new(vector_for));
 }
 
@@ -143,30 +131,21 @@ fn supervisor_for(root: &Path, config: &ConfigV1) -> Option<Arc<Supervisor>> {
 pub const VECTOR_STORE_ENV: &str = "BASEMIND_COMPONENT_VECTOR_STORE";
 
 /// Whether [`VECTOR_STORE_ENV`] asks for the helper's store.
-#[cfg(all(
-    feature = "intelligence",
-    any(feature = "documents", feature = "code-search", feature = "memory")
-))]
+#[cfg(any(feature = "documents", feature = "code-search", feature = "memory"))]
 fn vector_store_enabled() -> bool {
     std::env::var_os(VECTOR_STORE_ENV).is_some_and(|value| value != "0")
 }
 
 /// The configuration a helper store serves `root` under, when [`VECTOR_STORE_ENV`] asks for one and
 /// the repository's `[components]` allows the `semantic` helper. `None` keeps this build's store.
-#[cfg(all(
-    feature = "intelligence",
-    any(feature = "documents", feature = "code-search", feature = "memory")
-))]
+#[cfg(any(feature = "documents", feature = "code-search", feature = "memory"))]
 fn vector_store_config(root: &Path) -> Option<ConfigV1> {
     vector_store_config_with(root, vector_store_enabled())
 }
 
 /// [`vector_store_config`] under a given environment switch, so the gate can be tested without
 /// mutating the process environment (which races every parallel test).
-#[cfg(all(
-    feature = "intelligence",
-    any(feature = "documents", feature = "code-search", feature = "memory")
-))]
+#[cfg(any(feature = "documents", feature = "code-search", feature = "memory"))]
 fn vector_store_config_with(root: &Path, enabled: bool) -> Option<ConfigV1> {
     if !enabled {
         return None;
@@ -178,40 +157,15 @@ fn vector_store_config_with(root: &Path, enabled: bool) -> Option<ConfigV1> {
 /// The namespace the workspace's vectors live in: its repository group, and the model and dimension
 /// its `[documents] embedding_preset` names (ADR-0065).
 ///
-/// The host computes it, and computes it without loading a model. Asking the engine would load this
-/// build's embedder before the host could answer, and the helper may serve a preset this build's
-/// table does not carry: a `code-search` build therefore asks the scan's own embedder — the preset
-/// table plus the helper the factory already built — and a build without that tier reads the table
-/// directly, which is the same model id and dimension for the presets both know.
-#[cfg(all(
-    feature = "intelligence",
-    any(feature = "documents", feature = "code-search", feature = "memory")
-))]
-fn namespace_of(
-    config: &ConfigV1,
-    group: &GroupId,
-    helper: Option<Arc<dyn basemind_engine::embed_seam::Embedder>>,
-) -> Option<VectorNamespace> {
-    #[cfg(feature = "code-search")]
-    let (model, dim) = {
-        use basemind_engine::scan_retrieval::{Embedder, EmbedderSpec};
-        let embedder = basemind_engine::embeddings::ScanEmbedder::with_component(helper);
-        let spec = EmbedderSpec::from_config(config);
-        (embedder.model_id(&spec), embedder.dim(&spec).ok()?)
-    };
-    #[cfg(not(feature = "code-search"))]
-    let (model, dim) = {
-        let _ = helper;
-        let preset = config.documents.embedding_preset.as_str();
-        (
-            basemind_engine::embeddings::model_key(preset).into_owned(),
-            basemind_engine::embeddings::known_preset_dimension(preset).ok()?,
-        )
-    };
+/// The host computes it without loading a model: the preset table carries the model key and the
+/// dimension, which is what the engine stamps rows with in every build (ADR-0064).
+#[cfg(any(feature = "documents", feature = "code-search", feature = "memory"))]
+fn namespace_of(config: &ConfigV1, group: &GroupId) -> Option<VectorNamespace> {
+    let preset = config.documents.embedding_preset.as_str();
     Some(VectorNamespace {
         partition: group.as_str().to_string(),
-        model: ModelId(model),
-        dim,
+        model: ModelId(basemind_engine::embed_presets::model_key(preset).into_owned()),
+        dim: basemind_engine::embed_presets::known_preset_dimension(preset).ok()?,
     })
 }
 
@@ -234,21 +188,11 @@ fn rerank_for(root: &Path, preset: &str) -> Option<Arc<dyn Reranker>> {
 
 /// The vector backend a `semantic` helper backs for `request`'s workspace, when `[components]`
 /// allows it and [`VECTOR_STORE_ENV`] asks for it.
-#[cfg(all(
-    feature = "intelligence",
-    any(feature = "documents", feature = "code-search", feature = "memory")
-))]
+#[cfg(any(feature = "documents", feature = "code-search", feature = "memory"))]
 fn vector_for(request: &VectorHostRequest<'_>) -> Option<Arc<dyn VectorBackend>> {
     let config = vector_store_config(request.root)?;
     let supervisor = supervisor_for(request.root, &config)?;
-    // The same supervisor the embedding seam uses, so a workspace runs one `semantic` child
-    // whichever seam asks first (ADR-0065 rule 1).
-    let helper: Option<Arc<dyn basemind_engine::embed_seam::Embedder>> = Some(Arc::new(SemanticHelperProxy::new(
-        Arc::clone(&supervisor),
-        SEMANTIC_COMPONENT,
-        SEMANTIC_ENGINE,
-    )));
-    let namespace = namespace_of(&config, request.group, helper)?;
+    let namespace = namespace_of(&config, request.group)?;
     let backend =
         super::vector::ComponentVectorBackend::new(supervisor, SEMANTIC_COMPONENT, request.group, &namespace).ok()?;
     Some(Arc::new(backend))
