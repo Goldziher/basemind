@@ -2,13 +2,14 @@
 //! `code-intel-ty`): plain names, and optionally attribute accesses, bound to their definitions by
 //! ty's semantic model.
 //!
-//! Each resolve worker thread keeps one ty database for the life of the scan, so typeshed is parsed
-//! once per worker instead of once per file. The database holds exactly one repository file, the
+//! The resolve workers share a small pool of ty databases ([`MAX_DATABASES`]) for the life of the
+//! scan, so typeshed is parsed once per database instead of once per file or per worker, and ty's
+//! resident state does not grow with the worker count while the stack-graph pass runs beside it. The database holds exactly one repository file, the
 //! virtual module [`MODULE`]: the next file overwrites its bytes and the path is synced, so no
 //! earlier file can satisfy a later file's import, and the answer for a file never depends on
-//! the files the worker resolved before it. A worker whose retained estimate passes
-//! [`MAX_RETAINED_BYTES_PER_WORKER`](super::python_hybrid::MAX_RETAINED_BYTES_PER_WORKER) is trimmed by
-//! the caller, which drops the database and builds a fresh one on the next file.
+//! the files the worker resolved before it. A database whose retained estimate passes
+//! [`MAX_RETAINED_BYTES_PER_WORKER`] is dropped when it is returned to the pool and a fresh one is
+//! built for a later file.
 //!
 //! The engine reads only the focus file and ty's vendored typeshed, never the repository, so a
 //! file's facts stay a pure function of its bytes. Definitions outside the focus file (typeshed
@@ -24,6 +25,7 @@
 use std::cell::RefCell;
 use std::hash::{Hash, Hasher};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
 use ruff_db::files::File;
 use ruff_db::parsed::parsed_module;
@@ -33,7 +35,7 @@ use ruff_text_size::{Ranged as _, TextRange};
 use ty_python_semantic::{Db as _, ResolvedDefinition, SemanticModel, definitions_for_attribute};
 
 use super::model::{DegradedReason, ResolvedEdge};
-use super::python_hybrid::NameEngine;
+use super::python_hybrid::{MAX_RETAINED_BYTES_PER_WORKER, NameEngine};
 use super::stackgraph::skips_stackgraph;
 use super::ty_db::TyDb;
 
@@ -48,20 +50,97 @@ struct Answer {
     attributes: Vec<ResolvedEdge>,
 }
 
-/// One worker's database and the bookkeeping the budget needs.
+/// The most ty databases alive at once, whatever the number of resolve workers. Each database holds
+/// typeshed's parsed and inferred modules, so one per worker multiplies that state by the worker
+/// count while the stack-graph pass of the same files is also resident; a few databases keep ty off
+/// the critical path (it is far cheaper than the rules) at a fraction of the memory.
+const MAX_DATABASES: usize = 2;
+
+/// One database and the bookkeeping the budget needs.
 struct Worker {
     db: TyDb,
     resolved_bytes: u64,
-    /// The hash of the last source and its answer, so `resolve_names` followed by
-    /// `resolve_attributes` on the same bytes analyses the file once.
-    last: Option<(u64, Answer)>,
+}
+
+impl Worker {
+    fn retained_bytes(&self) -> u64 {
+        self.resolved_bytes.saturating_mul(RETAINED_BYTES_PER_SOURCE_BYTE)
+    }
+}
+
+/// The databases shared by the resolve workers: those idle and how many exist in all.
+struct Pool {
+    idle: Vec<Worker>,
+    live: usize,
+}
+
+static POOL: Mutex<Pool> = Mutex::new(Pool { idle: Vec::new(), live: 0 });
+static POOL_FREED: Condvar = Condvar::new();
+
+fn lock_pool() -> MutexGuard<'static, Pool> {
+    POOL.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 thread_local! {
-    static WORKER: RefCell<Option<Worker>> = const { RefCell::new(None) };
+    /// The hash of the last source and its answer, so `resolve_names` followed by
+    /// `resolve_attributes` on the same bytes analyses the file once.
+    static LAST: RefCell<Option<(u64, Answer)>> = const { RefCell::new(None) };
 }
 
-/// ty behind the [`NameEngine`] seam. Stateless: every worker thread owns its database.
+/// A database checked out of the pool. Dropping it without [`Lease::give_back`] (a panic inside ty)
+/// discards the database and frees its slot.
+struct Lease {
+    worker: Option<Worker>,
+}
+
+impl Lease {
+    /// An idle database, a new one while fewer than [`MAX_DATABASES`] exist, else wait for one.
+    fn acquire() -> Result<Self, DegradedReason> {
+        let mut pool = lock_pool();
+        loop {
+            if let Some(worker) = pool.idle.pop() {
+                return Ok(Self { worker: Some(worker) });
+            }
+            if pool.live < MAX_DATABASES {
+                pool.live += 1;
+                drop(pool);
+                let Some(db) = TyDb::new() else {
+                    lock_pool().live -= 1;
+                    POOL_FREED.notify_one();
+                    return Err(DegradedReason::Error);
+                };
+                return Ok(Self { worker: Some(Worker { db, resolved_bytes: 0 }) });
+            }
+            pool = POOL_FREED.wait(pool).unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    /// Return the database for the next file, or drop it when it has retained more than the cap.
+    fn give_back(mut self) {
+        let Some(worker) = self.worker.take() else {
+            return;
+        };
+        let mut pool = lock_pool();
+        if worker.retained_bytes() > MAX_RETAINED_BYTES_PER_WORKER {
+            pool.live -= 1;
+        } else {
+            pool.idle.push(worker);
+        }
+        drop(pool);
+        POOL_FREED.notify_one();
+    }
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        if self.worker.take().is_some() {
+            lock_pool().live -= 1;
+            POOL_FREED.notify_one();
+        }
+    }
+}
+
+/// ty behind the [`NameEngine`] seam. Stateless: the databases live in a process-wide pool.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct TyNameEngine;
 
@@ -75,64 +154,57 @@ impl NameEngine for TyNameEngine {
     }
 
     fn retained_bytes(&self) -> u64 {
-        WORKER.with_borrow(|worker| {
-            worker
-                .as_ref()
-                .map_or(0, |worker| worker.resolved_bytes.saturating_mul(RETAINED_BYTES_PER_SOURCE_BYTE))
-        })
+        lock_pool().idle.iter().map(Worker::retained_bytes).max().unwrap_or(0)
     }
 
     fn trim(&self) {
-        reset_worker();
+        let mut pool = lock_pool();
+        let dropped = pool.idle.len();
+        pool.idle.clear();
+        pool.live -= dropped;
+        drop(pool);
+        POOL_FREED.notify_all();
     }
 }
 
-/// Drop the calling worker's database; the next file builds a fresh one.
-fn reset_worker() {
-    WORKER.with_borrow_mut(|worker| *worker = None);
-}
-
-/// The answer for `source` on the calling worker, with a panic inside ty contained: it resets the
-/// worker (a database that unwound mid-query is not reused) and degrades the file as `error`.
+/// The answer for `source` on a pooled database, with a panic inside ty contained: the database that
+/// unwound mid-query is discarded, not reused, and the file degrades as `error`.
 fn analyse(source: &[u8]) -> Result<Answer, DegradedReason> {
     let text = std::str::from_utf8(source).map_err(|_| DegradedReason::NonUtf8)?;
     if skips_stackgraph(text) {
         return Err(DegradedReason::NodeCap);
     }
     let key = source_key(source);
-    let cached = WORKER.with_borrow(|worker| {
-        worker
-            .as_ref()
-            .and_then(|worker| worker.last.as_ref())
+    let cached = LAST.with_borrow(|last| {
+        last.as_ref()
             .filter(|(last, _)| *last == key)
             .map(|(_, answer)| answer.clone())
     });
     if let Some(answer) = cached {
         return Ok(answer);
     }
+    let mut lease = Lease::acquire()?;
     let outcome = catch_unwind(AssertUnwindSafe(|| {
-        WORKER.with_borrow_mut(|slot| -> Result<Answer, DegradedReason> {
-            if slot.is_none() {
-                *slot = Some(Worker {
-                    db: TyDb::new().ok_or(DegradedReason::Error)?,
-                    resolved_bytes: 0,
-                    last: None,
-                });
-            }
-            let Some(worker) = slot.as_mut() else {
-                return Err(DegradedReason::Error);
-            };
-            let answer = resolve_in(&mut worker.db, text)?;
-            worker.resolved_bytes = worker.resolved_bytes.saturating_add(source.len() as u64);
-            worker.last = Some((key, answer.clone()));
-            Ok(answer)
-        })
+        let worker = lease.worker.as_mut().ok_or(DegradedReason::Error)?;
+        let answer = resolve_in(&mut worker.db, text)?;
+        worker.resolved_bytes = worker.resolved_bytes.saturating_add(source.len() as u64);
+        Ok(answer)
     }));
-    outcome.unwrap_or_else(|_| {
-        tracing::warn!("ty panicked while resolving a Python file; the file degrades");
-        reset_worker();
-        Err(DegradedReason::Error)
-    })
+    match outcome {
+        Ok(Ok(answer)) => {
+            lease.give_back();
+            LAST.with_borrow_mut(|last| *last = Some((key, answer.clone())));
+            Ok(answer)
+        }
+        Ok(Err(reason)) => {
+            lease.give_back();
+            Err(reason)
+        }
+        Err(_) => {
+            tracing::warn!("ty panicked while resolving a Python file; the file degrades");
+            Err(DegradedReason::Error)
+        }
+    }
 }
 
 fn source_key(source: &[u8]) -> u64 {

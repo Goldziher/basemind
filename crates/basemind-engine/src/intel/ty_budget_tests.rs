@@ -20,6 +20,9 @@ use crate::intel::python_hybrid::MAX_RETAINED_BYTES_PER_WORKER;
 /// RSS allowed on top of [`MAX_RETAINED_BYTES_PER_WORKER`] for typeshed and the allocator's slack.
 const BASELINE_SLACK_BYTES: u64 = 96 * 1024 * 1024;
 
+/// The resolve workers the shared-pool test runs, more than [`MAX_DATABASES`] so they contend.
+const CONTENDING_WORKERS: usize = 8;
+
 /// The most files the budget tests resolve.
 const MAX_FILES: usize = 2_000;
 
@@ -89,7 +92,7 @@ fn ty_budget_worker_retention_stays_under_the_cap() {
     );
     assert!(
         growth <= MAX_RETAINED_BYTES_PER_WORKER + BASELINE_SLACK_BYTES,
-        "a ty worker grew by {growth} bytes over {resolved} files, over the {MAX_RETAINED_BYTES_PER_WORKER} cap plus slack; \
+        "a ty database grew by {growth} bytes over {resolved} files, over the {MAX_RETAINED_BYTES_PER_WORKER} cap plus slack; \
          lower RETAINED_BYTES_PER_SOURCE_BYTE or recycle the database sooner"
     );
 }
@@ -109,4 +112,39 @@ fn ty_budget_results_do_not_depend_on_the_files_resolved_before() {
         .join()
         .expect("worker");
     assert_eq!(fresh, reused, "a reused database must answer exactly as a fresh one");
+}
+
+#[test]
+#[ignore = "needs BASEMIND_TY_BUDGET_CORPUS and a quiet machine"]
+fn ty_budget_many_workers_share_a_bounded_number_of_databases() {
+    let root = corpus().expect("set BASEMIND_TY_BUDGET_CORPUS to a directory of Python files");
+    let files = python_files(&root);
+    assert!(!files.is_empty(), "no .py files under {}", root.display());
+    let before = rss_bytes();
+    let handles: Vec<_> = (0..CONTENDING_WORKERS)
+        .map(|worker| {
+            let files = files.clone();
+            std::thread::spawn(move || {
+                let mut peak_live = 0usize;
+                for path in files.iter().skip(worker).step_by(CONTENDING_WORKERS) {
+                    if let Ok(source) = std::fs::read(path) {
+                        let _ = TyNameEngine.resolve_names(&source);
+                    }
+                    peak_live = peak_live.max(lock_pool().live);
+                }
+                peak_live
+            })
+        })
+        .collect();
+    let peak_live = handles.into_iter().map(|handle| handle.join().expect("worker")).max().unwrap_or(0);
+    let growth = rss_bytes().saturating_sub(before);
+    eprintln!("ty budget: {CONTENDING_WORKERS} workers, {peak_live} databases, RSS growth {} MiB", growth / (1024 * 1024));
+    assert!(
+        peak_live <= MAX_DATABASES,
+        "{CONTENDING_WORKERS} workers kept {peak_live} ty databases alive, over the cap of {MAX_DATABASES}"
+    );
+    assert!(
+        growth <= MAX_DATABASES as u64 * (MAX_RETAINED_BYTES_PER_WORKER + BASELINE_SLACK_BYTES),
+        "the shared ty databases grew by {growth} bytes, over {MAX_DATABASES} caps plus slack"
+    );
 }
