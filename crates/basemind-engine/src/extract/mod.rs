@@ -243,7 +243,8 @@ pub const SCHEMA_VER: u16 = crate::version::BLOB_FORMAT;
 /// - 33: Ruby calls include bare identifiers and constant references (a constant-receiver `new` reports
 ///   the class), `include A::B` is an implementation, and `attr_*`, `Struct.new`, `Data.define` and
 ///   `define_method` with a literal name are symbols.
-pub const EXTRACT_EPOCH: u16 = 33;
+/// - 34: Starlark calls are recorded so loaded names bind across files.
+pub const EXTRACT_EPOCH: u16 = 34;
 
 #[derive(Debug, Error)]
 pub enum ExtractError {
