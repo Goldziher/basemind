@@ -107,7 +107,10 @@ documents-ner = ["documents", "xberg/ner-onnx"]
 
 code-search = ["intelligence", "xberg/reranker", "xberg/reranker-presets"]
 
-memory = ["intelligence"]
+# The memory collection: the notes' store, the lexical lane and the seams. The vectors come from the
+# `semantic` component (embeddings and dataset, ADR-0064, ADR-0065); `intelligence` is the in-core
+# fallback, not a requirement.
+memory = ["embed-presets"]
 
 # Selects the daemon-hosted code paths of the engine (shared L1 outlines, scan queue); the daemon itself
 # lives in the `basemind` crate.

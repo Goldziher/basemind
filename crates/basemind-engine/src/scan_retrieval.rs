@@ -414,7 +414,10 @@ impl Retrieval {
     }
 
     /// Take this build's own backend, built by the engine once it knows the workspace's group.
-    #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+    #[cfg(all(
+        feature = "intelligence",
+        any(feature = "memory", feature = "documents", feature = "code-search")
+    ))]
     pub(crate) fn mark_local(mut self) -> Self {
         self.local_backend = true;
         #[cfg(feature = "documents")]
