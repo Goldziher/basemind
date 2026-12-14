@@ -53,6 +53,8 @@ mod bash;
 mod go;
 #[path = "stackgraph_hcl.rs"]
 mod hcl;
+#[path = "stackgraph_parse.rs"]
+mod parse;
 #[path = "stackgraph_rust.rs"]
 mod rust;
 #[path = "stackgraph_scratch.rs"]
@@ -316,14 +318,14 @@ pub fn resolve_stackgraph_diagnosed(lang: LangId, source: &[u8]) -> Result<FileR
 
     let intra = {
         let _permit = admission::ADMISSION.acquire(admission::weight_for(src.len()));
-        resolve_intra(&engine, lang, src)
+        parse::resolve_intra_retrying(&engine, lang, src)
     };
     let (intra, tree) = match intra {
         Ok(built) => built,
         Err(mut failure) => {
             admission::record(admission::Outcome::FallbackBudget);
             if failure.reason == DegradedReason::Error
-                && let Some(location) = first_syntax_error(lang, source)
+                && let Some(location) = parse::first_syntax_error(lang, source)
             {
                 failure.detail = format!("{}; first syntax error {location}", failure.detail);
             }
@@ -338,31 +340,6 @@ pub fn resolve_stackgraph_diagnosed(lang: LangId, source: &[u8]) -> Result<FileR
     populate_from_tree(lang, source, tree.root_node(), &mut out);
     out.engine = Some(ResolveEngine::Stackgraph);
     Ok(out)
-}
-
-/// Where the first tree-sitter `ERROR` or `MISSING` node of `source` starts, as `line:column
-/// (kind)` with 1-based numbers, or `None` when it parses cleanly. Runs only on the failure path.
-fn first_syntax_error(lang: LangId, source: &[u8]) -> Option<String> {
-    use crate::lang::{ParseOutcome, parse_with_default_timeout, with_parser};
-
-    let Ok(ParseOutcome::Ok(tree)) = with_parser(lang, |p| parse_with_default_timeout(p, source)) else {
-        return None;
-    };
-    let root = tree.root_node();
-    if !root.has_error() {
-        return None;
-    }
-    let mut node = root;
-    loop {
-        if node.is_error() || node.is_missing() {
-            let at = node.start_position();
-            let kind = if node.is_missing() { "missing" } else { "error" };
-            return Some(format!("{}:{} ({kind} {})", at.row + 1, at.column + 1, node.kind()));
-        }
-        let mut cursor = node.walk();
-        let next = node.children(&mut cursor).find(tree_sitter::Node::has_error)?;
-        node = next;
-    }
 }
 
 /// A failed stack-graph resolution: the reason the file degrades and the detail behind it.

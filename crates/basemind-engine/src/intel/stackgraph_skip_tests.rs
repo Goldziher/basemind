@@ -197,7 +197,7 @@ fn first_syntax_error_locates_the_broken_node() {
     if grammar_missing("python") {
         return;
     }
-    assert_eq!(first_syntax_error("python", b"x = 1\ny = 2\n"), None);
-    let located = first_syntax_error("python", b"x = 1\ny = (\n").expect("a parse error");
+    assert_eq!(parse::first_syntax_error("python", b"x = 1\ny = 2\n"), None);
+    let located = parse::first_syntax_error("python", b"x = 1\ny = (\n").expect("a parse error");
     assert!(located.starts_with("2:") || located.starts_with("3:"), "{located}");
 }
