@@ -201,7 +201,7 @@ async fn code_search_reports_a_partial_index_with_the_lifecycle_notice() {
 /// `docs_search` answers a complete index without a notice and a partial one with the same
 /// `index_rebuilding` notice as the other verb tools, even when the ranking is served from the
 /// one kept for the first call.
-#[cfg(feature = "documents")]
+#[cfg(all(feature = "documents", feature = "intelligence"))]
 #[tokio::test]
 async fn docs_search_reports_a_partial_index_with_the_lifecycle_notice() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -231,7 +231,7 @@ async fn docs_search_reports_a_partial_index_with_the_lifecycle_notice() {
 /// While documents still owe their vectors to the background embedding pass, `docs_search` serves
 /// the keyword lane and carries a notice saying so, even when the ranking is the one kept for the
 /// first call; the notice goes with the record once the pass finishes.
-#[cfg(feature = "documents")]
+#[cfg(all(feature = "documents", feature = "intelligence"))]
 #[tokio::test]
 async fn docs_search_says_embeddings_are_pending_until_the_background_pass_finishes() {
     let tmp = tempfile::tempdir().expect("tempdir");

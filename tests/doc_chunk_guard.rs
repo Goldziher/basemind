@@ -1,3 +1,4 @@
+#![cfg(all(feature = "documents", feature = "intelligence"))]
 //! Regression tests for the document-extraction stall: xberg's markdown splitter is quadratic in the
 //! document size (it re-collects and re-sorts every remaining element per chunk), so a multi-megabyte
 //! text file pinned a scan worker for tens of minutes. Large text-like files now take a linear chunker,

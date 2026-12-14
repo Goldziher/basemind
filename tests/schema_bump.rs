@@ -148,7 +148,7 @@ struct LegacyEntry {
 #[cfg(feature = "documents")]
 #[test]
 fn pre_iter6_doc_blob_deserialises_into_new_filemap_doc() {
-    use basemind::extract::doc::FileMapDoc;
+    use basemind::extract::doc_record::FileMapDoc;
     use serde::Serialize;
 
     #[derive(Serialize)]
@@ -212,7 +212,7 @@ fn pre_iter6_doc_blob_deserialises_into_new_filemap_doc() {
 #[cfg(feature = "documents")]
 #[test]
 fn pre_iter7_doc_blob_deserialises_into_new_filemap_doc() {
-    use basemind::extract::doc::FileMapDoc;
+    use basemind::extract::doc_record::FileMapDoc;
     use serde::Serialize;
 
     #[derive(Serialize)]

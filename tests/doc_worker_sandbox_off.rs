@@ -1,3 +1,4 @@
+#![cfg(all(feature = "documents", feature = "intelligence"))]
 //! The control for `doc_worker_sandbox.rs` (issue #722): with `worker_sandbox = "off"` the same
 //! probes succeed in the forbidden action, the worker aborts, and the document fails. It proves the
 //! probes in the sandboxed test can fail, so their passing means the sandbox denied them.

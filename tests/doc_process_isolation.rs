@@ -1,3 +1,4 @@
+#![cfg(all(feature = "documents", feature = "intelligence"))]
 //! Opt-in process isolation of document extraction (`[documents] isolate = "process"`): a parser
 //! that crashes or hangs costs the one document, the scan carries on, and what a worker extracts is
 //! what a thread extracts.

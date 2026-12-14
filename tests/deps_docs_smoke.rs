@@ -1,3 +1,4 @@
+#![cfg(feature = "intelligence")]
 //! Dependency documentation (#132, ADR-0049), end to end through the scanner: the documentation of
 //! an installed dependency is indexed under its virtual path and found by `docs_search`'s `path`
 //! glob with its package cited; what is not indexed is listed; nothing outside a package root or

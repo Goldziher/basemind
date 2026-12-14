@@ -1,3 +1,4 @@
+#![cfg(all(feature = "documents", feature = "intelligence"))]
 //! Regression coverage for the Inline embed pass's **streaming** LanceDB write (task #41).
 //!
 //! The bug: `scanner::scan` accumulated EVERY file's embedding rows (a 768-dim `Vec<f32>` plus
