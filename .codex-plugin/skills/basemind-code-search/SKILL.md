@@ -9,8 +9,8 @@ metadata:
 
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:7498ed2ab580836d084180b471b51f8f56df87d7edf7baaad2d4dc81c20074fb
-Source-Hash: blake3:8ba53a51d4bfaf1f8d49ed924f635b55d17d643177cc3f4f98a16940af347471
+Content-Hash: blake3:4e5502923234fcaa78c56738319590e07c6dbd043300f5ed777bc509be98a862
+Source-Hash: blake3:efcb9e6eb75ea51e527647ea7d6f3aa22946e3a7d63da4f2f1a61ed3ee152893
 Schema-Version: v1
 -->
 
@@ -184,10 +184,11 @@ the rows per grade, before any filter.
   across files through imports; every other language gets tree-sitter scope binding, apart from
   the within-file stack-graphs rules below. Scope binding takes the nearest enclosing definition of a
   name from a `locals` query: the grammar pack's where it ships one, and basemind's own for Go,
-  Python, TypeScript, TSX, Rust, C, C++, Kotlin, Dart and Elixir. A name is visible in the whole of
+  Python, TypeScript, TSX, Rust, C, C++, Kotlin, Dart and Elixir (Kotlin falls back to its query when
+  the rules cannot load). A name is visible in the whole of
   its scope, so a use before a later declaration of the same name binds to it, and a member reached
   through a receiver (`a.b`, `a->b`, `a::b`) binds nothing. D and SCSS have no query and resolve
-  nothing; PHP resolves through mago, below.
+  nothing; PHP and Solidity resolve through their own engines, below.
 - **PHP.** In a build with the `code-intel-php` feature (part of `code-intel` and `full`), mago's
   names tier binds every identifier to its fully-qualified name: the namespace, `use` aliases
   (including group and `function`/`const` imports) and a leading `\` are folded in. A class,
@@ -201,18 +202,90 @@ the rows per grade, before any filter.
   and class constants need types, which this tier does not infer, so `$obj->method()` stays
   name-matched, and so do facades and other `__callStatic` magic and names no root places (vendor
   packages not indexed). A file mago rejects, one over the size cap and a minified file keep the
-  tree-sitter facts and record `error` or `node_cap`. `[code_intel] php_resolver = "tree-sitter"`,
+  tree-sitter facts and record `error` or `node_cap`. `[code_intel] php_resolver = "mago-typed"`
+  adds the calls whose receiver names its class without inference: `$this->m()`, `self::m()`,
+  `static::m()`, `new Foo()->m()`, `(new Foo())->m()` and `Foo::m()`. A method is an export keyed
+  `Class::method` (the class fully qualified), and a call binds to the method of that class:
+  a `same_file` edge when the file declares it, else an `imported` edge through the class's
+  file. A receiver of any other shape (a variable, a property, a call result), `$this` in an
+  anonymous class, an inherited or trait method and a call whose case differs from the
+  declaration stay name-matched; this is a syntactic tier, not mago's type analyzer. The tier
+  reuses the guards of `mago` (size cap, parse errors, panics). `[code_intel] php_resolver = "tree-sitter"`,
   or `precise_resolution = false`, keeps the name-based references; changing it recomputes the PHP
   files on the next scan.
+- **Ruby.** With the `code-intel-ruby` feature (in `code-intel` and `full`), a `.rb` file is parsed
+  by `ruby-prism` and resolved by a basemind-owned resolver. A local binds to its first binding
+  through prism's own scope depth (blocks and lambdas see the locals around them; `def`, `class`
+  and `module` start a new scope). A constant is looked up through the lexical nesting (`module A;
+  class B; X` tries `A::B::X`, `A::X`, then `X`) and then through the ancestors the file names for
+  the class around it; one the file defines is a `same_file` edge. A class, module or constant
+  definition is an export keyed by its fully qualified name, and a class or module is also an
+  import of its own name, so a class reopened in another file joins the file that defines it.
+  Any other constant is `imported`, once per nesting level, and the cross-file join maps each
+  candidate to a file the way Zeitwerk does: `Billing::InvoiceLine` is `billing/invoice_line.rb`
+  under a root of `[code_intel] ruby_autoload_paths` (the Rails `app/*` directories and `lib` by
+  default), with ActiveSupport's inflection (`HTMLParser` is `html_parser.rb`, `OAuth2Client` is
+  `o_auth2_client.rb`) and the all-lowercase spelling an acronym override gives (`oauth/client.rb`),
+  and then the file of each enclosing namespace. Constants Ruby defines (`String`, `Hash`,
+  `StandardError`) are not imports. Methods are exports keyed `Class#method` (instance) and
+  `Class.method` (singleton), `attr_*` included; a call with the implicit receiver or `self.` binds
+  to the first method found along the class, its prepended and included modules and its
+  superclass chain: a `same_file` edge when the file defines it, else an `imported` edge to
+  `Ancestor#method` through the file of the ancestor or of the reopened class. `method_missing`,
+  `send`, `define_method` and calls on a receiver of a known type stay name-matched. A file
+  prism rejects, one over the size cap and a minified file keep the tree-sitter facts and record
+  `error` or `node_cap`. The engine reports as `prism`. `[code_intel] ruby_resolver = "tree-sitter"`,
+  or `precise_resolution = false`, keeps the name-based references; changing it recomputes the Ruby
+  files on the next scan, while a change of `ruby_autoload_paths` takes effect at the next stitch.
+  Two opt-in measurements guard the engine, both run by `scripts/ruby_gate.sh`: `gate <app> <app>`
+  samples 40 resolved edges from each of two Rails checkouts and fails when more than 1 is wrong
+  against the name-matching oracle (the sample is written to `BASEMIND_RUBY_GATE_REPORT` for the
+  comparison with trekr; a reviewer's extra verdicts go in `BASEMIND_RUBY_GATE_WRONG`), and `budget`
+  resolves a synthetic tree of 1,500 files (about 12 MB) in release and fails over the time and
+  peak-memory budgets (`BASEMIND_RUBY_BUDGET_MS`, `BASEMIND_RUBY_BUDGET_RSS_MB`). The CI job
+  `ruby-targets` compiles the feature on darwin arm64, linux gnu x64 and arm64, windows msvc and
+  musl.
+- **Solidity.** With the `code-intel-solidity` feature (in `code-intel` and `full`), references
+  inside a `.sol` file bind through Slang's binding graph: parameters and locals, state
+  variables, modifiers, events, errors and file-level constants, base contracts in the inheritance
+  list, `super`, `Library.fn` and `using Library for T` calls, and member access. A call of an
+  overloaded name binds to its overloads. Each file is parsed under the latest version its
+  `pragma solidity` admits (the latest Slang supports when it has none), because an older grammar
+  rejects syntax a newer one accepts. A name an `import` brings in does not bind to the imported
+  file's declaration yet. A file that is not UTF-8, is over 2 MiB, whose pragma no supported
+  version satisfies, or that has a parse error is resolved by tree-sitter and reports `non_utf8`,
+  `node_cap`, `unsupported` or `error`. `[code_intel] solidity_resolver = "tree-sitter"` skips
+  Slang; changing it recomputes the Solidity files on the next scan. The engine reports as `slang`.
+- **Lua.** With the `code-intel-lua` feature (not in `full`), references inside a `.lua` file bind
+  through the EmmyLua analyzer: locals, upvalues, parameters and the globals the file defines.
+  A file that is not UTF-8, is over 512 KiB or has a syntax error resolves with tree-sitter `locals`
+  and reports why. `[code_intel] lua_resolver = "locals"` skips the analyzer. The engine reports as
+  `emmylua`.
 - **Python imports and exports.** With `code-intel-python` (in `code-intel` and `full`), a file's
-  imports, exports and star re-exports come from ruff's parser instead of tree-sitter queries. A name
-  bound at module level under `if`, `try`/`except ImportError`, `for`, `while`, `with` or `match`, by
-  a tuple-unpack or `with` target, or by a `type` alias is an export, so a definition guarded by an
-  import fallback resolves across files. `from m import *` at module level re-exports every name of
-  `m`: a name imported from a barrel `__init__.py` follows the star to its definition. A file that
-  does not parse, and builds without the feature, keep the tree-sitter extraction (which sees only
-  statements directly under the module and no star import). `__all__` is not read: an import binds
-  its name whether or not `__all__` lists it.
+  imports, exports and re-exports come from ruff's scopes and bindings instead of tree-sitter
+  queries. A name bound at module level under `if`, `try`/`except ImportError`, `for`, `while`,
+  `with` or `match`, by a tuple-unpack or `with` target, or by a `type` alias is an export, so a
+  definition guarded by an import fallback resolves across files. `from m import *` at module
+  level re-exports every name of `m`: a name imported from a barrel `__init__.py` follows the star
+  to its definition. A module-level `from m import y` that `__all__` lists (`=`, `+=`, `+` of lists
+  and tuples, `list(...)` and `tuple(...)`; not `__all__.extend(...)` or a comprehension), or that is
+  written `from m import y as y`, is a named re-export, which the join takes before the file's other
+  imports and star re-exports. A file that does not parse, and builds without the feature, keep the
+  tree-sitter extraction (which sees only statements directly under the module and no star import).
+- **`python_resolver = "ruff"`.** `[code_intel] python_resolver` picks the engine that binds a
+  Python name to its definition: `stackgraph` (the default) keeps the stack-graph rules, `hybrid` and `ty` use ty (build
+  feature `code-intel-ty`), and `ruff` uses ruff's semantic model, with no stack graph (build
+  feature `code-intel-python`). The model gives class scopes visible only to their
+  own body, comprehension and lambda scopes, `global` and `nonlocal`, PEP 695 type parameters,
+  `del` and exception names unbound after their handler, and function bodies that see names defined
+  after the function. It does not resolve string annotations, forward references under
+  `from __future__ import annotations`, names a star import binds, or attributes (`a.b` binds `a`).
+  Files resolved this way report engine `ruff`; a file ruff cannot parse, the `precise_resolution =
+  false` switch and a build without `code-intel-python` use the other engines. Changing the setting
+  recomputes every Python file on the next scan. `scripts/bench_python_resolver.sh` measures a
+  corpus under `locals`, `stackgraph` and `ruff`, and `docs/hardening.md` describes grading the edges
+  the two engines write against each other. Which engine is better, and its cost, are to be
+  measured on a corpus before `ruff` is recommended.
 - **JavaScript and TypeScript (oxc).** `oxc_semantic` resolves each file's scopes, so shadowing,
   hoisting, a use before its `let` or `const`, destructuring, parameters, `catch` bindings and JSX
   component tags bind to the right declaration, and the cross-file join follows the file's imports
@@ -279,8 +352,9 @@ the rows per grade, before any filter.
   parameter or field whose declared type is a typedef name or a `struct` or `union` tag of the
   file, nested access included; a cast or a call as the left side stays unresolved. Both branches of
   `#if` and `#ifdef` bind. A prototype binds nothing, a macro body is opaque, and a name declared in
-  a header is not found: a quoted `#include` is a file edge of the import graph (a system include
-  is not), and the file's non-`static` file-scope names are its exports.
+  a header is not found: a quoted `#include` is recorded as a module-only import (a system include
+  is not), no file edge is resolved from it yet, and the file's non-`static` file-scope names are
+  its exports.
 - **Protocol Buffers.** With the `code-intel-proto` feature (part of `code-intel` and `full`),
   `protox-parse` reads each `.proto` file and basemind binds type names by protoc's rules: field
   types, rpc input and output types, extension extendees, map value types and the extension names of
@@ -295,6 +369,10 @@ the rows per grade, before any filter.
   `node_cap`; builds without the feature use the stack-graph rules for every file. Where a file's own
   declaration and a visible file's declaration of the same name differ only in an outer scope, the
   file's own wins.
+  `[code_intel] proto_resolver = "stackgraph"` turns `protox` off and keeps the `proto.tsg` rules,
+  which resolve within one file; the default is `protox`, and a change recomputes every `.proto`
+  file on the next scan. One file has a 3 s wall-clock budget, and a file that overruns it keeps the
+  stack-graph facts and reports `degraded: timeout`.
 - **Rust.** Stack-graphs rules bind within one file: `fn`, `struct`, `enum` and its variants,
   `union`, `trait`, `type`, `const`, `static`, inline `mod` and `macro_rules!` names, `use`
   bindings (aliases, groups, `self` in a group, `extern crate`), generic, const and lifetime
@@ -313,6 +391,39 @@ the rows per grade, before any filter.
   top-level items as exports and its `use` bindings (and globs, module-only) as imports; the file
   import graph (`mod` and `use` paths to files) is `module_rust.rs`'s, and no resolver binds an
   import to the export of another file yet.
+- **C++.** Stack-graphs rules bind within one file with the C rules plus namespaces, classes,
+  templates, lambdas, references and qualification: functions, variables (structured bindings and
+  range-`for` variables too), parameters, typedefs, aliases, classes, structs, unions, enums,
+  enumerators, template parameters and macros, with function, block, `for`, `if`, `while`, `switch`,
+  `catch`, lambda and template scoping; a declaration in an `if`, `while`, `switch` or `for` header
+  belongs to that statement. A namespace body, a class body and the file see all of their own names.
+  `ns::f`, `Class::member` and `a::b::f` bind only to what the qualifier holds (a qualifier is looked up
+  where the name is written), `v.field`, `p->field`, `r.field` and `a[i].field` resolve through a
+  variable, parameter or field whose declared type is a class, struct, typedef or alias of the file, also
+  qualified or a template instance, and a method called on one binds to its declaration in the class. The
+  body of a function written outside its class (`T C::f() {}`) sees the members of `C` before the
+  scopes around it. A class that lists a base class sees no name outside its own body, and a name
+  inherited from a base is not found, so such a use stays unresolved rather than binding to an unrelated
+  name. Not modelled: overload resolution (an overload set binds as a whole), argument-dependent lookup,
+  `using` declarations and directives, namespace aliases, `namespace a::b {}`, a namespace reopened in
+  the same file, member initializers, `this`, `auto` and `C<T>::` members. A quoted `#include` is recorded
+  as a module-only import (no file edge is resolved from it yet), and the file's non-`static`
+  file-scope names, classes and namespaces are its exports.
+- **Kotlin.** Stack-graphs rules bind within one file: classes, interfaces, objects, companions, enum
+  classes and entries, functions (top-level, member and local), properties, primary-constructor
+  parameters and properties, type parameters, type aliases, imports (the last segment of the path,
+  or its alias), and the variables of `for`, `catch`, destructuring declarations, `when` subjects and
+  lambda parameters. A local is visible from its declaration on and shadows an outer one, and a
+  `val x = x` initializer binds the `x` of the scope around it; the top-level declarations of a file
+  and the members of a class see each other in any order. A member binds through a variable,
+  parameter or property whose declared type is a class of the file (`Foo`, `Foo?`, `Foo<T>`),
+  through a class, object or enum name (`Registry.create`, `Color.RED`), through `this` in a class
+  body, and through a supertype of the file, so `a.b.c` resolves along declared types. The members of
+  a companion are those of its class. Types are not inferred, so a member reached through `val x =
+  Foo()`, a call or a lambda stays unresolved, as do the implicit `it`, `this` inside a lambda or an
+  extension, extension functions reached through their receiver type, named-argument names, `super`
+  and supertypes of other files. A file records its imports (one edge per bound name, none for a
+  wildcard) and its non-`private` top-level names as exports; no resolution crosses a file.
 - **Starlark.** In `.bzl`, `BUILD`, `BUILD.bazel`, `WORKSPACE` and `.star` files the parser of
   the reference Rust implementation (`starlark_syntax`, feature `code-intel-starlark`) binds names
   by Starlark's scoping rules: the module, each `def` (its parameters and every name assigned
@@ -366,7 +477,7 @@ the rows per grade, before any filter.
   or size caps, a source that is not UTF-8, or an engine failure, and oxc on a source that is not
   UTF-8 or a file type it does not recognise. The scan then resolves the file with tree-sitter
   scope binding where the language has it, and records the engine that answered (`oxc`,
-  `stackgraph`, `mago`, `ty`, `ty_stackgraph`, `locals`, `none`) and the reason (`timeout`, `node_cap`, `non_utf8`, `error`,
+  `stackgraph`, `slang`, `mago`, `ruff`, `ty`, `ty_stackgraph`, `locals`, `none`) and the reason (`timeout`, `node_cap`, `non_utf8`, `error`,
   `unsupported`). `relation: "definition"` reports both in its `resolution_note` for such a file,
   so a name that is genuinely ambiguous reads differently from a file the resolver gave up on. A
   file the preferred engine resolved carries no note. The same summary reaches every surface over
@@ -381,10 +492,14 @@ the rows per grade, before any filter.
   from both engines; the file records the engine `ty_stackgraph`. When ty fails on a file, the file
   keeps the full stack-graph facts and records the reason; when the rules fail it keeps ty's edges,
   records the engine `ty` and the rules' reason. `ty` resolves plain names with ty alone and builds no
-  stack graph, so attribute accesses stay unresolved; a ty failure falls back to tree-sitter scope
-  binding. `hybrid` and `ty` need a build with the `code-intel-ty` feature and a ty engine registered
-  with it; without them every mode resolves as `stackgraph`, and a build that has the feature but no
-  engine records the reason `unsupported` on each Python file. Switching modes re-resolves the Python
+  stack graph and also resolves attribute accesses through ty's type inference (`self.method`,
+  `Class.CONST`: only definitions in the same file; an attribute whose definition is in another file or in
+  typeshed has no edge); a ty failure falls back to tree-sitter scope binding. ty reads only the file
+  itself and its vendored typeshed, so a file's facts depend on its bytes alone. `hybrid` and `ty` need a
+  build with the `code-intel-ty` feature, which links ty and is not in `code-intel` or `full` yet; without it
+  every mode resolves as `stackgraph`. A `del` target and a name inside a lambda body or a string annotation
+  get no ty edge. `hybrid` is opt-in and `stackgraph` stays the default until the precision gate and the
+  budgets in `docs/hardening.md` ("Python resolver gate") pass. Switching modes re-resolves the Python
   files at the next scan and leaves every other language's facts as they are.
 - **HTTP routes.** A route is a `route` symbol named `METHOD /path`, parameters written `:param`;
   a call with a literal URL is a call site of the same shape. The callers of a route (its name, or

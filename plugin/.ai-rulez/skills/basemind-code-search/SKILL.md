@@ -240,6 +240,14 @@ the rows per grade, before any filter.
   `error` or `node_cap`. The engine reports as `prism`. `[code_intel] ruby_resolver = "tree-sitter"`,
   or `precise_resolution = false`, keeps the name-based references; changing it recomputes the Ruby
   files on the next scan, while a change of `ruby_autoload_paths` takes effect at the next stitch.
+  Two opt-in measurements guard the engine, both run by `scripts/ruby_gate.sh`: `gate <app> <app>`
+  samples 40 resolved edges from each of two Rails checkouts and fails when more than 1 is wrong
+  against the name-matching oracle (the sample is written to `BASEMIND_RUBY_GATE_REPORT` for the
+  comparison with trekr; a reviewer's extra verdicts go in `BASEMIND_RUBY_GATE_WRONG`), and `budget`
+  resolves a synthetic tree of 1,500 files (about 12 MB) in release and fails over the time and
+  peak-memory budgets (`BASEMIND_RUBY_BUDGET_MS`, `BASEMIND_RUBY_BUDGET_RSS_MB`). The CI job
+  `ruby-targets` compiles the feature on darwin arm64, linux gnu x64 and arm64, windows msvc and
+  musl.
 - **Solidity.** With the `code-intel-solidity` feature (in `code-intel` and `full`), references
   inside a `.sol` file bind through Slang's binding graph: parameters and locals, state
   variables, modifiers, events, errors and file-level constants, base contracts in the inheritance
@@ -365,7 +373,7 @@ the rows per grade, before any filter.
   declaration and a visible file's declaration of the same name differ only in an outer scope, the
   file's own wins.
   `[code_intel] proto_resolver = "stackgraph"` turns `protox` off and keeps the `proto.tsg` rules,
-  which resolve within one file; the default is `"protox"`, and a change recomputes every `.proto`
+  which resolve within one file; the default is `protox`, and a change recomputes every `.proto`
   file on the next scan. One file has a 3 s wall-clock budget, and a file that overruns it keeps the
   stack-graph facts and reports `degraded: timeout`.
 - **Rust.** Stack-graphs rules bind within one file: `fn`, `struct`, `enum` and its variants,
@@ -487,10 +495,14 @@ the rows per grade, before any filter.
   from both engines; the file records the engine `ty_stackgraph`. When ty fails on a file, the file
   keeps the full stack-graph facts and records the reason; when the rules fail it keeps ty's edges,
   records the engine `ty` and the rules' reason. `ty` resolves plain names with ty alone and builds no
-  stack graph, so attribute accesses stay unresolved; a ty failure falls back to tree-sitter scope
-  binding. `hybrid` and `ty` need a build with the `code-intel-ty` feature and a ty engine registered
-  with it; without them every mode resolves as `stackgraph`, and a build that has the feature but no
-  engine records the reason `unsupported` on each Python file. Switching modes re-resolves the Python
+  stack graph and also resolves attribute accesses through ty's type inference (`self.method`,
+  `Class.CONST`: only definitions in the same file; an attribute whose definition is in another file or in
+  typeshed has no edge); a ty failure falls back to tree-sitter scope binding. ty reads only the file
+  itself and its vendored typeshed, so a file's facts depend on its bytes alone. `hybrid` and `ty` need a
+  build with the `code-intel-ty` feature, which links ty and is not in `code-intel` or `full` yet; without it
+  every mode resolves as `stackgraph`. A `del` target and a name inside a lambda body or a string annotation
+  get no ty edge. `hybrid` is opt-in and `stackgraph` stays the default until the precision gate and the
+  budgets in `docs/hardening.md` ("Python resolver gate") pass. Switching modes re-resolves the Python
   files at the next scan and leaves every other language's facts as they are.
 - **HTTP routes.** A route is a `route` symbol named `METHOD /path`, parameters written `:param`;
   a call with a literal URL is a call site of the same shape. The callers of a route (its name, or

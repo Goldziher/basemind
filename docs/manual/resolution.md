@@ -246,7 +246,7 @@ the rows per grade, before any filter.
   declaration and a visible file's declaration of the same name differ only in an outer scope, the
   file's own wins.
   `[code_intel] proto_resolver = "stackgraph"` turns `protox` off and keeps the `proto.tsg` rules,
-  which resolve within one file; the default is `"protox"`, and a change recomputes every `.proto`
+  which resolve within one file; the default is `protox`, and a change recomputes every `.proto`
   file on the next scan. One file has a 3 s wall-clock budget, and a file that overruns it keeps the
   stack-graph facts and reports `degraded: timeout`.
 - **Rust.** Stack-graphs rules bind within one file: `fn`, `struct`, `enum` and its variants,
