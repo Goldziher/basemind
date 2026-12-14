@@ -19,8 +19,9 @@ crate="basemind-component-${component}"
 feature_args=()
 case "$component" in
 semantic) feature_args=(--features vector) ;;
-# The documents helper ships with Tesseract so images and scanned pages get text (#855).
-documents) feature_args=(--features ocr) ;;
+# The documents helper ships with Tesseract for images and scanned pages, and the pure-Rust HEIC
+# decoder, so the archive carries no native library (#855).
+documents) feature_args=(--features "ocr,heic") ;;
 esac
 # alef runs the build in `producer_dir`, so a relative `target` would name the member's own
 # directory and miss the workspace's artifacts entirely; ask cargo where the workspace is (a

@@ -26,12 +26,13 @@ fn should_render_markdown_text_and_notebooks_itself_and_hand_the_rest_to_xberg()
 }
 
 /// An image is covered only when OCR is compiled in: without it xberg returns metadata and no
-/// text, so the core's extractor answers instead. HEIC is its own library tier and stays declined.
+/// text, so the core's extractor answers instead. HEIC and HEIF also need the `heic` feature.
 #[test]
 fn an_image_is_covered_exactly_when_ocr_is_compiled_in() {
     assert_eq!(covers("image/png"), cfg!(feature = "ocr"));
     assert_eq!(covers("image/jpeg"), cfg!(feature = "ocr"));
-    assert!(!covers("image/heic"), "HEIC needs its own decoder");
+    assert_eq!(covers("image/heic"), cfg!(feature = "heic"));
+    assert_eq!(covers("image/heif"), cfg!(feature = "heic"));
     // SVG is covered as XML text, not as a raster image, with or without OCR.
     assert!(covers("image/svg+xml"));
 }
@@ -59,8 +60,8 @@ fn an_image_is_ocrd_and_its_text_comes_back() {
     assert!(!document.chunks.is_empty(), "the text is chunked");
 }
 
-/// The pure-Rust formats this build links are covered; the ones whose feature carries a native
-/// library are declined per file so the core's own extractor answers them (#855).
+/// The pure-Rust formats this build links are covered; HEIC and HEIF follow the `heic` feature,
+/// and a format outside the document tier is declined per file (#855).
 #[test]
 fn should_cover_every_pure_rust_document_format() {
     for mime in [
@@ -82,9 +83,9 @@ fn should_cover_every_pure_rust_document_format() {
         assert!(covers(mime), "{mime} should be covered");
     }
     assert_eq!(covers("image/png"), cfg!(feature = "ocr"));
-    for mime in ["image/heic", "application/octet-stream"] {
-        assert!(!covers(mime), "{mime} needs a native library this build does not carry");
-    }
+    assert_eq!(covers("image/heic"), cfg!(feature = "heic"));
+    assert_eq!(covers("image/heif"), cfg!(feature = "heic"));
+    assert!(!covers("application/octet-stream"));
 }
 
 #[test]

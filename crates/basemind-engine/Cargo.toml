@@ -103,8 +103,8 @@ documents-ocr = ["documents", "intelligence", "xberg/ocr", "dep:ureq"]
 # PaddleOCR as an extra OCR stage. Opt-in for source builds, never part of the `basemind` crate's `full`.
 documents-ocr-paddle = ["documents-ocr", "xberg/paddle-ocr"]
 
-# HEIC/HEIF photos, decoded through libheif (with libde265) and then OCR'd like any raster image.
-# Its own tier because it links the system libheif dynamically.
+# HEIC/HEIF photos, decoded through xberg's pure-Rust `heifer` decoder and then OCR'd like any
+# raster image. Its own tier so a build that does not read photos links no HEIC decoder.
 documents-heic = ["documents-ocr", "xberg/heic"]
 
 # ONNX named-entity recognition: `[documents.ner]` and the `entity` filter of `docs_search`.
