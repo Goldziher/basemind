@@ -67,7 +67,7 @@ fn an_import_binding_is_the_alias_or_the_first_segment() {
         );
     }
     assert!(
-        edges.contains(&(locate(source, "(n, y, p)", "p", 0), locate(source, "import p.q", "p", 0))),
+        edges.contains(&(locate(source, "(n, y, p)", "p", 0), locate(source, "p.q", "p", 0))),
         "an `import p.q` binds `p`: {edges:?}"
     );
 }
