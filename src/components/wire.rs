@@ -158,7 +158,13 @@ fn vector_store_enabled() -> bool {
     any(feature = "documents", feature = "code-search", feature = "memory")
 ))]
 fn vector_store_config(root: &Path) -> Option<ConfigV1> {
-    if !vector_store_enabled() {
+    vector_store_config_with(root, vector_store_enabled())
+}
+
+/// [`vector_store_config`] under a given environment switch, so the gate can be tested without
+/// mutating the process environment (which races every parallel test).
+fn vector_store_config_with(root: &Path, enabled: bool) -> Option<ConfigV1> {
+    if !enabled {
         return None;
     }
     let config = crate::config::load(root).unwrap_or_else(|_| ConfigV1::with_defaults());
@@ -534,9 +540,9 @@ mod tests {
         assert!(component_languages("").is_empty());
     }
 
-    /// The helper's store is opt-in twice over: the deployment's environment variable and the
-    /// repository's `[components]`. The environment variable is process-global, so this is the only
-    /// test that moves it, and it restores the previous value.
+    /// The helper's store is opt-in twice over: the deployment's environment switch and the
+    /// repository's `[components]`. The switch is passed in, so the test never mutates the
+    /// process environment (which races every parallel test).
     #[cfg(all(
         feature = "intelligence",
         any(feature = "documents", feature = "code-search", feature = "memory")
@@ -544,31 +550,27 @@ mod tests {
     #[test]
     fn should_serve_the_helpers_store_only_when_the_environment_and_the_repository_allow_it() {
         let root = tempfile::tempdir().expect("tempdir");
-        let previous = std::env::var_os(VECTOR_STORE_ENV);
-        // Off by default, whatever the repository says.
-        unsafe { std::env::remove_var(VECTOR_STORE_ENV) };
-        assert!(vector_store_config(root.path()).is_none(), "off without the variable");
+        // Off, whatever the repository says.
+        assert!(
+            vector_store_config_with(root.path(), false).is_none(),
+            "off without the switch"
+        );
 
         std::fs::write(
             root.path().join("basemind.toml"),
             "\"$schema\" = \"v1\"\n\n[components]\ndisable = [\"semantic\"]\n",
         )
         .expect("config");
-        unsafe { std::env::set_var(VECTOR_STORE_ENV, "1") };
         assert!(
-            vector_store_config(root.path()).is_none(),
+            vector_store_config_with(root.path(), true).is_none(),
             "the repository's `[components] disable` refuses the helper"
         );
 
-        // The same environment with a repository that does not refuse it: the gate is the
+        // The same switch with a repository that does not refuse it: the gate is the
         // repository's, not a second reason to answer `None`.
         std::fs::write(root.path().join("basemind.toml"), "\"$schema\" = \"v1\"\n").expect("config");
-        let config = vector_store_config(root.path()).expect("the helper's store is selected");
+        let config = vector_store_config_with(root.path(), true).expect("the helper's store is selected");
         assert!(config.components.allows(SEMANTIC_COMPONENT));
-        match previous {
-            Some(value) => unsafe { std::env::set_var(VECTOR_STORE_ENV, value) },
-            None => unsafe { std::env::remove_var(VECTOR_STORE_ENV) },
-        }
     }
 
     #[test]

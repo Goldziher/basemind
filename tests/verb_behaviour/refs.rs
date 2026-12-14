@@ -254,15 +254,20 @@ async fn an_index_whose_resolve_pass_did_not_finish_says_so() {
         );
     }
 
+    // Rust has a resolution engine, so the same query reports its edges instead of a gap note.
     let rust = call(
         &client,
         "code_refs",
         json!({ "name": "file_outline", "path": "src/outline.rs" }),
     )
     .await;
-    assert_eq!(
-        rust["resolution_note"], "unsupported for rust",
-        "a language without an engine: {rust}"
+    assert!(
+        rust.get("resolution_note").is_none(),
+        "a resolved language carries no gap note: {rust}"
+    );
+    assert!(
+        rust.get("resolution_counts").is_some(),
+        "the resolved edges are counted: {rust}"
     );
 }
 
