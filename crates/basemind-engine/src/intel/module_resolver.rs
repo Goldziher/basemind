@@ -282,6 +282,9 @@ impl ModuleResolver {
             Self::Scala(resolver) => refs().map_or_else(Join::default, |refs| {
                 resolver.join(store, probe, importer, imports, &refs)
             }),
+            Self::Swift(resolver) => refs().map_or_else(Join::default, |refs| {
+                resolver.join(store, probe, importer, imports, &refs)
+            }),
             Self::Terraform(resolver) => {
                 refs().map_or_else(Join::default, |refs| resolver.join(store, probe, importer, &refs))
             }

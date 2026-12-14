@@ -16,17 +16,48 @@ use ahash::AHashMap;
 
 use crate::extract::Import;
 use crate::index::keys::EdgeKinds;
+use crate::intel::model::FileResolvedRefs;
+use crate::intel::module_import_join::ExportCache;
 use crate::intel::module_resolver::{ModuleImport, ModuleTarget, Probe, join, join_normalized, parent_dir};
+use crate::intel::module_terraform::directory_join::Join;
 use crate::intel::resolver_io;
+use crate::store::Store;
 
 /// The manifest name every SwiftPM package declares its targets in.
 const MANIFEST: &str = "Package.swift";
+
+/// The import kinds that bring one declaration of a module into scope (`import struct Foo.Bar`).
+const ITEM_KINDS: [&str; 8] = ["typealias", "struct", "class", "enum", "protocol", "let", "var", "func"];
+
+/// An `import <kind> Module.Item` declaration: the module it reaches into and the one declaration
+/// it binds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ItemImport<'a> {
+    pub module: &'a str,
+    pub item: &'a str,
+}
+
+/// The module and item of the import declaration `raw` when it names a single declaration, `None`
+/// for `import Foo` and `import Foo.Sub`, which bind no name.
+pub(crate) fn item_import(raw: &str) -> Option<ItemImport<'_>> {
+    let mut words = raw.split_whitespace().skip_while(|word| *word != "import").skip(1);
+    let kind = words.next()?;
+    if !ITEM_KINDS.contains(&kind) {
+        return None;
+    }
+    let path = words.next()?.trim_end_matches(';');
+    let (module, rest) = path.split_once('.')?;
+    let item = rest.rsplit('.').next()?;
+    (!module.is_empty() && !item.is_empty()).then_some(ItemImport { module, item })
+}
 
 /// Resolves Swift `import` declarations through `Package.swift`.
 #[derive(Debug, Default)]
 pub struct SwiftPackages {
     /// Manifest path -> its targets by name; `None` when the manifest is missing or unreadable.
     packages: AHashMap<String, Option<SwiftPackage>>,
+    /// What the files an item import reaches export, for [`Self::join`].
+    exports: ExportCache,
 }
 
 /// A parsed `Package.swift`: each target's name and directory.
@@ -36,12 +67,27 @@ struct SwiftPackage {
 }
 
 impl SwiftPackages {
+    /// Bind the names the item imports of `importer` (`refs`) bring in, and the uses of them, to the
+    /// top-level declarations of the files `resolved` (what [`Self::resolve`] returned) maps them
+    /// to. `import Foo` binds no name, so it joins nothing.
+    pub(crate) fn join(
+        &mut self,
+        store: &Store,
+        probe: &mut Probe<'_>,
+        importer: &str,
+        resolved: &[ModuleImport],
+        refs: &FileResolvedRefs,
+    ) -> Join {
+        self.exports.join(store, probe, importer, resolved, refs)
+    }
+
     pub(crate) fn resolve(&mut self, probe: &mut Probe<'_>, importer: &str, imports: &[Import]) -> Vec<ModuleImport> {
         let package = self.package_of(probe, importer);
         imports
             .iter()
             .filter_map(|import| {
                 let module = import.module.as_deref()?;
+                let module = item_import(&import.raw).map_or(module, |item| item.module);
                 let target = match package
                     .as_ref()
                     .and_then(|(manifest_dir, package)| package.targets.get(module).map(|dir| (manifest_dir, dir)))
@@ -334,5 +380,69 @@ mod tests {
             package.targets.get("AppTests").map(String::as_str),
             Some("Tests/AppTests")
         );
+    }
+
+    #[test]
+    fn an_item_import_names_its_module_and_the_declaration_it_binds() {
+        assert_eq!(
+            item_import("import struct Foo.Bar"),
+            Some(ItemImport {
+                module: "Foo",
+                item: "Bar"
+            })
+        );
+        assert_eq!(
+            item_import("@testable import func Foo.Sub.helper;"),
+            Some(ItemImport {
+                module: "Foo",
+                item: "helper"
+            })
+        );
+    }
+
+    #[test]
+    fn a_module_import_binds_no_item() {
+        assert_eq!(item_import("import Foo"), None);
+        assert_eq!(item_import("import Foo.Sub"), None);
+        assert_eq!(item_import("import struct Foo"), None);
+    }
+
+    #[test]
+    fn an_item_import_resolves_through_its_module() {
+        let manifest = "let package = Package(name: \"P\", targets: [.target(name: \"B\")])\n";
+        let dir = tempfile::tempdir().unwrap();
+        for (rel, body) in [
+            ("Package.swift", manifest),
+            ("Sources/A/main.swift", "import struct B.Thing\n"),
+            ("Sources/B/B.swift", "public struct Thing {}\n"),
+        ] {
+            let path = dir.path().join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, body).unwrap();
+        }
+        let indexed: AHashSet<String> = ["Sources/A/main.swift", "Sources/B/B.swift"]
+            .iter()
+            .map(|rel| rel.to_string())
+            .collect();
+        let mut probes = ProbeSet::default();
+        let lookup = |rel: &str| indexed.contains(rel);
+        let imports = [Import {
+            module: Some("B.Thing".to_string()),
+            raw: "import struct B.Thing".to_string(),
+            start_byte: 0,
+            end_byte: 0,
+        }];
+        let resolved = SwiftPackages::default().resolve(
+            &mut Probe {
+                root: dir.path(),
+                probes: &mut probes,
+                indexed: &lookup,
+            },
+            "Sources/A/main.swift",
+            &imports,
+        );
+        assert_eq!(resolved.len(), 1);
+        assert_eq!(resolved[0].specifier, "B");
+        assert_eq!(resolved[0].target, files(&["Sources/B/B.swift"]));
     }
 }

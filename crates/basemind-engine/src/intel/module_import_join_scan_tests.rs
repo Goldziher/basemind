@@ -1,4 +1,4 @@
-//! The cross-file bindings of Rust, Kotlin, C#, Scala and Go, read back from a scanned index: the definition a
+//! The cross-file bindings of Rust, Kotlin, C#, Scala, Swift and Go, read back from a scanned index: the definition a
 //! use resolves to, and how it follows an edit of the file that declares it.
 
 use crate::config::ConfigV1;
@@ -287,6 +287,66 @@ fn a_scala_import_binds_to_the_type_it_names_and_follows_an_edit_of_the_file_tha
     scan_repo(dir.path(), &mut store);
     assert_eq!(
         definition(&store, "src/app/App.scala", import),
+        None,
+        "the file no longer declares the type"
+    );
+}
+
+#[test]
+fn a_scala_use_binds_through_its_import_to_the_type_it_names() {
+    let (_dir, store) = scanned(&[("src/acme/Util.scala", SCALA_UTIL), ("src/app/App.scala", SCALA_APP)]);
+    let used = offset(SCALA_APP, "new Util", "Util");
+    assert_eq!(
+        definition(&store, "src/app/App.scala", used),
+        Some((
+            "src/acme/Util.scala".to_string(),
+            offset(SCALA_UTIL, "class Util", "Util")
+        )),
+        "the use of the imported type"
+    );
+}
+
+const SWIFT_PACKAGE: &str =
+    "let package = Package(name: \"P\", targets: [.target(name: \"Core\"), .executableTarget(name: \"App\")])\n";
+const SWIFT_WIDGET: &str = "public struct Widget {}\n";
+const SWIFT_WIDGET_MOVED: &str = "\n\npublic struct Widget {}\n";
+const SWIFT_APP: &str = "import struct Core.Widget\n\nfinal class Holder {\n    let w = Widget()\n}\n";
+
+#[test]
+fn a_swift_use_binds_through_its_item_import_and_follows_an_edit_of_the_file_that_declares_it() {
+    let (dir, mut store) = scanned(&[
+        ("Package.swift", SWIFT_PACKAGE),
+        ("Sources/Core/Widget.swift", SWIFT_WIDGET),
+        ("Sources/App/Holder.swift", SWIFT_APP),
+    ]);
+    let import = offset(SWIFT_APP, "import struct", "Widget");
+    let used = offset(SWIFT_APP, "let w", "Widget");
+    for at in [import, used] {
+        assert_eq!(
+            definition(&store, "Sources/App/Holder.swift", at),
+            Some((
+                "Sources/Core/Widget.swift".to_string(),
+                offset(SWIFT_WIDGET, "struct Widget", "Widget")
+            )),
+            "the name the import binds, and the use of it"
+        );
+    }
+
+    write(dir.path(), "Sources/Core/Widget.swift", SWIFT_WIDGET_MOVED);
+    scan_repo(dir.path(), &mut store);
+    assert_eq!(
+        definition(&store, "Sources/App/Holder.swift", used),
+        Some((
+            "Sources/Core/Widget.swift".to_string(),
+            offset(SWIFT_WIDGET_MOVED, "struct Widget", "Widget")
+        )),
+        "the type moved, and the unchanged importer is re-stitched"
+    );
+
+    write(dir.path(), "Sources/Core/Widget.swift", "public struct Other {}\n");
+    scan_repo(dir.path(), &mut store);
+    assert_eq!(
+        definition(&store, "Sources/App/Holder.swift", used),
         None,
         "the file no longer declares the type"
     );
