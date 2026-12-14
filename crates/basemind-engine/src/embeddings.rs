@@ -10,7 +10,7 @@ mod pool;
 #[cfg(any(feature = "documents", feature = "code-search"))]
 mod reranker;
 mod residency;
-pub use crate::embed_presets::{known_preset_dimension, model_key, preset_dimension};
+pub use crate::embed_presets::{known_preset_dimension, model_key, preset_dimension, with_query_prefix};
 pub(crate) use crate::static_tier;
 mod windows;
 
@@ -20,7 +20,6 @@ pub(crate) use pool::{build_embed_pool, embed_pool};
 
 pub use windows::DEFAULT_BATCH_TOKENS;
 
-#[cfg(any(feature = "documents", feature = "code-search"))]
 pub use crate::rerank_seam::{NoReranker, RerankControl, Reranker, RerankerFactory, host_reranker, install_host};
 #[cfg(any(feature = "documents", feature = "code-search"))]
 pub use reranker::XbergReranker;
@@ -562,14 +561,6 @@ where
         vectors.extend(embed_window(&texts[window])?);
     }
     Ok(vectors)
-}
-
-/// `query` with `prefix` in front, when there is one and the query does not already carry it.
-pub fn with_query_prefix(prefix: Option<&str>, query: &str) -> String {
-    match prefix {
-        Some(prefix) if !query.starts_with(prefix) => format!("{prefix}{query}"),
-        _ => query.to_string(),
-    }
 }
 
 /// Rerank `documents` against `query` with xberg's cross-encoder `preset`. The reranker is one of the
