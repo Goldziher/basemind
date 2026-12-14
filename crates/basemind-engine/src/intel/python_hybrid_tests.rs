@@ -264,3 +264,38 @@ fn attribute_uses_finds_the_identifier_after_each_dot() {
         "`self` and `os` are plain names and are not listed"
     );
 }
+
+struct WithAttributes(Result<Vec<ResolvedEdge>, DegradedReason>);
+
+impl NameEngine for WithAttributes {
+    fn resolve_names(&self, _: &[u8]) -> Result<Vec<ResolvedEdge>, DegradedReason> {
+        Ok(vec![edge(10, 0)])
+    }
+
+    fn resolve_attributes(&self, _: &[u8]) -> Result<Vec<ResolvedEdge>, DegradedReason> {
+        self.0.clone()
+    }
+}
+
+#[test]
+fn the_ty_mode_adds_the_engines_attribute_edges_in_use_order() {
+    let engine = WithAttributes(Ok(vec![edge(20, 9)]));
+    let facts = resolve_with(PythonResolver::Ty, Some(&engine), b"", &SIDES);
+    assert_eq!(facts.intra, vec![edge(10, 0), edge(20, 9)]);
+    assert_eq!(facts.engine, Some(ResolveEngine::Ty));
+}
+
+#[test]
+fn the_hybrid_mode_leaves_attributes_to_the_stack_graph() {
+    let engine = WithAttributes(Ok(vec![edge(20, 9)]));
+    let facts = resolve_with(PythonResolver::Hybrid, Some(&engine), b"", &SIDES);
+    assert_eq!(facts.intra, vec![edge(10, 0), edge(20, 5)]);
+}
+
+#[test]
+fn a_failed_attribute_pass_degrades_the_ty_mode_file() {
+    let engine = WithAttributes(Err(DegradedReason::Timeout));
+    let facts = resolve_with(PythonResolver::Ty, Some(&engine), b"", &SIDES);
+    assert_eq!(facts.degraded_reason, Some(DegradedReason::Timeout));
+    assert_eq!(facts.engine, Some(ResolveEngine::Locals));
+}

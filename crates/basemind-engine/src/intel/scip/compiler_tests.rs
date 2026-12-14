@@ -92,6 +92,7 @@ fn stage_edges(fixture: &Fixture, edges: &[SiteEdge]) -> StageOutcome {
         index_db: fixture.store.index_db.as_ref().expect("index db"),
         config: &config,
         commits_behind: &|_| None,
+        reuse_unchanged: false,
     };
     let sources = StoreSources {
         root: &fixture.root,
@@ -144,6 +145,7 @@ fn a_file_outside_the_index_languages_keeps_its_edges() {
         index_db: fixture.store.index_db.as_ref().expect("index db"),
         config: &config,
         commits_behind: &|_| None,
+        reuse_unchanged: false,
     };
     let mut outcome = StageOutcome {
         committed: true,

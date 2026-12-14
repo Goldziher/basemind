@@ -89,7 +89,7 @@ fn an_implicit_reference_is_not_an_edge() {
     let dump = parse_dump(
         "/repo/a.swift:\n\
          1:8 | struct/Swift | Foo | s:3FooV | <no-ir-name> | Def | rel: 0\n\
-         2:1 | struct/Swift | Foo | s:3FooV | <no-ir-name> | Ref,Implicit | rel: 0\n",
+         2:1 | struct/Swift | Foo | s:3FooV | <no-ir-name> | Ref,Impl | rel: 0\n",
     );
     assert!(dump.edges.is_empty());
     assert_eq!(dump.malformed, 0);
@@ -118,4 +118,31 @@ fn a_declaration_repeated_past_the_cap_keeps_the_first_sites() {
     let dump = parse_dump(&text);
     assert_eq!(dump.edges.len(), MAX_SITES_PER_USR);
     assert_eq!(dump.edges[0].def_site, site("/repo/a.h", 1, 1));
+}
+
+#[test]
+fn the_roles_clang_prints_are_all_read() {
+    let dump = parse_dump(
+        "/repo/a.c:\n\
+         1:6 | function/C | foo | c:@F@foo | _foo | Def | rel: 0\n\
+         5:3 | function/C | foo | c:@F@foo | _foo | Ref,Call,RelCall,RelCont | rel: 1\n\
+         \x20   RelCall,RelCont | goo | c:@F@goo\n\
+         6:3 | function/C | foo | c:@F@foo | _foo | Ref,Writ,Dyn,Addr,Read,RelCont | rel: 1\n\
+         \x20   RelCont | goo | c:@F@goo\n",
+    );
+    assert_eq!(dump.malformed, 0);
+    assert_eq!(dump.edges.len(), 2);
+    assert_eq!(dump.edges[0].use_site, site("/repo/a.c", 5, 3));
+    assert_eq!(dump.edges[1].use_site, site("/repo/a.c", 6, 3));
+}
+
+#[test]
+fn the_relation_lines_under_an_occurrence_are_not_malformed_occurrences() {
+    let dump = parse_dump(
+        "/repo/a.m:\n\
+         1:12 | class/ObjC | Base | c:objc(cs)Base | _OBJC_CLASS_$_Base | Def | rel: 0\n\
+         3:12 | class/ObjC | Sub | c:objc(cs)Sub | _OBJC_CLASS_$_Sub | Def,RelBase | rel: 1\n\
+         \x20   RelBase | Base | c:objc(cs)Base\n",
+    );
+    assert_eq!(dump.malformed, 0);
 }

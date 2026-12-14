@@ -1,7 +1,7 @@
 //! External indexes: opt-in use of indexes built by a language's own indexer (issue #809).
 //!
 //! An index is the output of a compiler-grade tool (`scip-go`, `scip-typescript`, ...) that needs the
-//! language toolchain and a build, so nothing here runs by default. The submodules are the four
+//! language toolchain and a build, so nothing here runs by default. The submodules are the
 //! pieces the config surface needs, none of which reads the environment (the caller passes the
 //! `PATH` directories) or spawns anything on its own:
 //!
@@ -12,6 +12,7 @@
 //!   wall-clock limit, its output captured to a log and its output path checked.
 //! - [`runner`] plans one command per configured entry (its `command`, or its family's preset) and
 //!   runs them, recording the commit each index was built from.
+//! - [`record`] is what the last ingest of an index left, for the next scan and `index_status`.
 //! - [`staleness`] holds the index-level staleness rules (age against the sources, commits behind).
 //!
 //! With the default configuration none of them is called, which the tests assert.
@@ -19,6 +20,7 @@
 pub mod discover;
 pub mod run;
 pub mod runner;
+pub mod record;
 pub mod staleness;
 pub mod toolchain;
 
@@ -111,6 +113,20 @@ pub fn resolve_configured(root: &Path, config: &ExternalIndexesConfig) -> Vec<Re
             index
         })
         .collect()
+}
+
+/// Whether any of the repo-relative `rels` is a configured index, or inside one (an index store is a
+/// directory). What the watcher asks to know whether an index was rebuilt under it. Nothing is read
+/// from the disk unless `config` is enabled.
+pub fn touches_configured_index(root: &Path, config: &ExternalIndexesConfig, rels: &[String]) -> bool {
+    resolve_configured(root, config).iter().any(|index| {
+        let Ok(relative) = index.path.strip_prefix(root) else {
+            return false;
+        };
+        let relative = relative.to_string_lossy().replace('\\', "/");
+        rels.iter()
+            .any(|rel| *rel == relative || rel.strip_prefix(&relative).is_some_and(|rest| rest.starts_with('/')))
+    })
 }
 
 fn resolve_entry(root: &Path, entry: &ExternalIndexEntry) -> ResolvedIndex {

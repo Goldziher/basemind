@@ -76,3 +76,13 @@ fn a_missing_file_is_an_error() {
     let dir = tempfile::tempdir().expect("tempdir");
     assert!(IndexFingerprint::of(&dir.path().join("nope.scip"), 1).is_err());
 }
+
+#[test]
+fn a_directory_is_fingerprinted_by_its_path_and_mtime_without_reading_it() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let fingerprint = IndexFingerprint::of(dir.path(), 3).expect("a directory has a fingerprint");
+    assert_eq!(fingerprint.size, 0);
+    assert_eq!(fingerprint.edge_digest, "");
+    assert_eq!(fingerprint.resolve_epoch, 3);
+    assert_eq!(fingerprint.path, dir.path().to_string_lossy());
+}

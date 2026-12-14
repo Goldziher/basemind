@@ -200,6 +200,10 @@ pub(crate) fn resolve_pass(
 /// Does nothing, and reads nothing, unless `[code_intel.external_indexes]` is enabled and the build has
 /// `code-intel-scip`.
 ///
+/// `edges_in_place` says the edges the last ingest staged are still in the index, because no file was
+/// resolved since: an index that has not changed since then is left alone. Otherwise every index is
+/// read again.
+///
 /// Files whose index edges were withdrawn (they changed after the index was built) are resolved again
 /// by the scoped pass, which restores the engines' edges for them and for their importers, and the
 /// stage runs once more to give back the index's edges that pass cleared in them. Returns whether
@@ -212,21 +216,25 @@ pub(crate) fn apply_external_indexes(
     footprint: MaxFootprint,
     intel: &CodeIntelConfig,
     events: &crate::events::Sink,
+    edges_in_place: bool,
 ) -> bool {
     let config = &intel.external_indexes;
     let Some(index_db) = store.index_db.as_ref().filter(|_| config.enabled) else {
         return true;
     };
-    let run = || {
+    let repo = crate::git::Repo::discover(root).ok();
+    let commits_behind = |sha: &str| repo.as_ref().and_then(|repo| repo.commits_since(sha));
+    let run = |reuse_unchanged: bool| {
         crate::intel::scip::stage::run_stage(&crate::intel::scip::stage::StageInputs {
             root,
             store,
             index_db,
             config,
-            commits_behind: &|_| None,
+            commits_behind: &commits_behind,
+            reuse_unchanged,
         })
     };
-    let first = run();
+    let first = run(edges_in_place);
     if first.reresolve.is_empty() {
         return first.committed;
     }
@@ -236,7 +244,7 @@ pub(crate) fn apply_external_indexes(
         other: &[],
     };
     let resolved = resolve_pass_incremental(root, store, &delta, precise, footprint, intel, events);
-    first.committed && resolved && run().committed
+    first.committed && resolved && run(false).committed
 }
 
 /// Without the `code-intel-scip` feature no external index is read.
@@ -248,6 +256,7 @@ pub(crate) fn apply_external_indexes(
     _footprint: MaxFootprint,
     _intel: &CodeIntelConfig,
     _events: &crate::events::Sink,
+    _edges_in_place: bool,
 ) -> bool {
     true
 }
