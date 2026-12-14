@@ -7,7 +7,7 @@ use std::cell::Cell;
 use super::tests::{read_only_workspace, scanned};
 use super::*;
 use crate::engine::types::search::CodeSearchParams;
-use crate::lance::CodeChunkHit;
+use crate::lance_rows::CodeChunkHit;
 use crate::search::near::NearScope;
 
 fn params(query: &str) -> CodeSearchParams {
@@ -124,11 +124,11 @@ fn a_near_target_that_is_not_indexed_is_refused_with_the_fix() {
     );
 }
 
-/// A scope of contents over [`crate::lance::CODE_LIVE_PREFILTER`] is split into store-sized chunks:
+/// A scope of contents over [`crate::lance_rows::CODE_LIVE_PREFILTER`] is split into store-sized chunks:
 /// the best chunk of the scope is found even when it ranks in the last chunk.
 #[test]
 fn a_scope_over_the_vector_prefilter_limit_still_returns_its_best_chunk() {
-    let contents: Vec<String> = (0..=crate::lance::CODE_LIVE_PREFILTER)
+    let contents: Vec<String> = (0..=crate::lance_rows::CODE_LIVE_PREFILTER)
         .map(|index| format!("content-{index}"))
         .collect();
     let best = contents.last().expect("a content").clone();

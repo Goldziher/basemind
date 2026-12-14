@@ -77,7 +77,7 @@ impl Retrieval {
         }
         #[cfg(not(feature = "code-search"))]
         let _ = component;
-        #[cfg(any(feature = "documents", feature = "code-search"))]
+        #[cfg(all(feature = "intelligence", any(feature = "documents", feature = "code-search")))]
         let retrieval = retrieval.vectors(std::sync::Arc::new(crate::scanner_vectors::LanceVectors));
         #[cfg(feature = "documents")]
         let retrieval = retrieval.documents(std::sync::Arc::new(crate::scanner_docs_lane::DocumentLane));
