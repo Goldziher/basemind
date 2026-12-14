@@ -105,12 +105,12 @@ enum ImportBindings {
     Join,
 }
 
-/// The policy of `language`. Scala and Swift record no import bindings yet, so for them the drop
-/// removes nothing.
+/// The policy of `language`. Swift records no import bindings yet, so for it the drop removes
+/// nothing.
 fn import_binding_policy(language: &str) -> ImportBindings {
     match language {
-        "rust" | "kotlin" | "csharp" => ImportBindings::Join,
-        "scala" | "swift" => ImportBindings::Drop,
+        "rust" | "kotlin" | "csharp" | "scala" => ImportBindings::Join,
+        "swift" => ImportBindings::Drop,
         _ => ImportBindings::Keep,
     }
 }
@@ -219,8 +219,20 @@ fn resolve_with_engine(
         }
     }
     let facts = resolve_via_locals(lang, source);
+    #[cfg(feature = "code-intel-stack")]
+    let facts = with_import_facts(facts, source);
     #[cfg(feature = "code-intel-graphql")]
     let facts = tag_graphql(facts, source, precise);
+    facts
+}
+
+/// Add the imports and exports of a Scala file, a language with no stack-graph rules whose `locals`
+/// facts carry none, so the import join has the names to bind.
+#[cfg(feature = "code-intel-stack")]
+fn with_import_facts(mut facts: FileResolvedRefs, source: &[u8]) -> FileResolvedRefs {
+    if facts.language == "scala" {
+        crate::intel::stackgraph::populate_imports_exports("scala", source, &mut facts);
+    }
     facts
 }
 

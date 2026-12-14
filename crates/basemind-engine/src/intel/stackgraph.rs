@@ -692,7 +692,6 @@ fn populate_python_facts(_lang: LangId, _source: &[u8], _out: &mut FileResolvedR
 /// stack-graph build's parse tree. The `ty` Python mode, which builds no stack graph, takes its
 /// cross-file facts from it, and tests compare the shared-tree path against it; a parse or query
 /// failure leaves `out` untouched.
-#[cfg_attr(not(any(test, feature = "code-intel-ty")), allow(dead_code))]
 pub(crate) fn populate_imports_exports(lang: LangId, source: &[u8], out: &mut FileResolvedRefs) {
     use crate::lang::{ParseOutcome, parse_with_default_timeout, with_parser};
 
@@ -750,6 +749,12 @@ fn is_file_private(captures: &[tree_sitter::QueryCapture<'_>], storage_idx: Opti
 /// the import binds in this file, `@module` the module specifier, and `@imported` the name bound in
 /// that module. A match without `@imported` imports the module itself (Python `import a.b`), so its
 /// `imported` is `None`.
+/// The module path of an import capture: a whole `import a.b.C` declaration (Scala's grammar gives the
+/// path no node of its own) is cut down to `a.b.C`.
+fn import_specifier(captured: &str) -> String {
+    captured.strip_prefix("import ").unwrap_or(captured).trim().to_string()
+}
+
 fn extract_imports(lang: LangId, source: &[u8], root: tree_sitter::Node<'_>, out: &mut FileResolvedRefs) {
     use crate::intel::model::ImportEdge;
     use streaming_iterator::StreamingIterator;
@@ -793,7 +798,7 @@ fn extract_imports(lang: LangId, source: &[u8], root: tree_sitter::Node<'_>, out
         };
         out.imports.push(ImportEdge {
             local: local.to_string(),
-            specifier: text_of(module_idx).unwrap_or("").to_string(),
+            specifier: import_specifier(text_of(module_idx).unwrap_or("")),
             imported: text_of(imported_idx).map(str::to_string),
             is_type: false,
             local_start: local_node.start_byte() as u32,
@@ -819,6 +824,12 @@ const CSHARP_IMPORTS: &str = "\
 (using_directive name: (identifier) @local . (qualified_name name: (identifier) @imported) @module)\n\
 (using_directive name: (identifier) @local . (identifier) @imported @module)";
 
+/// A Scala `import a.b.C` binds its last segment. A wildcard (`a.b._`), a selector group
+/// (`a.b.{C, D}`) and an import with a rename bind no single name here, so the path must be the last
+/// child of the declaration.
+const SCALA_IMPORTS: &str = "\
+(import_declaration (identifier) @local @imported .) @module";
+
 fn build_import_query(lang: LangId) -> Option<Arc<tree_sitter::Query>> {
     let src = match lang {
         "python" => {
@@ -832,6 +843,7 @@ fn build_import_query(lang: LangId) -> Option<Arc<tree_sitter::Query>> {
         "c" | "cpp" => "(preproc_include path: (string_literal (string_content) @module))",
         "kotlin" => KOTLIN_IMPORTS,
         "csharp" => CSHARP_IMPORTS,
+        "scala" => SCALA_IMPORTS,
         _ => return None,
     };
     let ts_language = crate::lang::language(lang).ok()?;
@@ -903,6 +915,15 @@ const KOTLIN_EXPORTS: &str = "\
 (source_file (property_declaration (modifiers (visibility_modifier) @storage)? \
     (variable_declaration (simple_identifier) @export)))";
 
+/// The types a Scala file declares at the top level, beside or after its `package` clause, that
+/// another file can import.
+const SCALA_EXPORTS: &str = "\
+(compilation_unit [\n\
+    (class_definition name: (identifier) @export)\n\
+    (object_definition name: (identifier) @export)\n\
+    (trait_definition name: (identifier) @export)\n\
+    (enum_definition name: (identifier) @export)])";
+
 fn build_export_query(lang: LangId) -> Option<Arc<tree_sitter::Query>> {
     let cpp_exports = format!("{C_EXPORTS}\n{CPP_EXPORTS}");
     let src = match lang {
@@ -936,6 +957,7 @@ fn build_export_query(lang: LangId) -> Option<Arc<tree_sitter::Query>> {
         "c" => C_EXPORTS,
         "cpp" => cpp_exports.as_str(),
         "kotlin" => KOTLIN_EXPORTS,
+        "scala" => SCALA_EXPORTS,
         _ => return None,
     };
     let ts_language = crate::lang::language(lang).ok()?;

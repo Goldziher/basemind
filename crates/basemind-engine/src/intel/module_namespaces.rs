@@ -327,9 +327,26 @@ impl KotlinNamespaces {
 
 /// Scala `import` resolution.
 #[derive(Debug, Default)]
-pub struct ScalaNamespaces;
+pub struct ScalaNamespaces {
+    /// What the files an `import` reaches export, for [`Self::join`].
+    exports: ExportCache,
+}
 
 impl ScalaNamespaces {
+    /// Bind the names the `import`s of `importer` (`refs`) bring in to the top-level types of the
+    /// files `resolved` (what [`Self::resolve`] returned) maps them to. A wildcard or a selector
+    /// group binds no name, so it joins nothing.
+    pub(crate) fn join(
+        &mut self,
+        store: &Store,
+        probe: &mut Probe<'_>,
+        importer: &str,
+        resolved: &[ModuleImport],
+        refs: &FileResolvedRefs,
+    ) -> Join {
+        self.exports.join(store, probe, importer, resolved, refs)
+    }
+
     pub(crate) fn resolve(
         &mut self,
         probe: &mut Probe<'_>,
@@ -569,7 +586,7 @@ mod tests {
         ]);
         let mut probes = ProbeSet::default();
         let lookup = |rel: &str| rel.starts_with("src/");
-        let mut resolver = ScalaNamespaces;
+        let mut resolver = ScalaNamespaces::default();
         let targets: Vec<ModuleTarget> = resolver
             .resolve(
                 &mut Probe {

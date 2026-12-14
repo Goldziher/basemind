@@ -1,4 +1,4 @@
-//! The cross-file bindings of Rust, Kotlin, C# and Go, read back from a scanned index: the definition a
+//! The cross-file bindings of Rust, Kotlin, C#, Scala and Go, read back from a scanned index: the definition a
 //! use resolves to, and how it follows an edit of the file that declares it.
 
 use crate::config::ConfigV1;
@@ -252,5 +252,42 @@ fn a_go_name_follows_an_edit_and_a_move_of_the_sibling_file_that_declares_it() {
     assert_eq!(
         definition(&store, "svc/run.go", offset(GO_RUN_V2, "\tother()", "other")),
         Some(("svc/util.go".to_string(), offset(HELPER_ELSEWHERE, "func other", "other")))
+    );
+}
+
+const SCALA_UTIL: &str = "package com.acme\n\nclass Util {}\n";
+const SCALA_UTIL_MOVED: &str = "package com.acme\n\n\n\nclass Util {}\n";
+const SCALA_APP: &str = "package com.app\n\nimport com.acme.Util\n\nobject App {\n  val u = new Util()\n}\n";
+
+#[test]
+fn a_scala_import_binds_to_the_type_it_names_and_follows_an_edit_of_the_file_that_declares_it() {
+    let (dir, mut store) = scanned(&[("src/acme/Util.scala", SCALA_UTIL), ("src/app/App.scala", SCALA_APP)]);
+    let import = offset(SCALA_APP, "import com.acme.Util", "Util");
+    assert_eq!(
+        definition(&store, "src/app/App.scala", import),
+        Some((
+            "src/acme/Util.scala".to_string(),
+            offset(SCALA_UTIL, "class Util", "Util")
+        )),
+        "the name the `import` binds"
+    );
+
+    write(dir.path(), "src/acme/Util.scala", SCALA_UTIL_MOVED);
+    scan_repo(dir.path(), &mut store);
+    assert_eq!(
+        definition(&store, "src/app/App.scala", import),
+        Some((
+            "src/acme/Util.scala".to_string(),
+            offset(SCALA_UTIL_MOVED, "class Util", "Util")
+        )),
+        "the type moved, and the unchanged importer is re-stitched"
+    );
+
+    write(dir.path(), "src/acme/Util.scala", "package com.acme\n\nclass Other {}\n");
+    scan_repo(dir.path(), &mut store);
+    assert_eq!(
+        definition(&store, "src/app/App.scala", import),
+        None,
+        "the file no longer declares the type"
     );
 }
