@@ -162,6 +162,37 @@ pub fn match_entry_path(root: &Path, pattern: &str) -> Option<FoundFile> {
     best
 }
 
+/// The index-store directory a configured `pattern` names. An index store is a directory, so
+/// [`match_entry_path`], which resolves regular files, cannot name it. Without glob characters the
+/// pattern is the directory itself (a symlink is not followed); with them it is matched against the
+/// SwiftPM stores [`discover`] finds, the newest one winning. Its size is zero: the store is read
+/// by the toolchain, not by basemind.
+pub fn match_store_dir(root: &Path, pattern: &str) -> Option<FoundFile> {
+    let found = |path: PathBuf| {
+        let meta = std::fs::symlink_metadata(&path).ok().filter(std::fs::Metadata::is_dir)?;
+        Some(FoundFile {
+            path,
+            size_bytes: 0,
+            modified: meta.modified().ok(),
+        })
+    };
+    if !has_glob_chars(pattern) {
+        return found(root.join(pattern));
+    }
+    let matcher = GlobBuilder::new(pattern)
+        .literal_separator(true)
+        .build()
+        .ok()?
+        .compile_matcher();
+    let mut stores = Vec::new();
+    collect_index_stores(root, &mut stores);
+    stores
+        .into_iter()
+        .filter(|store| matcher.is_match(&store.rel))
+        .max_by_key(|store| store.modified)
+        .and_then(|store| found(store.path))
+}
+
 /// `path` relative to `root` with forward slashes, or the whole path when it is outside `root`.
 fn display_relative(root: &Path, path: &Path) -> String {
     let shown = path.strip_prefix(root).unwrap_or(path);

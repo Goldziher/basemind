@@ -83,3 +83,23 @@ fn a_glob_with_no_literal_base_walks_from_the_root() {
     touch(dir.path(), "x.scip", b"a");
     assert!(match_entry_path(dir.path(), "*.scip").is_some());
 }
+
+#[test]
+fn an_index_store_directory_resolves_literally_and_by_glob() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    touch(dir.path(), ".build/arm64-apple-macosx/index/store/v5/units/a", b"x");
+    let literal = match_store_dir(dir.path(), ".build/arm64-apple-macosx/index/store").expect("literal");
+    assert_eq!(literal.path, dir.path().join(".build/arm64-apple-macosx/index/store"));
+    assert_eq!(literal.size_bytes, 0);
+    let globbed = match_store_dir(dir.path(), ".build/*/index/store").expect("glob");
+    assert_eq!(globbed.path, literal.path);
+}
+
+#[test]
+fn a_file_or_a_missing_path_is_not_an_index_store() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    touch(dir.path(), "store", b"x");
+    assert!(match_store_dir(dir.path(), "store").is_none());
+    assert!(match_store_dir(dir.path(), "nothing").is_none());
+    assert!(match_store_dir(dir.path(), ".build/*/index/store").is_none());
+}

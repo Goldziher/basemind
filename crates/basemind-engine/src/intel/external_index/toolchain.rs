@@ -151,10 +151,10 @@ pub const FAMILIES: &[Family] = &[
         binary: "swift",
         version_args: &["--version"],
         build_inputs: &["Package.swift", "*.xcodeproj"],
-        index_command: "swift build -Xswiftc -index-store-path -Xswiftc .build/index/store",
+        index_command: "swift build -Xswiftc -index-store-path -Xswiftc .build/default/index/store",
         prerequisites: &[],
-        invocation: &["swift", "build", "-Xswiftc", "-index-store-path", "-Xswiftc", ".build/index/store"],
-        output: ".build/*/index/store",
+        invocation: &["swift", "build", "-Xswiftc", "-index-store-path", "-Xswiftc", ".build/default/index/store"],
+        output: ".build/default/index/store",
     },
 ];
 

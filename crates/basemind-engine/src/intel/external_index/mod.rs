@@ -10,12 +10,15 @@
 //!   produce an index, and reports which of them are present.
 //! - [`run`] is the opt-in runner behind `scan --external-indexes`: a child process under a
 //!   wall-clock limit, its output captured to a log and its output path checked.
+//! - [`runner`] plans one command per configured entry (its `command`, or its family's preset) and
+//!   runs them, recording the commit each index was built from.
 //! - [`staleness`] holds the index-level staleness rules (age against the sources, commits behind).
 //!
 //! With the default configuration none of them is called, which the tests assert.
 
 pub mod discover;
 pub mod run;
+pub mod runner;
 pub mod staleness;
 pub mod toolchain;
 
@@ -112,7 +115,10 @@ pub fn resolve_configured(root: &Path, config: &ExternalIndexesConfig) -> Vec<Re
 
 fn resolve_entry(root: &Path, entry: &ExternalIndexEntry) -> ResolvedIndex {
     let max_bytes = entry.max_mb.saturating_mul(BYTES_PER_MB);
-    let matched = discover::match_entry_path(root, &entry.path);
+    let matched = match entry.format {
+        ExternalIndexFormat::Indexstore => discover::match_store_dir(root, &entry.path),
+        ExternalIndexFormat::Scip | ExternalIndexFormat::Hiedb => discover::match_entry_path(root, &entry.path),
+    };
     let (path, size_bytes, modified) = match &matched {
         Some(found) => (found.path.clone(), found.size_bytes, found.modified),
         None => (root.join(&entry.path), 0, None),

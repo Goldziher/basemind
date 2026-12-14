@@ -1,5 +1,6 @@
 //! `[code_intel.external_indexes]`: opt-in use of indexes built by a language's own indexer
-//! (SCIP today), which carry compiler-grade definitions and references for the files they cover.
+//! (SCIP, GHC `hiedb`, Swift and Objective-C index stores), which carry compiler-grade definitions
+//! and references for the files they cover.
 //!
 //! Nothing here runs by default. With `enabled = false` no index is read, no artefact is searched
 //! for and no process is spawned. An index is used only when it is listed under `index` (or found by
@@ -19,9 +20,9 @@ pub enum ExternalIndexFormat {
     /// A SCIP protobuf index (`index.scip`).
     #[default]
     Scip,
-    /// A GHC `hiedb` database. Detected and reported; not ingested yet.
+    /// A GHC `hiedb` database, read with the `sqlite3` tool.
     Hiedb,
-    /// An Xcode or SwiftPM index store. Detected and reported; not ingested yet.
+    /// An Xcode or SwiftPM index store (a directory), read with `c-index-test`.
     Indexstore,
 }
 

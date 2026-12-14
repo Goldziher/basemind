@@ -1173,12 +1173,12 @@
           "const": "scip"
         },
         {
-          "description": "A GHC `hiedb` database. Detected and reported; not ingested yet.",
+          "description": "A GHC `hiedb` database, read with the `sqlite3` tool.",
           "type": "string",
           "const": "hiedb"
         },
         {
-          "description": "An Xcode or SwiftPM index store. Detected and reported; not ingested yet.",
+          "description": "An Xcode or SwiftPM index store (a directory), read with `c-index-test`.",
           "type": "string",
           "const": "indexstore"
         }
