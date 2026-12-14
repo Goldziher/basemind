@@ -142,12 +142,13 @@ pub(crate) fn plan(store: &Store, root: &Path, config: &Config) -> (SeedVerdict,
         Err(miss) => return (SeedVerdict::NoKey(miss), None),
     };
     let workspaces_dir = crate::data_root::DataRoot::current().workspaces_dir();
+    let tag = store.document_extractor().and_then(|extractor| extractor.engine_tag());
     locate(
         &workspaces_dir,
         store.identity.workspace.as_str(),
         store.identity.group.as_str(),
         key,
-        &Builder::current(config),
+        &Builder::current_with_component(config, tag.as_deref()),
     )
 }
 

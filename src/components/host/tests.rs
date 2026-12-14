@@ -443,6 +443,29 @@ fn should_forget_a_failed_documents_install_between_passes() {
     );
 }
 
+/// The documents proxy names the component and its locked version as the `<component>@<version>`
+/// engine tag the document digest carries (#855).
+#[cfg(feature = "documents")]
+#[test]
+fn the_documents_proxy_names_its_component_and_version() {
+    let control = control();
+    let opener = Arc::new(FakeOpener {
+        control: Arc::clone(&control),
+    });
+    let supervisor = Supervisor::for_test(options("/repo", Limits::default()), opener, Vec::new());
+    let proxy = super::DocumentHelperProxy::new(Arc::clone(&supervisor), "documents", "xberg");
+    assert_eq!(
+        basemind_engine::extract::doc_seam::DocumentExtractor::engine_tag(&proxy),
+        None,
+        "an unversioned proxy has no tag"
+    );
+    let proxy = proxy.with_version("0.36.0");
+    assert_eq!(
+        basemind_engine::extract::doc_seam::DocumentExtractor::engine_tag(&proxy).as_deref(),
+        Some("documents@0.36.0")
+    );
+}
+
 /// A submodule lookup carries the package file the stitch already resolved.
 #[test]
 fn should_carry_the_package_of_a_submodule_lookup() {

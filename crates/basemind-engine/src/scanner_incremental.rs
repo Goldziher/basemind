@@ -273,6 +273,7 @@ fn scan_paths_inner(
     }
     store.retry_vector_store();
     let mut filter = IndexFilter::new(root, config, retrieval)?;
+    apply_component_tag(&mut filter, store, config);
     filter.set_events(events.clone());
     if verify_named {
         filter.verify_blobs();
@@ -569,6 +570,16 @@ fn scan_paths_inner(
     crate::scanner_integrity::finish_index_writes(store);
     report.file_map_bytes_written = store.file_map_bytes_written() - file_map_before;
     Ok(report)
+}
+
+/// Fold an installed documents helper's `<component>@<version>` tag into the pass's document digest.
+fn apply_component_tag(filter: &mut IndexFilter, store: &Store, config: &Config) {
+    if let Some(tag) = store.document_extractor().and_then(|extractor| extractor.engine_tag()) {
+        filter.filters.doc_digest =
+            crate::config::rules::mark_component(std::mem::take(&mut filter.filters.doc_digest), &tag);
+        filter.filters.doc_guard_digest =
+            crate::config::rules::doc_guard_digest(&config.documents, &filter.filters.doc_digest);
+    }
 }
 
 #[cfg(test)]

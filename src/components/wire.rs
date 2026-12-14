@@ -250,17 +250,22 @@ fn documents_for(root: &Path) -> Option<Arc<dyn DocumentExtractor>> {
             return None;
         }
     };
+    let version = registry
+        .entries()
+        .into_iter()
+        .find(|entry| entry.name == DOCUMENTS_COMPONENT)
+        .map(|entry| entry.version);
     let mut options = supervisor_options(root, &config);
     // ~keep The helper computes the chunks and the enrichment, so the effective document settings
     // ~keep travel with the session: an unconfigured helper would enrich what the repository turned
     // ~keep off and cut with defaults the repository changed.
     options.configure = Some(document_configure(&config));
     let supervisor = Supervisor::new(Arc::new(registry), options);
-    Some(Arc::new(DocumentHelperProxy::new(
-        supervisor,
-        DOCUMENTS_COMPONENT,
-        DOCUMENTS_ENGINE,
-    )))
+    let proxy = DocumentHelperProxy::new(supervisor, DOCUMENTS_COMPONENT, DOCUMENTS_ENGINE);
+    Some(Arc::new(match version {
+        Some(version) => proxy.with_version(version),
+        None => proxy,
+    }))
 }
 
 /// The session configuration a documents helper runs under: the `[documents]` settings it honours,

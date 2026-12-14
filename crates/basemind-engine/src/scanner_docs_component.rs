@@ -289,6 +289,10 @@ pub(crate) fn process_doc(
 }
 
 #[cfg(test)]
+#[path = "scanner_docs_component_stamp_tests.rs"]
+mod stamp_tests;
+
+#[cfg(test)]
 mod tests {
     use std::path::Path;
 
@@ -296,10 +300,21 @@ mod tests {
 
     #[test]
     fn prose_routes_to_documents_on_its_language_alone() {
-        // A language with no code grammar is a document whatever the tier and the helper: there is
-        // nowhere else for it to go.
-        assert!(routes_to_documents("markdown", "notes.md", false, false));
-        assert!(routes_to_documents("toml", "settings.toml", false, false));
+        // A language with no code grammar is a document; whether the tier or the helper has to be on
+        // depends on which extractor this build links.
+        #[cfg(all(feature = "documents", feature = "intelligence"))]
+        {
+            assert!(routes_to_documents("markdown", "notes.md", false, false));
+            assert!(routes_to_documents("toml", "settings.toml", false, false));
+        }
+        #[cfg(not(all(feature = "documents", feature = "intelligence")))]
+        {
+            // The component lane reads prose only when a helper is installed and `[documents]` is on.
+            assert!(routes_to_documents("markdown", "notes.md", true, true));
+            assert!(routes_to_documents("toml", "settings.toml", true, true));
+            assert!(!routes_to_documents("markdown", "notes.md", true, false));
+            assert!(!routes_to_documents("toml", "settings.toml", false, true));
+        }
     }
 
     #[test]

@@ -131,6 +131,13 @@ pub trait DocumentExtractor: Send + Sync {
     /// failed before the component was installed must be attempted again instead of reported for the
     /// rest of the store's life.
     fn begin_pass(&self) {}
+
+    /// The `<component>@<version>` engine tag of the helper answering, when a component backs this
+    /// extractor. The document digest carries it, so installing or updating the helper re-extracts
+    /// the documents it covers (#855, ADR-0063).
+    fn engine_tag(&self) -> Option<String> {
+        None
+    }
 }
 
 /// A host's factory for the document extractor an installed component backs, keyed by the workspace
