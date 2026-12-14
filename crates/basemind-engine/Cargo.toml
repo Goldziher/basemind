@@ -57,7 +57,15 @@ unstable-internals = []
 # needs to name the space it writes rows under (ADR-0064). `intelligence` implies it.
 embed-presets = ["dep:xberg", "xberg/embedding-presets"]
 
-intelligence = ["embed-presets", "dep:anyhow", "dep:lancedb", "dep:futures", "xberg/embeddings"]
+intelligence = [
+  "embed-presets",
+  "dep:anyhow",
+  "dep:lancedb",
+  "dep:futures",
+  "xberg/embeddings",
+  "xberg/reranker",
+  "xberg/reranker-presets",
+]
 
 # Just the real o200k tokenizer (`xberg::chunking::count_tokens`), used by `basemind admin tokens`
 # and `src/engine/savings.rs`. `xberg/chunking-tokenizers` is a pure-Rust `tokenizers` crate underneath
@@ -105,7 +113,10 @@ documents-heic = ["documents-ocr", "xberg/heic"]
 # ONNX named-entity recognition: `[documents.ner]` and the `entity` filter of `docs_search`.
 documents-ner = ["documents", "xberg/ner-onnx"]
 
-code-search = ["intelligence", "xberg/reranker", "xberg/reranker-presets"]
+# The code-chunk search lanes: the scan's chunk writer, BM25, the symbol lane and the seams. The
+# embedder and dataset come from the `semantic` component (ADR-0064); `intelligence` is the in-core
+# fallback, not a requirement.
+code-search = ["embed-presets", "dep:anyhow"]
 
 # The memory collection: the notes' store, the lexical lane and the seams. The vectors come from the
 # `semantic` component (embeddings and dataset, ADR-0064, ADR-0065); `intelligence` is the in-core

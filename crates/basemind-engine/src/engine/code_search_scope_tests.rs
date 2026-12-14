@@ -103,7 +103,7 @@ fn an_empty_scope_ranks_nothing() {
 /// however many chunks the store needs: a scope over the pre-filter is chunked, not cut off.
 #[test]
 fn a_scope_over_the_vector_prefilter_names_its_own_contents() {
-    let hashes: Vec<String> = (0..=crate::lance::CODE_LIVE_PREFILTER)
+    let hashes: Vec<String> = (0..=crate::lance_rows::CODE_LIVE_PREFILTER)
         .map(|index| format!("content-{index}"))
         .collect();
     let scope = ScopeContents {
@@ -123,7 +123,7 @@ fn a_scope_over_the_vector_prefilter_names_its_own_contents() {
         Ok(chunk
             .iter()
             .take(fetch)
-            .map(|content| crate::lance::CodeChunkHit {
+            .map(|content| crate::lance_rows::CodeChunkHit {
                 chunk_id: content.clone(),
                 symbol: String::new(),
                 kind: String::new(),

@@ -349,5 +349,28 @@ fn a_swift_use_binds_through_its_item_import_and_follows_an_edit_of_the_file_tha
         definition(&store, "Sources/App/Holder.swift", used),
         None,
         "the file no longer declares the type"
+
+const RUN_MOVED: &str = "package svc\n\n\n\nfunc Run() {}\n";
+const RUN_RENAMED: &str = "package svc\n\nfunc Walk() {}\n";
+
+#[test]
+fn a_go_import_use_follows_an_edit_of_the_file_that_declares_the_name() {
+    let (dir, mut store) = scanned(&[("go.mod", GO_MOD), ("svc/run.go", RUN), ("app/main.go", MAIN)]);
+    let call = offset(MAIN, "svc.Run()", "Run");
+
+    write(dir.path(), "svc/run.go", RUN_MOVED);
+    scan_repo(dir.path(), &mut store);
+    assert_eq!(
+        definition(&store, "app/main.go", call),
+        Some(("svc/run.go".to_string(), offset(RUN_MOVED, "func Run", "Run"))),
+        "the declaration moved, and the unchanged importer is re-stitched"
+    );
+
+    write(dir.path(), "svc/run.go", RUN_RENAMED);
+    scan_repo(dir.path(), &mut store);
+    assert_eq!(
+        definition(&store, "app/main.go", call),
+        None,
+        "the package no longer declares `Run`"
     );
 }

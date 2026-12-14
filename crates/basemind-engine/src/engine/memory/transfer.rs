@@ -306,6 +306,6 @@ impl Workspace {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "intelligence"))]
 #[path = "transfer_tests.rs"]
 mod transfer_tests;

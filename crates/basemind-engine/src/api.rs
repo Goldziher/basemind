@@ -29,8 +29,6 @@
 pub use crate::config::Config;
 pub use crate::config::engine::EngineConfig;
 pub use crate::data_root::DataRoot;
-#[cfg(any(feature = "documents", feature = "code-search"))]
-pub use crate::embeddings::{NoReranker, RerankControl, Reranker};
 pub use crate::engine::api::{CallControl, Request, Response};
 pub use crate::engine::error_kind::ErrorKind;
 pub use crate::engine::tokens::{BytesPerFour, TokenEstimate};
@@ -45,6 +43,8 @@ pub use crate::index::IndexError;
 pub use crate::memory_probe::{MemoryProbe, SysresProbe};
 pub use crate::path::RelPath;
 pub use crate::pool_config::PoolConfig;
+#[cfg(any(feature = "documents", feature = "code-search"))]
+pub use crate::rerank_seam::{NoReranker, RerankControl, Reranker};
 pub use crate::retrieval_wiring;
 pub use crate::scan_retrieval::Retrieval;
 #[cfg(feature = "intelligence")]

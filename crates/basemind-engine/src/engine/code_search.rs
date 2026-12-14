@@ -16,8 +16,8 @@ use super::scope::ChangeScope;
 use super::types::refs::{CodeRefsParams, CodeRefsResult};
 use super::types::search::{CodeSearchHit, CodeSearchRanking, HitEvidence, LaneUnavailable};
 use super::{EngineError, Workspace};
-use crate::embeddings::RerankControl;
 use crate::path::RelPath;
+use crate::rerank_seam::RerankControl;
 use crate::search::bm25::{bm25_search, bm25_search_within};
 use crate::search::exact::exact_lane_chunk_ids;
 use crate::search::graph_signals::CallerCounts;
@@ -53,7 +53,7 @@ struct ScopeContents {
     /// Content hashes in hex, for the keyword and exact lanes.
     set: AHashSet<String>,
     /// The same, sorted, for the vector lane's pre-filter, which asks for them in
-    /// [`crate::lance::CODE_LIVE_PREFILTER`]-sized chunks ([`knn_within`]).
+    /// [`crate::lance_rows::CODE_LIVE_PREFILTER`]-sized chunks ([`knn_within`]).
     hashes: Vec<String>,
 }
 
@@ -75,7 +75,7 @@ impl ScopeContents {
 /// The ranking of `query` over `lane` (default `hybrid`), at most `limit` hits after hydration, each
 /// in a file `filters` passes. With a `scope`, the lanes rank within its files' contents, so the
 /// answer is the unscoped ranking restricted to the scope; the vector lane asks the store for the
-/// scope's contents in [`crate::lance::CODE_LIVE_PREFILTER`]-sized chunks, so a scope of any size
+/// scope's contents in [`crate::lance_rows::CODE_LIVE_PREFILTER`]-sized chunks, so a scope of any size
 /// is ranked within and no depth is overfetched. With a `near` target, the query vector is pulled
 /// toward the target's and hits in its file and direct importers are boosted after every other
 /// lane. Stops with [`EngineError::Cancelled`] once `cancelled` says so, checked between the lanes,
@@ -448,7 +448,7 @@ const SEMANTIC_MEANWHILE: Option<&str> = Some(
 /// Semantic lane: embed the query and run vector KNN over the LanceDB `code_chunks` table, restricted
 /// to the contents this view's file map names (the table is the repository group's). Each hit
 /// carries an L2 `distance` (lower = closer) and no BM25 `score`. A change scope is named to the
-/// store in [`crate::lance::CODE_LIVE_PREFILTER`]-sized chunks and the per-chunk rankings merged,
+/// store in [`crate::lance_rows::CODE_LIVE_PREFILTER`]-sized chunks and the per-chunk rankings merged,
 /// so a scope of any size is ranked within. `near` pulls the query vector toward the target's
 /// signature and doc; a target that cannot be embedded leaves the query vector alone. A vector
 /// store that is unavailable is refused, ending with `meanwhile`.
@@ -479,7 +479,7 @@ fn query_embedding(ws: &Workspace, query: &str, near: Option<&NearScope>) -> Res
 }
 
 /// The contents a vector query names to the store: a change scope's own, else the view's live
-/// contents when the view fits [`crate::lance::CODE_LIVE_PREFILTER`]. `None` leaves the query
+/// contents when the view fits [`crate::lance_rows::CODE_LIVE_PREFILTER`]. `None` leaves the query
 /// unnamed, and the caller's hydration then drops a hit no live file holds.
 fn vector_live<'a>(
     scope: Option<&'a ScopeContents>,
@@ -491,7 +491,7 @@ fn vector_live<'a>(
     }
 }
 
-/// KNN over `contents` in [`crate::lance::CODE_LIVE_PREFILTER`]-sized chunks, merged best-first and
+/// KNN over `contents` in [`crate::lance_rows::CODE_LIVE_PREFILTER`]-sized chunks, merged best-first and
 /// cut to `limit`: the union of each chunk's top `limit` holds the true top `limit` of the whole
 /// set, so a scope larger than one vector query can name still ranks within itself.
 ///
@@ -508,7 +508,7 @@ fn knn_within(
         return Ok(Vec::new());
     }
     let mut hits: Vec<crate::lance_rows::CodeChunkHit> = Vec::new();
-    for chunk in contents.chunks(crate::lance::CODE_LIVE_PREFILTER) {
+    for chunk in contents.chunks(crate::lance_rows::CODE_LIVE_PREFILTER) {
         hits.extend(search(chunk, limit)?);
         hits.sort_by(|a, b| a.distance.total_cmp(&b.distance));
         // A store that returns a row twice must not take two page slots; chunk contents are
@@ -535,7 +535,7 @@ fn semantic_seeds(hits: Vec<crate::vector_backend::VectorHit>) -> Vec<CodeSearch
 
 /// The vector lane through the workspace's [`crate::vector_backend::VectorBackend`]: the rows are
 /// keyed by chunk id, so the hydration that follows is the local store's. The live-content
-/// pre-filter is the filter's parents, named below [`crate::lance::CODE_LIVE_PREFILTER`] and left
+/// pre-filter is the filter's parents, named below [`crate::lance_rows::CODE_LIVE_PREFILTER`] and left
 /// to hydration above it, exactly as the local lane does.
 fn backend_hits(
     ws: &Workspace,
@@ -556,7 +556,10 @@ fn backend_hits(
     let ns = ws.vector_namespace()?;
     let view_contents = scope
         .is_none()
-        .then(|| ws.store_read().live_content_hashes(crate::lance::CODE_LIVE_PREFILTER))
+        .then(|| {
+            ws.store_read()
+                .live_content_hashes(crate::lance_rows::CODE_LIVE_PREFILTER)
+        })
         .flatten();
     let Some(live) = vector_live(scope, view_contents) else {
         let hits = backend
@@ -570,10 +573,10 @@ fn backend_hits(
             .map_err(refused)?;
         return Ok(semantic_seeds(hits));
     };
-    // A scope larger than one vector query can name is ranked in [`crate::lance::CODE_LIVE_PREFILTER`]
+    // A scope larger than one vector query can name is ranked in [`crate::lance_rows::CODE_LIVE_PREFILTER`]
     // sized chunks and merged best-first, exactly as the local lane does.
     let mut hits: Vec<crate::vector_backend::VectorHit> = Vec::new();
-    for chunk in live.chunks(crate::lance::CODE_LIVE_PREFILTER) {
+    for chunk in live.chunks(crate::lance_rows::CODE_LIVE_PREFILTER) {
         let filter = crate::vector_backend::Filter {
             parents: Some(chunk.iter().cloned().map(crate::vector_backend::RowKey).collect()),
             ..crate::vector_backend::Filter::default()

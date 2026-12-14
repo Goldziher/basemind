@@ -121,7 +121,7 @@ documents-heic = ["basemind-engine/documents-heic", "documents-ocr"]
 # ONNX named-entity recognition: `[documents.ner]` and the `entity` filter of `docs_search`.
 documents-ner = ["basemind-engine/documents-ner", "documents"]
 
-code-search = ["basemind-engine/code-search", "intelligence"]
+code-search = ["basemind-engine/code-search"]
 
 # The collection and its seams; in-core embeddings and the local dataset need `intelligence` too,
 # which `full` carries. Without it the `semantic` component answers both (ADR-0064).

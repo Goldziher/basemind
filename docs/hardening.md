@@ -376,6 +376,29 @@ read the `failure causes` list to categorise the `error` files, then set the lan
 directory and prints one sweep command each. The ruleset robustness fixes (#862, #836) use this sweep to measure
 their effect.
 
+## Cross-file edge precision sample (#861, #863, #866)
+
+`scripts/hardening/grade_cross_file_edges.py` grades the cross-file joins of Terraform (module directories), Go
+(package selectors) and Starlark `load()` / Bash `source`. It scans a corpus into a throwaway data home (the
+corpus is only read), asks `basemind code refs` for the callers of each declared symbol, keeps the rows in another
+file than the definition that are not `name_only`, and prints a seeded sample (40 by default) as a markdown table
+with an empty `grade` column. Read each row's use and definition lines, write `ok` or `wrong`; precision is the
+share of `ok` rows. The tool needs a release binary and the pinned corpora of `tsg_corpora.tsv`:
+
+```sh
+cargo build --release --features code-intel-stack          # the binary the sampler drives
+scripts/hardening/tsg_sweep_all.sh /tmp/tsg-corpora hcl go starlark bash
+for lang in terraform go starlark bash; do
+  corpus=$lang; [ "$lang" = terraform ] && corpus=hcl      # the Terraform sample reads the `hcl` corpus (terraform-aws-vpc: its examples call the root module by relative path)
+  python3 scripts/hardening/grade_cross_file_edges.py --binary target/release/basemind \
+    --corpus "/tmp/tsg-corpora/$corpus" --language "$lang" --samples 40 --seed 1 \
+    --out "/tmp/edge-precision-$lang.md"
+done
+```
+
+Paste each graded table (and the precision it gives) into the issue it answers: #861 Terraform, #863 Go, #866
+Starlark and Bash. The corpora are pinned commits and the seed is fixed, so a rerun samples the same rows.
+
 ## CI (`.github/workflows/hardening.yaml`)
 
 The workflow runs the whole pass on `ubuntu-latest`, `macos-26` and `windows-2022` (the image the

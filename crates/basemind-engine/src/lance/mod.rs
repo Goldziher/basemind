@@ -158,7 +158,7 @@ pub const LANCEDB_VERSION: &str = "0.42.1";
 /// prefilter: a longer `IN` list is parsed on every query, so a larger view leaves the restriction
 /// to the hit resolution.
 #[cfg(feature = "code-search")]
-pub const CODE_LIVE_PREFILTER: usize = 2_000;
+pub use crate::lance_rows::CODE_LIVE_PREFILTER;
 
 #[cfg(feature = "code-search")]
 pub use crate::lance_rows::{CodeChunkHit, CodeRow};
