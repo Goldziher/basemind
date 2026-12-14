@@ -360,10 +360,14 @@ the rows per grade, before any filter.
   from both engines; the file records the engine `ty_stackgraph`. When ty fails on a file, the file
   keeps the full stack-graph facts and records the reason; when the rules fail it keeps ty's edges,
   records the engine `ty` and the rules' reason. `ty` resolves plain names with ty alone and builds no
-  stack graph, so attribute accesses stay unresolved; a ty failure falls back to tree-sitter scope
-  binding. `hybrid` and `ty` need a build with the `code-intel-ty` feature and a ty engine registered
-  with it; without them every mode resolves as `stackgraph`, and a build that has the feature but no
-  engine records the reason `unsupported` on each Python file. Switching modes re-resolves the Python
+  stack graph and also resolves attribute accesses through ty's type inference (`self.method`,
+  `Class.CONST`: only definitions in the same file; an attribute whose definition is in another file or in
+  typeshed has no edge); a ty failure falls back to tree-sitter scope binding. ty reads only the file
+  itself and its vendored typeshed, so a file's facts depend on its bytes alone. `hybrid` and `ty` need a
+  build with the `code-intel-ty` feature, which links ty and is not in `code-intel` or `full` yet; without it
+  every mode resolves as `stackgraph`. A `del` target and a name inside a lambda body or a string annotation
+  get no ty edge. `hybrid` is opt-in and `stackgraph` stays the default until the precision gate and the
+  budgets in `docs/hardening.md` ("Python resolver gate") pass. Switching modes re-resolves the Python
   files at the next scan and leaves every other language's facts as they are.
 - **HTTP routes.** A route is a `route` symbol named `METHOD /path`, parameters written `:param`;
   a call with a literal URL is a call site of the same shape. The callers of a route (its name, or

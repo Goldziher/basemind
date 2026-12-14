@@ -36,6 +36,10 @@ pub fn configure(requested: PythonResolver) -> PythonResolver {
             "python_resolver needs the `code-intel-ty` (hybrid, ty) or `code-intel-python` (ruff) feature; resolving Python with stack graphs"
         );
     }
+    #[cfg(feature = "code-intel-ty")]
+    if matches!(stored, PythonResolver::Hybrid | PythonResolver::Ty) {
+        crate::intel::python_hybrid::register_default_engine();
+    }
     ACTIVE.store(encode(stored), Ordering::Relaxed);
     stored
 }

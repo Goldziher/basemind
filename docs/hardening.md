@@ -551,6 +551,41 @@ recorded result yet.
    one engine has an edge, or the engines disagree on the definition, is judged by reading the
    source.
 
+### Python resolver gate (`hybrid` and `ty`)
+
+The gate that must pass before `python_resolver` defaults to `hybrid` (#776), and before `ty` can
+replace the stack-graph rules for attributes (#774). Nothing here has a recorded result yet.
+
+1. Golden edges (`ty_gate_tests.rs`): `cargo test -p basemind-engine --features code-intel-ty ty_`
+   resolves one synthetic case per error class of the stack-graph rules (`self` and `cls`, an import's own
+   name, same-named locals, keyword arguments, fixture parameters, loop-carried definitions, comprehension
+   and class scopes, `global` and `nonlocal`, `with`/`except`/`for` targets, walrus, `match`, PEP 695,
+   `try`/`except ImportError`, augmented assignment, several `import a.*`). ty must match every edge, and a
+   wrong edge fails with its case and location. The attribute cases are `#[ignore]`d until measured:
+   `-- --ignored ty_attribute`.
+2. Engine disagreement and budgets on a large tree: build
+   `cargo build --release --example python_resolver_dump --features code-intel-ty`, then
+   `scripts/measure_python_resolver.sh <corpus> <out> --sample 60 --seed 11`. It runs `stackgraph`,
+   `hybrid` and `ty` in separate processes, grades each pair with `edge_diff` (the attribute split of the
+   single-engine classes is `attribute_only_a.tsv`/`attribute_only_b.tsv`) and checks: `ty` peak RSS at most
+   25% of `stackgraph`'s with wall no worse; `hybrid` peak RSS at most `stackgraph`'s plus 5% with wall at
+   most 1.35x.
+3. Judge the sampled rows (60 per single-engine class) by reading the source. Required: at most 2 wrong
+   ty-only edges in 60, and `hybrid` keeping at least 95% of `stackgraph`'s attribute edges
+   (`only_a_attribute` against the attribute edges both have). For `ty` to become the default, its
+   attribute edges must also be correct in at least as many sampled cases as `stackgraph`'s and cover at
+   least 90% of `stackgraph`'s correct attribute edges.
+4. Per-worker memory and determinism: `BASEMIND_TY_BUDGET_CORPUS=<dir> cargo test --release -p
+   basemind-engine --features code-intel-ty -- --ignored ty_budget` checks that one worker's resident set
+   grows by at most the 150 MB retention cap plus typeshed, and that a reused database answers exactly as a
+   fresh one. Calibrate `RETAINED_BYTES_PER_SOURCE_BYTE` in `ty_engine.rs` from this run.
+5. Binary size: `scripts/check_ty_binary_size.sh` reports the `__text` growth of `full` with
+   `code-intel-ty` and fails over 120 MiB (the 128 MiB branch-range cliff of `aarch64-apple-darwin`).
+   Until it passes, `code-intel-ty` stays out of `code-intel` and `full`.
+
+Describe the corpus generically, record the numbers under `benchmarks/`, and commit no private path or
+source text.
+
 Cross-file Python edges through barrel `__init__.py` files are counted from `code_refs` with
 `relation: "definition"` on names imported from a package, before and after the change, on the same
 corpus.

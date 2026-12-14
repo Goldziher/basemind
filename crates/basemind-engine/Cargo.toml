@@ -171,10 +171,11 @@ code-intel-php = [
 # `locals` stays the fallback. Default and `code-intel-stack`-only builds omit it; `code-intel` and `full` include it.
 code-intel-ruby = ["code-intel-stack", "dep:ruby-prism"]
 
-# Python names resolved by ty (`src/intel/python_hybrid.rs`): the `[code_intel] python_resolver` modes `hybrid`
-# and `ty`, with the engine seam and the merge policy. ty is linked by registering a `NameEngine`; the feature
-# carries no ty dependency of its own and is outside `code-intel` and `full` until the binary-size check passes.
-code-intel-ty = ["code-intel-stack"]
+# Python names resolved by ty (`src/intel/python_hybrid.rs`, `ty_engine.rs`): the `[code_intel] python_resolver`
+# modes `hybrid` and `ty`, with the engine seam, the merge policy and the ty-backed engine. It links ty's semantic
+# crates on top of `code-intel-python`, and stays outside `code-intel` and `full` until the binary-size check of
+# #773 (`scripts/check_ty_binary_size.sh`) passes.
+code-intel-ty = ["code-intel-python", "dep:ty_python_core", "dep:ty_python_semantic", "dep:ty_vendored"]
 
 # Solidity references resolved by Slang's binding graph (`src/intel/slang.rs`); tree-sitter extraction
 # stays the fallback. `code-intel` and `full` include it.
@@ -318,6 +319,11 @@ sqlparser = { version = "0.62", default-features = false, features = [
   "recursive-protection",
 ], optional = true }
 ty_module_resolver = { version = "0.0.23", optional = true }
+# ~keep The semantic layer of ty (feature `code-intel-ty`), used only in `ty_engine.rs` and `ty_db.rs`. It moves with the
+# ~keep other ty and ruff crates as one set (see the salsa note above).
+ty_python_core = { version = "0.0.23", optional = true }
+ty_python_semantic = { version = "0.0.23", optional = true }
+ty_vendored = { version = "0.0.23", optional = true }
 # Verified Tesseract trained-data download for `models prefetch --ocr` (`src/models.rs`). The OCR
 # stack already carries ureq through xberg, so this adds only a direct edge under the same feature.
 ureq = { version = "3.5", default-features = false, features = ["rustls", "platform-verifier"], optional = true }
