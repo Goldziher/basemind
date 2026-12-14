@@ -199,7 +199,8 @@ this machine, and where its archive lives.
 
 Returns: one row per component the lock names for this machine, with its kind, version, state
 (installed, available, missing, corrupt, incompatible), root (cache or read-only store), size and
-contracts. Grammars and models appear as data rows pointing at `basemind lang` and `basemind models`.
+contracts. Grammars, models and the pinned Tesseract trained data (`tessdata-<lang>`) appear as data
+rows pointing at `basemind lang`, `basemind models` and `basemind models prefetch --ocr <lang>`.
 Never downloads.
 
 Example:
