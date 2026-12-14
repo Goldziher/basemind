@@ -79,7 +79,7 @@ fn a_rust_grouped_use_binds_each_name_to_its_item() {
 }
 
 #[test]
-fn a_rust_name_imported_through_a_re_export_stays_a_name_match() {
+fn a_rust_name_imported_through_a_re_export_binds_to_the_item_behind_it() {
     let (_dir, ws) = crate_with(&[
         ("src/lib.rs", "mod inner;\nmod facade;\nmod user;\n"),
         ("src/inner.rs", "pub fn thing() {}\n"),
@@ -89,8 +89,8 @@ fn a_rust_name_imported_through_a_re_export_stays_a_name_match() {
     let impact = symbol_impact(&ws, "thing");
     assert_eq!(
         callers(&impact),
-        [("src/user.rs".to_string(), 3, "name_only".to_string())],
-        "a `pub use` is no item of the facade, so the call is listed by name and not proven"
+        [("src/user.rs".to_string(), 3, "imported".to_string())],
+        "the join follows the facade's `pub use` to the item behind it"
     );
 }
 
