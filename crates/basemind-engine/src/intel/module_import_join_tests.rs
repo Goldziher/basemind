@@ -175,3 +175,131 @@ fn the_importer_is_never_its_own_target() {
     );
     assert!(edges.is_empty(), "{edges:?}");
 }
+
+/// What a file forwards: `(file, name asked, file behind, name there)`.
+type Forward = (String, String, String, String);
+
+fn forward(from: &str, asked: &str, to: &str, there: &str) -> Forward {
+    (from.into(), asked.into(), to.into(), there.into())
+}
+
+/// A corpus whose files forward names.
+struct Facades {
+    rows: Vec<Arc<DeclaringFile>>,
+    forwards: Vec<Forward>,
+}
+
+impl Lookup for Facades {
+    fn declaring(&mut self, path: &str) -> Arc<DeclaringFile> {
+        self.rows
+            .iter()
+            .find(|row| row.path == path)
+            .cloned()
+            .unwrap_or_else(|| file(path, &[]))
+    }
+
+    fn forwarded(&mut self, path: &str, name: &str) -> Vec<(String, String)> {
+        self.forwards
+            .iter()
+            .filter(|(from, asked, _, _)| from == path && asked == name)
+            .map(|(_, _, to, there)| (to.clone(), there.clone()))
+            .collect()
+    }
+}
+
+fn bind_through(facades: &mut Facades, target: &str) -> Vec<JoinedEdge> {
+    bind_following(
+        "src/c.rs",
+        &[import("ay", "crate::facade::ay", Some("ay"), 10)],
+        &[used(40, 10)],
+        &[resolved("crate::facade::ay", files(&[target]))],
+        facades,
+    )
+}
+
+#[test]
+fn an_import_through_a_re_export_binds_to_the_definition_behind_it() {
+    let mut facades = Facades {
+        rows: vec![file("src/facade.rs", &[]), file("src/a.rs", &[("ay", 21)])],
+        forwards: vec![forward("src/facade.rs", "ay", "src/a.rs", "ay")],
+    };
+    assert_eq!(
+        bind_through(&mut facades, "src/facade.rs"),
+        [edge(10, "src/a.rs", 21), edge(40, "src/a.rs", 21)]
+    );
+}
+
+#[test]
+fn a_re_export_under_another_name_binds_the_name_it_forwards() {
+    let mut facades = Facades {
+        rows: vec![file("src/a.rs", &[("original", 7), ("ay", 99)])],
+        forwards: vec![forward("src/facade.rs", "ay", "src/a.rs", "original")],
+    };
+    assert_eq!(
+        bind_through(&mut facades, "src/facade.rs"),
+        [edge(10, "src/a.rs", 7), edge(40, "src/a.rs", 7)]
+    );
+}
+
+#[test]
+fn a_chain_of_facades_binds_to_the_last_definition() {
+    let mut facades = Facades {
+        rows: vec![file("src/a.rs", &[("ay", 3)])],
+        forwards: vec![
+            forward("src/outer.rs", "ay", "src/inner.rs", "ay"),
+            forward("src/inner.rs", "ay", "src/a.rs", "ay"),
+        ],
+    };
+    assert_eq!(
+        bind_through(&mut facades, "src/outer.rs"),
+        [edge(10, "src/a.rs", 3), edge(40, "src/a.rs", 3)]
+    );
+}
+
+#[test]
+fn a_file_that_exports_the_name_is_not_asked_to_forward_it() {
+    let mut facades = Facades {
+        rows: vec![file("src/facade.rs", &[("ay", 1)]), file("src/a.rs", &[("ay", 21)])],
+        forwards: vec![forward("src/facade.rs", "ay", "src/a.rs", "ay")],
+    };
+    assert_eq!(
+        bind_through(&mut facades, "src/facade.rs"),
+        [edge(10, "src/facade.rs", 1), edge(40, "src/facade.rs", 1)]
+    );
+}
+
+#[test]
+fn a_cycle_of_re_exports_binds_nothing_and_ends() {
+    let mut facades = Facades {
+        rows: Vec::new(),
+        forwards: vec![
+            forward("src/one.rs", "ay", "src/two.rs", "ay"),
+            forward("src/two.rs", "ay", "src/one.rs", "ay"),
+        ],
+    };
+    assert!(bind_through(&mut facades, "src/one.rs").is_empty());
+}
+
+#[test]
+fn a_chain_longer_than_the_hop_limit_binds_nothing() {
+    let names: Vec<String> = (0..=MAX_REEXPORT_HOPS + 1).map(|n| format!("src/f{n}.rs")).collect();
+    let forwards: Vec<Forward> = names
+        .windows(2)
+        .map(|pair| forward(&pair[0], "ay", &pair[1], "ay"))
+        .collect();
+    let last = names.last().expect("last").as_str();
+    let mut facades = Facades {
+        rows: vec![file(last, &[("ay", 5)])],
+        forwards,
+    };
+    assert!(bind_through(&mut facades, "src/f0.rs").is_empty());
+}
+
+#[test]
+fn a_re_export_reaching_no_definition_binds_nothing() {
+    let mut facades = Facades {
+        rows: vec![file("src/a.rs", &[("other", 4)])],
+        forwards: vec![forward("src/facade.rs", "ay", "src/a.rs", "ay")],
+    };
+    assert!(bind_through(&mut facades, "src/facade.rs").is_empty());
+}

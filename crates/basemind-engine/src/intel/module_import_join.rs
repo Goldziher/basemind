@@ -9,13 +9,15 @@
 //! definition of the import binding and of every use of it.
 //!
 //! [`bind`] is a pure function of the facts; [`ExportCache`] reads the exports of a target file from
-//! the store once per stitch. A target file that exports no name of that import (a `pub use`
-//! re-export, an enum variant, a module declared in a file of its own) binds nothing, and the use
-//! stays unbound for the caller to grade by name.
+//! the store once per stitch. A target file that exports no name of that import is asked where it
+//! forwards the name ([`Lookup::forwarded`]: a Rust `pub use` re-export or glob), and the join
+//! follows the chain to the definition. A name no file in the chain exports (an enum variant, a
+//! module declared in a file of its own) binds nothing, and the use stays unbound for the caller to
+//! grade by name.
 
 use std::sync::Arc;
 
-use ahash::AHashMap;
+use ahash::{AHashMap, AHashSet};
 
 use crate::index::keys::EdgeKinds;
 use crate::intel::model::{FileResolvedRefs, ImportEdge, ResolvedEdge};
@@ -71,6 +73,46 @@ impl ExportCache {
     }
 }
 
+/// Where the join looks a file up: what it exports and, when the name is no export, what it forwards.
+pub(crate) trait Lookup {
+    /// The exports of `path`.
+    fn declaring(&mut self, path: &str) -> Arc<DeclaringFile>;
+
+    /// The `(file, name)` pairs `path` forwards a name `name` it does not export to: the target of
+    /// a re-export (`pub use a::name`, `pub use a::other as name`) or of a glob re-export
+    /// (`pub use a::*`). A language without re-exports forwards nothing.
+    fn forwarded(&mut self, _path: &str, _name: &str) -> Vec<(String, String)> {
+        Vec::new()
+    }
+}
+
+/// A [`Lookup`] over a function: a language that follows no re-export.
+struct Exports<'a>(&'a mut dyn FnMut(&str) -> Arc<DeclaringFile>);
+
+impl Lookup for Exports<'_> {
+    fn declaring(&mut self, path: &str) -> Arc<DeclaringFile> {
+        (self.0)(path)
+    }
+}
+
+/// How many re-exports a name is followed through before the join gives up.
+const MAX_REEXPORT_HOPS: usize = 8;
+
+/// The files `resolved` maps the import of `specifier` to.
+pub(crate) fn files_of_import<'a>(
+    resolved: &'a [ModuleImport],
+    specifier: &'a str,
+) -> impl Iterator<Item = &'a String> + 'a {
+    resolved
+        .iter()
+        .filter(move |target| target.kind == EdgeKinds::IMPORT && target.specifier == specifier)
+        .filter_map(|target| match &target.target {
+            ModuleTarget::Files(files) => Some(files),
+            _ => None,
+        })
+        .flatten()
+}
+
 /// The edges binding each import of `importer` that `resolved` maps to files to the export of its
 /// imported name there: one edge from the import binding and one from every use of it (`uses`, the
 /// importer's edges to its own import bindings). A glob, an import that binds no name and an import
@@ -82,28 +124,28 @@ pub(crate) fn bind(
     resolved: &[ModuleImport],
     files_of: &mut dyn FnMut(&str) -> Arc<DeclaringFile>,
 ) -> Vec<JoinedEdge> {
+    bind_following(importer, imports, uses, resolved, &mut Exports(files_of))
+}
+
+/// [`bind`] over a [`Lookup`]: a target file that does not export the imported name hands the name
+/// on to the files it re-exports it from, up to [`MAX_REEXPORT_HOPS`] hops, so an import through a
+/// facade binds to the definition behind it.
+pub(crate) fn bind_following(
+    importer: &str,
+    imports: &[ImportEdge],
+    uses: &[ResolvedEdge],
+    resolved: &[ModuleImport],
+    lookup: &mut dyn Lookup,
+) -> Vec<JoinedEdge> {
     let mut edges = Vec::new();
     for import in imports.iter().filter(|import| !import.module_only) {
         let Some(name) = import.imported.as_deref() else {
             continue;
         };
         let mut definitions: Vec<(String, u32)> = Vec::new();
-        for target in resolved
-            .iter()
-            .filter(|target| target.kind == EdgeKinds::IMPORT && target.specifier == import.specifier)
-        {
-            let ModuleTarget::Files(files) = &target.target else {
-                continue;
-            };
-            for file in files.iter().filter(|file| file.as_str() != importer) {
-                let file = files_of(file);
-                definitions.extend(
-                    file.exports
-                        .iter()
-                        .filter(|export| export.name == name)
-                        .map(|export| (file.path.clone(), export.name_start)),
-                );
-            }
+        for file in files_of_import(resolved, &import.specifier).filter(|file| file.as_str() != importer) {
+            let mut seen = AHashSet::new();
+            definitions_of(lookup, file, name, MAX_REEXPORT_HOPS, &mut seen, &mut definitions);
         }
         let use_starts = std::iter::once(import.local_start).chain(
             uses.iter()
@@ -121,6 +163,36 @@ pub(crate) fn bind(
     edges.sort_unstable();
     edges.dedup();
     edges
+}
+
+/// The definitions of `name` in `file`: its export of that name, else those of the files it
+/// forwards the name to. `seen` breaks a cycle of re-exports.
+fn definitions_of(
+    lookup: &mut dyn Lookup,
+    file: &str,
+    name: &str,
+    hops: usize,
+    seen: &mut AHashSet<(String, String)>,
+    out: &mut Vec<(String, u32)>,
+) {
+    if !seen.insert((file.to_string(), name.to_string())) {
+        return;
+    }
+    let declaring = lookup.declaring(file);
+    let before = out.len();
+    out.extend(
+        declaring
+            .exports
+            .iter()
+            .filter(|export| export.name == name)
+            .map(|export| (declaring.path.clone(), export.name_start)),
+    );
+    if out.len() > before || hops == 0 {
+        return;
+    }
+    for (next_file, next_name) in lookup.forwarded(file, name) {
+        definitions_of(lookup, &next_file, &next_name, hops - 1, seen, out);
+    }
 }
 
 #[cfg(test)]

@@ -105,12 +105,12 @@ enum ImportBindings {
     Join,
 }
 
-/// The policy of `language`. C#, Scala and Swift record no import bindings yet, so for them the drop
+/// The policy of `language`. Scala and Swift record no import bindings yet, so for them the drop
 /// removes nothing.
 fn import_binding_policy(language: &str) -> ImportBindings {
     match language {
-        "rust" | "kotlin" => ImportBindings::Join,
-        "csharp" | "scala" | "swift" => ImportBindings::Drop,
+        "rust" | "kotlin" | "csharp" => ImportBindings::Join,
+        "scala" | "swift" => ImportBindings::Drop,
         _ => ImportBindings::Keep,
     }
 }

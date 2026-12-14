@@ -22,23 +22,26 @@
 //!   is no edge and is not counted. Without a `Cargo.toml` such a path is external.
 //!
 //! Inline modules (`mod tests { … }`) are scopes inside one file: `use super::*` in one resolves to
-//! the file itself, which is not an edge. `pub use` re-exports are not followed: an importer gets an
-//! edge to the module it names, the first hop.
+//! the file itself, which is not an edge. `pub use` re-exports are not followed as file edges: an
+//! importer gets an edge to the module it names, the first hop.
 //!
 //! The name a `use` binds is joined to the item of that name in the module file its path reaches
 //! ([`RustModules::join`]), so a call of an imported function is proven to bind to its definition.
+//! A module file that only re-exports the name (`pub use crate::a::ay;`, `pub use crate::a::*;`) hands
+//! the join on to the file behind it, through as many facades as the chain holds.
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use ahash::{AHashMap, AHashSet};
 
 use crate::extract::{Import, Symbol, SymbolKind};
 use crate::index::keys::EdgeKinds;
-use crate::intel::model::FileResolvedRefs;
-use crate::intel::module_import_join::ExportCache;
+use crate::intel::model::{FileResolvedRefs, ImportEdge};
+use crate::intel::module_import_join::{ExportCache, Lookup, bind_following, files_of_import};
 use crate::intel::module_resolver::{ModuleImport, ModuleTarget, Probe, join, parent_dir, strip_dir};
 use crate::intel::module_rust_crates::{CrateRef, Manifest, classify_crate, lib_root, normalize, parse_manifest};
-use crate::intel::module_terraform::directory_join::Join;
+use crate::intel::module_terraform::directory_join::{DeclaringFile, Join};
 use crate::intel::resolver_io::{self, Coverage};
 use crate::store::Store;
 
@@ -143,6 +146,63 @@ pub struct RustModules {
     exports: ExportCache,
 }
 
+/// The lookups of the import join over the files of a store, with the re-exports of a Rust file
+/// followed. Every file read is a probe of the importer.
+struct Chain<'a, 'p> {
+    modules: &'a mut RustModules,
+    store: &'a Store,
+    probe: &'a mut Probe<'p>,
+}
+
+impl Lookup for Chain<'_, '_> {
+    fn declaring(&mut self, path: &str) -> Arc<DeclaringFile> {
+        self.modules.exports.declaring(self.store, self.probe, path)
+    }
+
+    /// The files behind the imports of `path` that bring `name` in: the `use` that binds it (an
+    /// alias gives the name of the original) and every glob `use`, which may bring any name in.
+    /// Visibility is not read: an importer outside the module cannot name a private `use`, so the
+    /// extra hop only ever follows code that compiles.
+    fn forwarded(&mut self, path: &str, name: &str) -> Vec<(String, String)> {
+        let Some(entry) = self.store.lookup(path) else {
+            return Vec::new();
+        };
+        let hash_hex = entry.hash_hex.clone();
+        let Some(refs) = self.store.read_resolved_by_hex(&hash_hex).ok().flatten() else {
+            return Vec::new();
+        };
+        let reached: Vec<(&ImportEdge, &str)> = refs
+            .imports
+            .iter()
+            .filter_map(|import| reexported_name(import, name).map(|forwarded| (import, forwarded)))
+            .collect();
+        if reached.is_empty() {
+            return Vec::new();
+        }
+        let Some(l1) = self.store.read_l1_by_hex(&hash_hex).ok().flatten() else {
+            return Vec::new();
+        };
+        let resolved = self.modules.resolve(self.probe, path, &hash_hex, &l1.symbols, &l1.imports);
+        reached
+            .into_iter()
+            .flat_map(|(import, forwarded)| {
+                files_of_import(&resolved, &import.specifier)
+                    .filter(|file| file.as_str() != path)
+                    .map(move |file| (file.clone(), forwarded.to_string()))
+            })
+            .collect()
+    }
+}
+
+/// The name `import` forwards when a file is asked for `wanted`: the imported name of the `use` that
+/// binds `wanted`, or `wanted` itself through a glob `use`.
+fn reexported_name<'i>(import: &'i ImportEdge, wanted: &'i str) -> Option<&'i str> {
+    if import.module_only {
+        return (import.imported.is_none() && import.local.is_empty()).then_some(wanted);
+    }
+    (import.local == wanted).then_some(import.imported.as_deref()).flatten()
+}
+
 /// The package an importer belongs to: its manifest's directory and parse.
 type Package = (String, Rc<Manifest>);
 
@@ -156,8 +216,8 @@ struct Bound<'a> {
 impl RustModules {
     /// Bind the names the `use` declarations of `importer` (`refs`) bring in, and the uses of them, to
     /// the items of the module files `resolved` (what [`Self::resolve`] returned) maps them to. A
-    /// `pub use` re-export is no item of the file that spells it, so a name imported through one stays
-    /// unbound.
+    /// `pub use` re-export is no item of the file that spells it, so the join follows it to the file
+    /// it re-exports from.
     pub(crate) fn join(
         &mut self,
         store: &Store,
@@ -166,7 +226,13 @@ impl RustModules {
         resolved: &[ModuleImport],
         refs: &FileResolvedRefs,
     ) -> Join {
-        self.exports.join(store, probe, importer, resolved, refs)
+        let mut chain = Chain {
+            modules: self,
+            store,
+            probe,
+        };
+        let edges = bind_following(importer, &refs.imports, &refs.import_bound, resolved, &mut chain);
+        Join { edges, probed: false }
     }
 
     /// Resolve one importer whose outline (`symbols`, `imports`) was extracted from the content

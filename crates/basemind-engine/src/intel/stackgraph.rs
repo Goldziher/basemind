@@ -813,6 +813,12 @@ const KOTLIN_IMPORTS: &str = "\
 (import_header (identifier (simple_identifier) @local @imported .) @module .)\n\
 (import_header (identifier (simple_identifier) @imported .) @module (import_alias (type_identifier) @local))";
 
+/// A C# `using` binds a name only as an alias (`using Foo = A.B.Foo;`): the alias, anchored where the
+/// rules define it, imports the last segment of the path after it. A `using` of a namespace binds none.
+const CSHARP_IMPORTS: &str = "\
+(using_directive name: (identifier) @local . (qualified_name name: (identifier) @imported) @module)\n\
+(using_directive name: (identifier) @local . (identifier) @imported @module)";
+
 fn build_import_query(lang: LangId) -> Option<Arc<tree_sitter::Query>> {
     let src = match lang {
         "python" => {
@@ -825,6 +831,7 @@ fn build_import_query(lang: LangId) -> Option<Arc<tree_sitter::Query>> {
         "java" => "(import_declaration (scoped_identifier name: (identifier) @local @imported) @module)",
         "c" | "cpp" => "(preproc_include path: (string_literal (string_content) @module))",
         "kotlin" => KOTLIN_IMPORTS,
+        "csharp" => CSHARP_IMPORTS,
         _ => return None,
     };
     let ts_language = crate::lang::language(lang).ok()?;

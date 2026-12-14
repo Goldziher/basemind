@@ -25,7 +25,7 @@
 //! - [`crate::intel::module_java`]: `import` names, wildcards and the importer's package to `.java` files.
 //! - [`crate::intel::module_namespaces`]: C#, Kotlin and Scala imports to the files declaring the
 //!   namespace or package, over an index of every file's L1 `namespace` / `package` row; a Kotlin
-//!   import's name is joined to the declaration of that name in those files
+//!   import's name and a C# `using` alias are joined to the declaration of that name in those files
 //!   ([`crate::intel::module_import_join`]).
 //! - [`crate::intel::module_php`]: PHP `use` to the file the class lives in, by PSR-4 roots from
 //!   `composer.json` or the same namespace index.
@@ -201,7 +201,7 @@ impl ModuleResolver {
             "hcl" | "terraform" => Some(Self::Terraform(TerraformModules::default())),
             "bash" => Some(Self::Shell(ShellSources::default())),
             "java" => Some(Self::Java(JavaPackages::default())),
-            "csharp" => Some(Self::CSharp(CSharpNamespaces)),
+            "csharp" => Some(Self::CSharp(CSharpNamespaces::default())),
             "kotlin" => Some(Self::Kotlin(KotlinNamespaces::default())),
             "scala" => Some(Self::Scala(ScalaNamespaces)),
             "php" => Some(Self::Php(PhpNamespaces::default())),
@@ -274,6 +274,9 @@ impl ModuleResolver {
                 resolver.join(store, probe, importer, imports, &refs)
             }),
             Self::Kotlin(resolver) => refs().map_or_else(Join::default, |refs| {
+                resolver.join(store, probe, importer, imports, &refs)
+            }),
+            Self::CSharp(resolver) => refs().map_or_else(Join::default, |refs| {
                 resolver.join(store, probe, importer, imports, &refs)
             }),
             Self::Terraform(resolver) => {
