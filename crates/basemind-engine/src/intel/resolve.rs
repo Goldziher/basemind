@@ -80,27 +80,53 @@ pub(crate) fn resolve_file_with(
     proto: ProtoResolver,
 ) -> FileResolvedRefs {
     let mut refs = resolve_with_engine(lang, path, source, precise, proto);
-    if binds_within_one_file(lang) {
-        drop_import_bound_edges(&mut refs);
+    match import_binding_policy(lang) {
+        ImportBindings::Keep => {}
+        ImportBindings::Drop => {
+            take_import_bound_edges(&mut refs);
+        }
+        ImportBindings::Join => refs.import_bound = take_import_bound_edges(&mut refs),
     }
     refs
 }
 
-/// Whether no stitch joins `language`'s imports to the definitions they name: its module resolver
-/// links files, not symbols, so a use bound to an import binding stays at the `use` line.
-fn binds_within_one_file(language: &str) -> bool {
-    matches!(language, "rust" | "csharp" | "kotlin" | "scala" | "ruby" | "swift")
+/// What becomes of the edges from a use to one of the file's own import bindings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ImportBindings {
+    /// They stay in `intra`: the binding stitch redirects them to the imported definition
+    /// (JavaScript, TypeScript, Python, Java, PHP, Ruby, Starlark).
+    Keep,
+    /// They are dropped: no stitch redirects them, so they would read as a definition in the
+    /// importing file and a caller or callee would grade as proven to bind there.
+    Drop,
+    /// They move to `import_bound`, where the import join ([`crate::intel::module_import_join`])
+    /// redirects each to the imported definition. An import the join cannot resolve leaves its uses
+    /// unbound, which grade by name.
+    Join,
 }
 
-/// Remove the edges that bind a use to one of the file's own import bindings. With no cross-file
-/// stitch to redirect them they would read as a definition in the importing file, so the use stays
-/// unbound and a caller or callee grades by name instead of as proven to bind there.
-fn drop_import_bound_edges(refs: &mut FileResolvedRefs) {
+/// The policy of `language`. C#, Scala and Swift record no import bindings yet, so for them the drop
+/// removes nothing.
+fn import_binding_policy(language: &str) -> ImportBindings {
+    match language {
+        "rust" | "kotlin" => ImportBindings::Join,
+        "csharp" | "scala" | "swift" => ImportBindings::Drop,
+        _ => ImportBindings::Keep,
+    }
+}
+
+/// Remove the edges that bind a use to one of the file's own import bindings from `intra` and return
+/// them.
+fn take_import_bound_edges(refs: &mut FileResolvedRefs) -> Vec<ResolvedEdge> {
     if refs.imports.is_empty() {
-        return;
+        return Vec::new();
     }
     let import_starts: ahash::AHashSet<u32> = refs.imports.iter().map(|import| import.local_start).collect();
-    refs.intra.retain(|edge| !import_starts.contains(&edge.def_start));
+    let (bound, free): (Vec<ResolvedEdge>, Vec<ResolvedEdge>) = std::mem::take(&mut refs.intra)
+        .into_iter()
+        .partition(|edge| import_starts.contains(&edge.def_start));
+    refs.intra = free;
+    bound
 }
 
 fn resolve_with_engine(

@@ -1,0 +1,152 @@
+//! The cross-file bindings of Rust, Kotlin and Go, read back from a scanned index: the definition a
+//! use resolves to, and how it follows an edit of the file that declares it.
+
+use crate::config::ConfigV1;
+use crate::index::view::IndexView;
+use crate::path::RelPath;
+use crate::scanner::{EmbedMode, ScanSource, scan};
+use crate::store::{Store, VIEW_WORKING};
+
+fn write(root: &std::path::Path, rel: &str, text: &str) {
+    let path = root.join(rel);
+    std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+    std::fs::write(path, text).expect("write");
+}
+
+fn scan_repo(root: &std::path::Path, store: &mut Store) {
+    let mut config = ConfigV1::with_defaults();
+    config.code_intel.precise_resolution = true;
+    scan(
+        root,
+        store,
+        &config,
+        ScanSource::WorkingTree,
+        EmbedMode::Inline,
+        crate::scan_retrieval::Retrieval::none(),
+    )
+    .expect("scan");
+}
+
+fn scanned(files: &[(&str, &str)]) -> (tempfile::TempDir, Store) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    for (rel, text) in files {
+        write(dir.path(), rel, text);
+    }
+    let mut store = Store::open(dir.path(), VIEW_WORKING).expect("open store");
+    scan_repo(dir.path(), &mut store);
+    (dir, store)
+}
+
+/// The byte of the first `needle` in `text` at or after the first `anchor`.
+fn offset(text: &str, anchor: &str, needle: &str) -> u32 {
+    let at = text.find(anchor).expect("anchor");
+    (at + text[at..].find(needle).expect("needle")) as u32
+}
+
+fn definition(store: &Store, use_rel: &str, use_start: u32) -> Option<(String, u32)> {
+    let db = store.index_db.clone().expect("index");
+    db.view()
+        .definition_of(&RelPath::from(use_rel), use_start)
+        .map(|(def, at)| (def.to_string(), at))
+}
+
+const CARGO: &str = "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\n";
+const LIB: &str = "mod a;\nmod c;\n";
+const A: &str = "pub fn ay() {}\n";
+const A_MOVED: &str = "\n\npub fn ay() {}\n";
+const C: &str = "use crate::a::ay;\npub fn sea() {\n    ay();\n}\n";
+
+#[test]
+fn a_rust_use_binds_to_its_item_and_follows_an_edit_of_the_file_that_declares_it() {
+    let (dir, mut store) = scanned(&[
+        ("Cargo.toml", CARGO),
+        ("src/lib.rs", LIB),
+        ("src/a.rs", A),
+        ("src/c.rs", C),
+    ]);
+    let item = ("src/a.rs".to_string(), offset(A, "fn ay", "ay"));
+    assert_eq!(
+        definition(&store, "src/c.rs", offset(C, "    ay();", "ay")),
+        Some(item.clone()),
+        "the call"
+    );
+    assert_eq!(
+        definition(&store, "src/c.rs", offset(C, "crate::a::ay", "ay")),
+        Some(item),
+        "the name the `use` binds"
+    );
+
+    write(dir.path(), "src/a.rs", "pub fn other() {}\n");
+    scan_repo(dir.path(), &mut store);
+    assert_eq!(
+        definition(&store, "src/c.rs", offset(C, "    ay();", "ay")),
+        None,
+        "`a.rs` no longer declares `ay`, and the unchanged importer is re-stitched"
+    );
+
+    write(dir.path(), "src/a.rs", A_MOVED);
+    scan_repo(dir.path(), &mut store);
+    assert_eq!(
+        definition(&store, "src/c.rs", offset(C, "    ay();", "ay")),
+        Some(("src/a.rs".to_string(), offset(A_MOVED, "fn ay", "ay"))),
+        "the declaration moved"
+    );
+}
+
+const UTIL: &str = "package com.acme\n\nfun helper() {}\n";
+const APP: &str = "package com.app\n\nimport com.acme.helper\n\nfun run() {\n    helper()\n}\n";
+
+#[test]
+fn a_kotlin_use_binds_to_the_declaration_of_its_import() {
+    let (_dir, store) = scanned(&[("src/acme/Util.kt", UTIL), ("src/app/App.kt", APP)]);
+    assert_eq!(
+        definition(&store, "src/app/App.kt", offset(APP, "    helper()", "helper")),
+        Some(("src/acme/Util.kt".to_string(), offset(UTIL, "fun helper", "helper")))
+    );
+}
+
+const GO_MOD: &str = "module example.com/m\n\ngo 1.22\n";
+const RUN: &str = "package svc\n\nfunc Run() {\n\thelper()\n}\n";
+const HELPER: &str = "package svc\n\nfunc helper() {}\n";
+const MAIN: &str = "package main\n\nimport \"example.com/m/svc\"\n\nfunc main() {\n\tsvc.Run()\n}\n";
+
+#[test]
+fn a_go_name_binds_across_the_files_of_its_package_and_through_its_import() {
+    let (dir, mut store) = scanned(&[
+        ("go.mod", GO_MOD),
+        ("svc/run.go", RUN),
+        ("svc/helper.go", HELPER),
+        ("app/main.go", MAIN),
+    ]);
+    let helper_use = offset(RUN, "\thelper()", "helper");
+    assert_eq!(
+        definition(&store, "svc/run.go", helper_use),
+        Some(("svc/helper.go".to_string(), offset(HELPER, "func helper", "helper")))
+    );
+    assert_eq!(
+        definition(&store, "app/main.go", offset(MAIN, "svc.Run()", "Run")),
+        Some(("svc/run.go".to_string(), offset(RUN, "func Run", "Run")))
+    );
+
+    std::fs::remove_file(dir.path().join("svc/helper.go")).expect("remove sibling");
+    scan_repo(dir.path(), &mut store);
+    assert_eq!(definition(&store, "svc/run.go", helper_use), None);
+}
+
+const NEW_A: &str = "package a\n\nfunc New() {}\n";
+const NEW_B: &str = "package b\n\nfunc New() {}\n";
+const BOTH: &str = "package main\n\nimport \"example.com/m/b\"\n\nfunc main() {\n\tb.New()\n}\n";
+
+#[test]
+fn a_go_qualified_call_binds_to_the_imported_package_and_not_to_another_of_the_same_name() {
+    let (_dir, store) = scanned(&[
+        ("go.mod", GO_MOD),
+        ("a/a.go", NEW_A),
+        ("b/b.go", NEW_B),
+        ("app/main.go", BOTH),
+    ]);
+    assert_eq!(
+        definition(&store, "app/main.go", offset(BOTH, "b.New()", "New")),
+        Some(("b/b.go".to_string(), offset(NEW_B, "func New", "New")))
+    );
+}

@@ -11,7 +11,8 @@
 //! probes, exactly as it does for JS/TS.
 //!
 //! - [`crate::intel::module_rust`]: `mod` declarations and `crate::` / `self::` / `super::` paths
-//!   to module files.
+//!   to module files, and the names a `use` brings in to the items of those files
+//!   ([`crate::intel::module_import_join`]), written as cross-file edges.
 //! - [`crate::intel::module_go`]: import paths under the `go.mod` module to the package's files, and
 //!   the names a file left unbound to the declarations of its package and of the packages it imports
 //!   ([`crate::intel::module_go::package_join`]), written as cross-file edges.
@@ -23,7 +24,9 @@
 //! - [`crate::intel::module_shell`]: `source ./lib.sh` to the script.
 //! - [`crate::intel::module_java`]: `import` names, wildcards and the importer's package to `.java` files.
 //! - [`crate::intel::module_namespaces`]: C#, Kotlin and Scala imports to the files declaring the
-//!   namespace or package, over an index of every file's L1 `namespace` / `package` row.
+//!   namespace or package, over an index of every file's L1 `namespace` / `package` row; a Kotlin
+//!   import's name is joined to the declaration of that name in those files
+//!   ([`crate::intel::module_import_join`]).
 //! - [`crate::intel::module_php`]: PHP `use` to the file the class lives in, by PSR-4 roots from
 //!   `composer.json` or the same namespace index.
 //! - [`crate::intel::module_ruby`]: `require_relative` beside the importer and `require` under the
@@ -199,7 +202,7 @@ impl ModuleResolver {
             "bash" => Some(Self::Shell(ShellSources::default())),
             "java" => Some(Self::Java(JavaPackages::default())),
             "csharp" => Some(Self::CSharp(CSharpNamespaces)),
-            "kotlin" => Some(Self::Kotlin(KotlinNamespaces)),
+            "kotlin" => Some(Self::Kotlin(KotlinNamespaces::default())),
             "scala" => Some(Self::Scala(ScalaNamespaces)),
             "php" => Some(Self::Php(PhpNamespaces::default())),
             "ruby" => Some(Self::Ruby(RubyRequires)),
@@ -263,9 +266,16 @@ impl ModuleResolver {
         intel: &CodeIntelConfig,
         importer: &str,
         content_hash: &str,
+        imports: &[ModuleImport],
     ) -> Join {
         let refs = || store.read_resolved_by_hex(content_hash).ok().flatten();
         match self {
+            Self::Rust(resolver) => refs().map_or_else(Join::default, |refs| {
+                resolver.join(store, probe, importer, imports, &refs)
+            }),
+            Self::Kotlin(resolver) => refs().map_or_else(Join::default, |refs| {
+                resolver.join(store, probe, importer, imports, &refs)
+            }),
             Self::Terraform(resolver) => {
                 refs().map_or_else(Join::default, |refs| resolver.join(store, probe, importer, &refs))
             }
@@ -492,6 +502,7 @@ fn resolve_importer<'a>(
         intel,
         importer,
         &entry.hash_hex,
+        &imports,
     );
     (!imports.is_empty() || join.probed).then_some((importer, imports, probes, join.edges))
 }

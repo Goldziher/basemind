@@ -133,7 +133,9 @@ pub use crate::extract::SCHEMA_VER;
 ///   nesting, class, module and constant definitions are exports keyed by their fully qualified
 ///   name, and calls to methods of the same class or its mixins bind to them; the blob records
 ///   [`ResolveEngine::Prism`].
-pub const RESOLVE_EPOCH: u16 = 48;
+/// - 49: Rust and Kotlin files keep the edges from a use to its own import binding apart from `intra`, in
+///   `import_bound`, for the import join that redirects them to the imported definition.
+pub const RESOLVE_EPOCH: u16 = 49;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -382,6 +384,11 @@ pub struct FileResolvedRefs {
     /// Intra-file resolved reference edges (use span → in-file definition span).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub intra: Vec<ResolvedEdge>,
+    /// Edges from a use to one of this file's own import bindings, for the languages whose import
+    /// join redirects them across files (Rust, Kotlin). They stay out of `intra`, where an edge to a
+    /// binding no join redirects would read as a definition in the importing file.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub import_bound: Vec<ResolvedEdge>,
     /// Import bindings this file introduces (cross-file join source side).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub imports: Vec<ImportEdge>,
@@ -424,6 +431,7 @@ impl FileResolvedRefs {
             engine: None,
             degraded_reason: None,
             intra: Vec::new(),
+            import_bound: Vec::new(),
             imports: Vec::new(),
             exports: Vec::new(),
             reexports: Vec::new(),
@@ -436,6 +444,7 @@ impl FileResolvedRefs {
     /// entries for it.
     pub fn is_empty(&self) -> bool {
         self.intra.is_empty()
+            && self.import_bound.is_empty()
             && self.imports.is_empty()
             && self.exports.is_empty()
             && self.reexports.is_empty()

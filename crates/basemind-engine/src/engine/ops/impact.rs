@@ -379,3 +379,7 @@ fn answer(graph: &ImportGraph, targets: Targets, limits: WalkLimits, tiers: Tier
 #[cfg(test)]
 #[path = "impact_tests.rs"]
 mod tests;
+
+#[cfg(all(test, any(feature = "code-intel-js", feature = "code-intel-stack")))]
+#[path = "impact_import_join_tests.rs"]
+mod import_join_tests;
