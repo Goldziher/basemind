@@ -40,6 +40,7 @@ use crate::engine::types::memory::{
     MemoryPutParams, MemorySearchHit, MemorySearchParams, MemorySearchResponse, Visibility,
 };
 use crate::engine::{EngineError, Workspace};
+#[cfg(feature = "intelligence")]
 use crate::lance::LanceStore;
 use crate::lance_rows::{MemoryHit, MemoryRow, MemoryStamps};
 
@@ -123,11 +124,13 @@ pub(crate) fn rows_owed(group_id: &GroupId, table: &str) -> u64 {
 }
 
 /// [`rows_owed`] of the table this process searches.
+#[cfg(feature = "intelligence")]
 pub(crate) fn rows_owed_here(ws: &Workspace) -> u64 {
     rows_owed(&ws.identity.group, &table_name(ws).unwrap_or_default())
 }
 
 /// The directory name of the table this process's embedder writes, or `None` without an embedder.
+#[cfg(feature = "intelligence")]
 fn table_name(ws: &Workspace) -> Option<String> {
     let embedder = ws.shared_embedder().ok()?;
     let dir = memory_lance_dir(&ws.identity.group, embedder.model(), embedder.dim());
@@ -149,6 +152,7 @@ pub(crate) fn owe_rows(group: &GroupId) {
 /// directories nor their `memory-rows-owed.<table>` stamps are ever collected. A process that dies
 /// between writing the row and these stamps leaves the other presets' searches to find the note
 /// when their level lapses, after at most [`LEVEL_TTL_MAX`].
+#[cfg(feature = "intelligence")]
 pub(crate) fn owe_rows_elsewhere(ws: &Workspace) {
     let Some(own) = table_name(ws) else {
         return;
@@ -167,13 +171,17 @@ pub(crate) fn owe_rows_elsewhere(ws: &Workspace) {
     }
 }
 
+/// Without the in-core store there is no local table to stamp, so no other process is told.
+#[cfg(not(feature = "intelligence"))]
+pub(crate) fn owe_rows_elsewhere(_ws: &Workspace) {}
+
 /// Rewrite the rows-owed stamp at `path` with a value no earlier write of it held. Written aside
 /// and renamed into place: a reader between a truncate and a write would read no stamp, which
 /// equals a mark taken before any stamp existed, and trust a level that a save has broken.
 fn write_owed_stamp(path: &Path) {
     static SAVES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let save = SAVES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let stamp = format!("{} {} {save}", crate::lance::now_micros(), std::process::id());
+    let stamp = format!("{} {} {save}", crate::lance_rows::now_micros(), std::process::id());
     let name = path
         .file_name()
         .and_then(|name| name.to_str())
@@ -216,11 +224,13 @@ pub(crate) fn not_level(ws: &Workspace, vis_byte: u8, owner: &str) {
 /// model names to one string (`a/b` and `a-b`), so the name ends in a hash of the model's own
 /// name: two models never share a directory and wipe each other's rows in turn. No garbage
 /// collector lists the group directory.
+#[cfg(feature = "intelligence")]
 pub(crate) fn memory_lance_dir(group: &GroupId, model: &str, dim: u16) -> PathBuf {
     crate::lance::store_dir(&DataRoot::current().memory_vectors_dir_of(group), model, dim)
 }
 
 /// Open the repo group's memory vector store for the configured embedder.
+#[cfg(feature = "intelligence")]
 pub(crate) fn memory_lance_store(ws: &Workspace) -> Result<Arc<LanceStore>, crate::engine::lance_cell::Unavailable> {
     ws.memory_lance.get_or_open(|| {
         let embedder = ws.shared_embedder().map_err(|e| format!("embedder init: {e}"))?;
@@ -234,6 +244,7 @@ pub(crate) fn memory_lance_store(ws: &Workspace) -> Result<Arc<LanceStore>, crat
 
 /// The store, when a row could be in it: already open in this process, or present on disk. A
 /// store that was never created holds no row and is not created to find that out.
+#[cfg(feature = "intelligence")]
 fn memory_lance_store_if_any(ws: &Workspace) -> Option<Arc<LanceStore>> {
     if let Some(lance) = ws.memory_lance.get() {
         return Some(Arc::clone(lance));
@@ -252,6 +263,7 @@ fn memory_lance_store_if_any(ws: &Workspace) -> Option<Arc<LanceStore>> {
 }
 
 /// Run `work` against the store, naming the store call `what` in its error.
+#[cfg(feature = "intelligence")]
 fn on_store<T>(
     lance: &LanceStore,
     what: &'static str,
@@ -271,20 +283,29 @@ pub(crate) fn embed_note(
 ) -> Result<(), String> {
     let embedding = ws.embed_passage(&params.value).map_err(|error| error.to_string())?;
     if !ws.uses_local_backend() {
+        let _ = created_at;
         return super::vectors_backend::backend_upsert_note(ws, params, owner, tags, updated_at, embedding);
     }
-    let lance = memory_lance_store(ws).map_err(|error| error.to_string())?;
-    let row = MemoryRow {
-        scope: ws.scope.clone(),
-        key: params.key.clone(),
-        tags,
-        visibility: lance_visibility(params.visibility).to_string(),
-        agent_id: owner.to_string(),
-        embedding,
-        created_at,
-        updated_at,
-    };
-    on_store(&lance, "upsert_memory", move |lance| lance.upsert_memory(row)).map_err(|error| error.to_string())
+    #[cfg(not(feature = "intelligence"))]
+    {
+        let _ = (params, owner, tags, created_at);
+        Err("this build has no local memory vector store".to_string())
+    }
+    #[cfg(feature = "intelligence")]
+    {
+        let lance = memory_lance_store(ws).map_err(|error| error.to_string())?;
+        let row = MemoryRow {
+            scope: ws.scope.clone(),
+            key: params.key.clone(),
+            tags,
+            visibility: lance_visibility(params.visibility).to_string(),
+            agent_id: owner.to_string(),
+            embedding,
+            created_at,
+            updated_at,
+        };
+        on_store(&lance, "upsert_memory", move |lance| lance.upsert_memory(row)).map_err(|error| error.to_string())
+    }
 }
 
 /// Best-effort removal of one note's vector row from the configured model's store. The fjall
@@ -297,15 +318,22 @@ pub(crate) fn delete_vector_row(ws: &Workspace, visibility: Visibility, owner: &
         }
         return;
     }
-    let Some(lance) = memory_lance_store_if_any(ws) else {
-        return;
-    };
-    let visibility = lance_visibility(visibility);
-    let deleted = on_store(&lance, "delete_memory", |lance| {
-        lance.delete_memory(&ws.scope, visibility, owner, key)
-    });
-    if let Err(error) = deleted {
-        tracing::warn!(%key, %error, "the note's vector row was not removed");
+    #[cfg(not(feature = "intelligence"))]
+    {
+        let _ = (ws, visibility, owner, key);
+    }
+    #[cfg(feature = "intelligence")]
+    {
+        let Some(lance) = memory_lance_store_if_any(ws) else {
+            return;
+        };
+        let visibility = lance_visibility(visibility);
+        let deleted = on_store(&lance, "delete_memory", |lance| {
+            lance.delete_memory(&ws.scope, visibility, owner, key)
+        });
+        if let Err(error) = deleted {
+            tracing::warn!(%key, %error, "the note's vector row was not removed");
+        }
     }
 }
 
@@ -322,6 +350,7 @@ pub struct PurgeOutcome {
 /// after ([`LanceStore::purge_memory`]): a store of a preset no longer configured still holds the
 /// rows embedded under it, and a delete only hides a row until the table's files are rewritten. A
 /// store that fails is logged and counted in the outcome, never an error: the note is already gone.
+#[cfg(feature = "intelligence")]
 pub(crate) fn purge_vector_rows(ws: &Workspace, visibility: Visibility, owner: &str, key: &str) -> PurgeOutcome {
     let visibility = lance_visibility(visibility);
     on_every_store(ws, "purge_memory", |lance| {
@@ -331,13 +360,27 @@ pub(crate) fn purge_vector_rows(ws: &Workspace, visibility: Visibility, owner: &
 
 /// Removal of every row of every model's store of the repo group, each purged after
 /// ([`LanceStore::purge_all_memory`]).
+#[cfg(feature = "intelligence")]
 pub(crate) fn purge_every_vector_row(ws: &Workspace) -> PurgeOutcome {
     on_every_store(ws, "purge_all_memory", LanceStore::purge_all_memory)
+}
+
+/// Without the in-core store there are no local rows to purge: a host backend owns its own.
+#[cfg(not(feature = "intelligence"))]
+pub(crate) fn purge_every_vector_row(_ws: &Workspace) -> PurgeOutcome {
+    PurgeOutcome::default()
+}
+
+/// Without the in-core store there are no local rows to purge: a host backend owns its own.
+#[cfg(not(feature = "intelligence"))]
+pub(crate) fn purge_vector_rows(_ws: &Workspace, _visibility: Visibility, _owner: &str, _key: &str) -> PurgeOutcome {
+    PurgeOutcome::default()
 }
 
 /// Run `work` on every model's store under the group's
 /// [`crate::store_layout::memory_vectors_dir`], the one this process has open through its handle.
 /// A store that cannot be opened, or on which `work` fails, is logged and counted as failed.
+#[cfg(feature = "intelligence")]
 fn on_every_store(
     ws: &Workspace,
     what: &'static str,
@@ -450,6 +493,7 @@ pub(crate) fn claim_backfill(ws: &Workspace, namespace: &(u8, String), owed: u64
 /// Returns whether the rows are still behind. Best effort: a failure is logged, the namespace stays
 /// unmarked so the next search tries again, and the search that triggered it still runs over
 /// whatever rows exist.
+#[cfg(feature = "intelligence")]
 pub(crate) fn backfill_step(ws: &Workspace, visibility: Visibility, vis_byte: u8, owner: &str) -> bool {
     let namespace = (vis_byte, owner.to_string());
     // Read before the look: a save that owes a row after this has its note listed by the look or
@@ -500,11 +544,12 @@ pub(crate) struct Progress {
 /// an earlier write: the upsert leaves the later write's row alone, the join never serves this
 /// one, and the pass reads the batch's notes once more after writing and does not call the
 /// namespace level when one of them moved.
+#[cfg(feature = "intelligence")]
 fn backfill(ws: &Workspace, visibility: Visibility, vis_byte: u8, owner: &str) -> Result<Progress, EngineError> {
     let lance = memory_lance_store(ws)?;
     let scope = &ws.scope;
     let lance_vis = lance_visibility(visibility);
-    let listed_at = crate::lance::now_micros();
+    let listed_at = crate::lance_rows::now_micros();
     let rows = on_store(&lance, "memory_stamps", |lance| {
         lance.memory_stamps(scope, lance_vis, owner)
     })?;
@@ -576,6 +621,7 @@ fn backfill(ws: &Workspace, visibility: Visibility, vis_byte: u8, owner: &str) -
 
 /// Whether every note of `written` (key and the `updated_at` its row was embedded from) is still
 /// that write. A note saved again or deleted since has a row here that is behind it.
+#[cfg(feature = "intelligence")]
 fn still_current(ws: &Workspace, vis_byte: u8, owner: &str, written: Vec<(String, i64)>) -> Result<bool, EngineError> {
     let keys: Vec<String> = written.iter().map(|(key, _)| key.clone()).collect();
     let now = ws.memory_stamps_wire(vis_byte, owner, &keys)?;
@@ -636,6 +682,7 @@ pub(crate) fn whole_notes(
 
 /// Embed `notes` in one model call. When the batch fails each note is tried alone, so one note the
 /// model rejects costs only itself; a note that still fails is logged and left out.
+#[cfg(feature = "intelligence")]
 fn embed_notes(ws: &Workspace, notes: Vec<WireMemoryEntry>) -> Vec<(WireMemoryEntry, Vec<f32>)> {
     let batch = ws
         .shared_embedder()
@@ -774,76 +821,86 @@ pub(crate) fn search(ws: &Workspace, params: MemorySearchParams) -> Result<Memor
         let catching_up = super::vectors_backend::backend_backfill_step(ws, params.visibility, vis_byte, owner);
         return super::vectors_backend::backend_search(ws, params, embedding, started, catching_up);
     }
-    let lance =
-        memory_lance_store(ws).map_err(|unavailable| unavailable.refusal("memory_search", MEMORY_SEARCH_MEANWHILE))?;
-    let catching_up = backfill_step(ws, params.visibility, vis_byte, owner);
+    #[cfg(not(feature = "intelligence"))]
+    {
+        let _ = (ws, params, embedding, started, vis_byte, owner, lance_vis, limit);
+        Err(EngineError::internal(
+            "this build has no local memory vector store".to_string(),
+        ))
+    }
+    #[cfg(feature = "intelligence")]
+    {
+        let lance = memory_lance_store(ws)
+            .map_err(|unavailable| unavailable.refusal("memory_search", MEMORY_SEARCH_MEANWHILE))?;
+        let catching_up = backfill_step(ws, params.visibility, vis_byte, owner);
 
-    // Rows the join refuses must not shrink the answer: the search fetches more than it serves,
-    // and more again while refused rows leave it short and the table has rows left.
-    let mut fetch = limit.saturating_mul(2).saturating_add(FETCH_SLACK);
-    let mut stamps: AHashMap<String, Option<i64>> = AHashMap::new();
-    let mut notes: AHashMap<String, Option<WireMemoryEntry>> = AHashMap::new();
-    let joined = loop {
-        let raw = on_store(&lance, "search_memory", |lance| {
-            lance.search_memory(&ws.scope, lance_vis, owner, embedding.clone(), fetch, &params.tags)
-        })?;
-        // Rows come nearest first: past one beyond the floor, every further row is beyond it too.
-        let exhausted = raw.len() < fetch || raw.last().is_some_and(|hit| hit.distance > UNRELATED_DISTANCE);
-        let mut unstamped: Vec<String> = Vec::new();
-        for hit in &raw {
-            if !stamps.contains_key(&hit.key) && !unstamped.contains(&hit.key) {
-                unstamped.push(hit.key.clone());
-            }
-        }
-        let read = ws.memory_stamps_wire(vis_byte, owner, &unstamped)?;
-        stamps.extend(unstamped.into_iter().zip(read));
-        let current = current_keys(&raw, &stamps);
-        // A note read whole may lack the tags asked for: read further down only while short.
-        let mut wanted = limit;
+        // Rows the join refuses must not shrink the answer: the search fetches more than it serves,
+        // and more again while refused rows leave it short and the table has rows left.
+        let mut fetch = limit.saturating_mul(2).saturating_add(FETCH_SLACK);
+        let mut stamps: AHashMap<String, Option<i64>> = AHashMap::new();
+        let mut notes: AHashMap<String, Option<WireMemoryEntry>> = AHashMap::new();
         let joined = loop {
-            let unread: Vec<String> = current
-                .iter()
-                .take(wanted)
-                .filter(|key| !notes.contains_key(*key))
-                .cloned()
-                .collect();
-            let read = ws.memory_get_many_wire(vis_byte, owner, unread.clone())?;
-            notes.extend(unread.into_iter().zip(read));
-            let joined = truth_join(decidable(&raw, &stamps, &notes), &notes, &params.tags, limit);
-            if joined.hits.len() >= limit || wanted >= current.len() {
+            let raw = on_store(&lance, "search_memory", |lance| {
+                lance.search_memory(&ws.scope, lance_vis, owner, embedding.clone(), fetch, &params.tags)
+            })?;
+            // Rows come nearest first: past one beyond the floor, every further row is beyond it too.
+            let exhausted = raw.len() < fetch || raw.last().is_some_and(|hit| hit.distance > UNRELATED_DISTANCE);
+            let mut unstamped: Vec<String> = Vec::new();
+            for hit in &raw {
+                if !stamps.contains_key(&hit.key) && !unstamped.contains(&hit.key) {
+                    unstamped.push(hit.key.clone());
+                }
+            }
+            let read = ws.memory_stamps_wire(vis_byte, owner, &unstamped)?;
+            stamps.extend(unstamped.into_iter().zip(read));
+            let current = current_keys(&raw, &stamps);
+            // A note read whole may lack the tags asked for: read further down only while short.
+            let mut wanted = limit;
+            let joined = loop {
+                let unread: Vec<String> = current
+                    .iter()
+                    .take(wanted)
+                    .filter(|key| !notes.contains_key(*key))
+                    .cloned()
+                    .collect();
+                let read = ws.memory_get_many_wire(vis_byte, owner, unread.clone())?;
+                notes.extend(unread.into_iter().zip(read));
+                let joined = truth_join(decidable(&raw, &stamps, &notes), &notes, &params.tags, limit);
+                if joined.hits.len() >= limit || wanted >= current.len() {
+                    break joined;
+                }
+                wanted = read_further(wanted, limit, joined.hits.len());
+            };
+            if joined.hits.len() >= limit || exhausted || fetch >= FETCH_MAX {
                 break joined;
             }
-            wanted = read_further(wanted, limit, joined.hits.len());
+            fetch = fetch.saturating_mul(4).min(FETCH_MAX);
         };
-        if joined.hits.len() >= limit || exhausted || fetch >= FETCH_MAX {
-            break joined;
+        if joined.dropped > 0 {
+            // Rows without a current note are in the table: the next search reconciles again.
+            not_level(ws, vis_byte, owner);
         }
-        fetch = fetch.saturating_mul(4).min(FETCH_MAX);
-    };
-    if joined.dropped > 0 {
-        // Rows without a current note are in the table: the next search reconciles again.
-        not_level(ws, vis_byte, owner);
-    }
-    let (hits, unrelated): (Vec<MemorySearchHit>, Vec<MemorySearchHit>) = joined
-        .hits
+        let (hits, unrelated): (Vec<MemorySearchHit>, Vec<MemorySearchHit>) = joined
+            .hits
+            .into_iter()
+            .partition(|hit| hit.distance <= UNRELATED_DISTANCE);
+        let notices: Vec<String> = [
+            catching_up.then(|| CATCHING_UP.to_string()),
+            (!unrelated.is_empty()).then(|| unrelated_notice(unrelated.len())),
+        ]
         .into_iter()
-        .partition(|hit| hit.distance <= UNRELATED_DISTANCE);
-    let notices: Vec<String> = [
-        catching_up.then(|| CATCHING_UP.to_string()),
-        (!unrelated.is_empty()).then(|| unrelated_notice(unrelated.len())),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
-    Ok(MemorySearchResponse {
-        query: crate::quote::excerpt(&params.query),
-        hits,
-        lexical: false,
-        notice: (!notices.is_empty()).then(|| notices.join(". ")),
-        elapsed_us: elapsed_us(started),
-    })
+        .flatten()
+        .collect();
+        Ok(MemorySearchResponse {
+            query: crate::quote::excerpt(&params.query),
+            hits,
+            lexical: false,
+            notice: (!notices.is_empty()).then(|| notices.join(". ")),
+            elapsed_us: elapsed_us(started),
+        })
+    }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "intelligence"))]
 #[path = "vectors_tests.rs"]
 mod tests;
