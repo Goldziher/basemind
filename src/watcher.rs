@@ -613,7 +613,11 @@ fn watch_with<W: notify::Watcher>(
         let (mut touched, dropped): (Vec<PathBuf>, Vec<PathBuf>) = candidates
             .into_iter()
             .partition(|p| keep_event_path(&filter, root, p, dir_events.contains(p)));
-        touched.extend(crate::intel::external_index::rebuilt_index_paths(root, &external_indexes, &dropped));
+        touched.extend(crate::intel::external_index::rebuilt_index_paths(
+            root,
+            &external_indexes,
+            &dropped,
+        ));
         if touched.is_empty() {
             continue;
         }
