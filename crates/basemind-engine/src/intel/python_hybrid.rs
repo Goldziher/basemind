@@ -12,8 +12,9 @@
 //! - `ty`: ty answers plain names, no stack graph is built, and a ty failure falls back to
 //!   tree-sitter `locals`.
 //!
-//! ty itself is reached through [`NameEngine`], which a build that links ty registers once with
-//! [`register_engine`]. With none registered both modes degrade as `unsupported`, so a build without
+//! ty itself is reached through [`NameEngine`]: [`python_resolver::configure`](crate::intel::python_resolver::configure)
+//! registers [`TyNameEngine`](crate::intel::ty_engine::TyNameEngine) when none is installed, and an embedder may
+//! replace it with [`register_engine`]. With none registered both modes degrade as `unsupported`, so a build without
 //! it resolves exactly as `stackgraph` does, with the reason on the file.
 
 use std::collections::HashSet;
@@ -25,10 +26,10 @@ use crate::intel::model::{DegradedReason, FileResolvedRefs, ResolveEngine, Resol
 use crate::intel::resolve::degraded;
 use crate::lang::{ParseOutcome, parse_with_default_timeout, with_parser};
 
-/// The most memory a ty database may retain per resolve worker once its caches are trimmed.
 /// The `(start, end)` byte spans of the attribute accesses of a file.
 pub type AttributeUses = Vec<(u32, u32)>;
 
+/// The most memory a ty database may retain per resolve worker once its caches are trimmed.
 pub const MAX_RETAINED_BYTES_PER_WORKER: u64 = 150 * 1024 * 1024;
 
 /// The language the engine serves.
@@ -46,6 +47,18 @@ pub trait NameEngine: Send + Sync {
     /// when the database failed.
     fn resolve_names(&self, source: &[u8]) -> Result<Vec<ResolvedEdge>, DegradedReason>;
 
+    /// The intra-file edges of the attribute accesses of `source` (`self.method`, `Class.CONST`,
+    /// `module.attr`), each use being the identifier after the dot. The `ty` mode merges them with
+    /// the plain names; `hybrid` leaves attributes to the stack-graph rules until ty's are measured
+    /// to match them. An engine without attribute support answers none.
+    ///
+    /// # Errors
+    ///
+    /// As [`NameEngine::resolve_names`].
+    fn resolve_attributes(&self, _source: &[u8]) -> Result<Vec<ResolvedEdge>, DegradedReason> {
+        Ok(Vec::new())
+    }
+
     /// Bytes the engine's database retains for the calling worker.
     fn retained_bytes(&self) -> u64 {
         0
@@ -61,6 +74,14 @@ static ENGINE: RwLock<Option<Arc<dyn NameEngine>>> = RwLock::new(None);
 /// replacing the previous one.
 pub fn register_engine(engine: Arc<dyn NameEngine>) {
     *ENGINE.write().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(engine);
+}
+
+/// Install the built-in ty engine unless an engine is already registered.
+pub(crate) fn register_default_engine() {
+    let mut slot = ENGINE.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if slot.is_none() {
+        *slot = Some(Arc::new(crate::intel::ty_engine::TyNameEngine));
+    }
 }
 
 fn registered() -> Option<Arc<dyn NameEngine>> {
@@ -108,7 +129,13 @@ pub(crate) fn resolve_with(
         return (sides.stackgraph)(source).unwrap_or_else(|reason| degraded((sides.locals)(source), reason));
     }
     let names = engine.map_or(Err(DegradedReason::Unsupported), |engine| {
-        let names = contained(engine, source);
+        let mut names = contained(engine, source, |engine, source| engine.resolve_names(source));
+        if mode == PythonResolver::Ty {
+            names = names.and_then(|mut edges| {
+                edges.extend(contained(engine, source, |engine, source| engine.resolve_attributes(source))?);
+                Ok(edges)
+            });
+        }
         if engine.retained_bytes() > MAX_RETAINED_BYTES_PER_WORKER {
             engine.trim();
         }
@@ -127,8 +154,12 @@ pub(crate) fn resolve_with(
 }
 
 /// Run the engine, turning a panic into an `error` degradation instead of a failed scan worker.
-fn contained(engine: &dyn NameEngine, source: &[u8]) -> Result<Vec<ResolvedEdge>, DegradedReason> {
-    catch_unwind(AssertUnwindSafe(|| engine.resolve_names(source))).unwrap_or_else(|_| {
+fn contained(
+    engine: &dyn NameEngine,
+    source: &[u8],
+    ask: fn(&dyn NameEngine, &[u8]) -> Result<Vec<ResolvedEdge>, DegradedReason>,
+) -> Result<Vec<ResolvedEdge>, DegradedReason> {
+    catch_unwind(AssertUnwindSafe(|| ask(engine, source))).unwrap_or_else(|_| {
         tracing::warn!("ty name engine panicked; the file degrades");
         Err(DegradedReason::Error)
     })
