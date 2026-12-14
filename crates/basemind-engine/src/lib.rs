@@ -120,6 +120,18 @@ internal_module!(
     pub mod drift;
 );
 internal_module!(
+    /// The embedding preset table — model identity, dimension and query prefix — without ONNX
+    /// Runtime, so a build that embeds through the `semantic` component still names the space it
+    /// writes rows under (ADR-0064).
+    #[cfg(feature = "embed-presets")]
+    pub mod embed_presets;
+);
+internal_module!(
+    /// A vector backend that runs in process with no model file and no network: the static tier
+    /// (feature hashing today), whose identity is part of the model key.
+    pub mod static_tier;
+);
+internal_module!(
     /// The embedding seam: one interface the core's in-process embedder and a `semantic` component
     /// both implement, so a batch can be vectorised out of process without the caller knowing which
     /// side ran it (ADR-0063, #857). Not gated: a build without the embedding stack still carries

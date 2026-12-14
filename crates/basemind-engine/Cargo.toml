@@ -51,7 +51,13 @@ default = []
 # ~keep the supported surface is `basemind_engine::api`.
 unstable-internals = []
 
-intelligence = ["dep:anyhow", "dep:xberg", "dep:lancedb", "dep:futures", "xberg/embeddings"]
+# The embedding preset table — names, dimensions, pooling, query prefix and the model key a row is
+# stamped with — without ONNX Runtime. xberg's `embedding-presets` feature is that metadata alone
+# (WASM-safe, no ORT), which is what a build that embeds through the `semantic` component still
+# needs to name the space it writes rows under (ADR-0064). `intelligence` implies it.
+embed-presets = ["dep:xberg", "xberg/embedding-presets"]
+
+intelligence = ["embed-presets", "dep:anyhow", "dep:lancedb", "dep:futures", "xberg/embeddings"]
 
 # Just the real o200k tokenizer (`xberg::chunking::count_tokens`), used by `basemind admin tokens`
 # and `src/engine/savings.rs`. `xberg/chunking-tokenizers` is a pure-Rust `tokenizers` crate underneath

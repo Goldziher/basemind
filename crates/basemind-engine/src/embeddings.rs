@@ -4,17 +4,16 @@
 mod component_seam_tests;
 mod failure;
 mod load_failure;
-mod model_key;
 #[cfg(test)]
 mod offline_tests;
 mod pool;
 #[cfg(any(feature = "documents", feature = "code-search"))]
 mod reranker;
 mod residency;
-pub mod static_tier;
+pub use crate::embed_presets::{known_preset_dimension, model_key, preset_dimension};
+pub(crate) use crate::static_tier;
 mod windows;
 
-pub use model_key::model_key;
 use pool::auto_embed_threads;
 pub use pool::resolve_embed_threads;
 pub(crate) use pool::{build_embed_pool, embed_pool};
@@ -26,11 +25,10 @@ pub use crate::rerank_seam::{NoReranker, RerankControl, Reranker, RerankerFactor
 #[cfg(any(feature = "documents", feature = "code-search"))]
 pub use reranker::XbergReranker;
 
-pub use failure::{embed_failure, known_preset_dimension};
+pub use failure::embed_failure;
 use residency::Use;
 
 use anyhow::{Context, Result, anyhow};
-use xberg::embeddings::EMBEDDING_PRESETS;
 use xberg::{EmbeddingConfig, EmbeddingModelType};
 
 use crate::config::OnnxProvider;
@@ -189,26 +187,6 @@ pub fn embed_passes_in_flight() -> usize {
 /// What stands in for the model in a test: the vector for a text.
 #[cfg(any(test, feature = "test-support"))]
 pub type FakeEmbed = fn(&str) -> Result<Vec<f32>>;
-
-/// Vector length of `preset`, or the error [`SharedEmbedder::load`] gives for it: the preset table
-/// lookup alone, with no model or config built.
-pub(crate) fn preset_dimension(preset: &str) -> Result<u16> {
-    if let Some(backend) = static_tier::backend_for(preset) {
-        return Ok(backend.dim());
-    }
-    let meta = EMBEDDING_PRESETS.iter().find(|p| p.name == preset).ok_or_else(|| {
-        anyhow!(
-            "unknown embedding preset '{preset}'; available: {}",
-            EMBEDDING_PRESETS
-                .iter()
-                .map(|p| p.name.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        )
-    })?;
-    u16::try_from(meta.dimensions)
-        .with_context(|| format!("preset '{preset}' dimension {} exceeds u16", meta.dimensions))
-}
 
 #[cfg(feature = "code-search")]
 mod scan_embedder;
