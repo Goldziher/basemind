@@ -349,6 +349,8 @@ fn a_swift_use_binds_through_its_item_import_and_follows_an_edit_of_the_file_tha
         definition(&store, "Sources/App/Holder.swift", used),
         None,
         "the file no longer declares the type"
+    );
+}
 
 const RUN_MOVED: &str = "package svc\n\n\n\nfunc Run() {}\n";
 const RUN_RENAMED: &str = "package svc\n\nfunc Walk() {}\n";
