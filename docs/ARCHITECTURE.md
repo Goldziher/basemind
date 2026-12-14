@@ -483,12 +483,13 @@ cache key through the ruleset stamp.
   with the same rules as the module stitch (`StarlarkLabels`, `intel/module_starlark.rs`) and
   redirects the uses of the loaded name to the export, as for Python and Java imports; a private
   `_name` is no export, so it never binds.
-  A Rust `use` and a Kotlin `import` bind through the module stitch instead
+  A Rust `use`, a Kotlin `import` and a C# `using` alias bind through the module stitch instead
   (`intel/module_import_join.rs`): the module resolver maps each import to files, and the join binds
   the imported name to the export of that name there, for the binding and for every use of it. The
   per-file pass keeps those uses in `FileResolvedRefs.import_bound` rather than `intra`, so an import
-  the join cannot follow (a `pub use` re-export, an external crate) leaves its uses unbound and they
-  grade by name; every file the join read is a probe of the importer.
+  the join cannot follow (an external crate, an enum variant) leaves its uses unbound and they grade by
+  name. A Rust file that only re-exports the name (`pub use`, a glob) hands the join on to the file
+  behind it, up to eight hops; every file the join read is a probe of the importer.
 
 - **Probe index.** The stitch also records what each importer depended on. `import_targets` keeps
   the stitch result per import binding, and `importers_by_probe` maps every path the resolver

@@ -1,4 +1,4 @@
-//! The cross-file bindings of Rust, Kotlin and Go, read back from a scanned index: the definition a
+//! The cross-file bindings of Rust, Kotlin, C# and Go, read back from a scanned index: the definition a
 //! use resolves to, and how it follows an edit of the file that declares it.
 
 use crate::config::ConfigV1;
@@ -93,6 +93,44 @@ fn a_rust_use_binds_to_its_item_and_follows_an_edit_of_the_file_that_declares_it
     );
 }
 
+const FACADE_LIB: &str = "mod a;\nmod facade;\nmod glob;\nmod c;\nmod d;\n";
+const FACADE: &str = "pub use crate::a::ay;\n";
+const GLOB: &str = "pub use crate::a::*;\n";
+const THROUGH_FACADE: &str = "use crate::facade::ay;\npub fn sea() {\n    ay();\n}\n";
+const THROUGH_GLOB: &str = "use crate::glob::ay;\npub fn dee() {\n    ay();\n}\n";
+
+#[test]
+fn a_rust_use_through_a_pub_use_facade_binds_to_the_item_behind_it() {
+    let (dir, mut store) = scanned(&[
+        ("Cargo.toml", CARGO),
+        ("src/lib.rs", FACADE_LIB),
+        ("src/a.rs", A),
+        ("src/facade.rs", FACADE),
+        ("src/glob.rs", GLOB),
+        ("src/c.rs", THROUGH_FACADE),
+        ("src/d.rs", THROUGH_GLOB),
+    ]);
+    let item = ("src/a.rs".to_string(), offset(A, "fn ay", "ay"));
+    assert_eq!(
+        definition(&store, "src/c.rs", offset(THROUGH_FACADE, "    ay();", "ay")),
+        Some(item.clone()),
+        "the call through `pub use crate::a::ay`"
+    );
+    assert_eq!(
+        definition(&store, "src/d.rs", offset(THROUGH_GLOB, "    ay();", "ay")),
+        Some(item),
+        "the call through `pub use crate::a::*`"
+    );
+
+    write(dir.path(), "src/a.rs", "pub fn other() {}\n");
+    scan_repo(dir.path(), &mut store);
+    assert_eq!(
+        definition(&store, "src/c.rs", offset(THROUGH_FACADE, "    ay();", "ay")),
+        None,
+        "`a.rs` no longer declares `ay`, and the importer two hops away is re-stitched"
+    );
+}
+
 const UTIL: &str = "package com.acme\n\nfun helper() {}\n";
 const APP: &str = "package com.app\n\nimport com.acme.helper\n\nfun run() {\n    helper()\n}\n";
 
@@ -102,6 +140,26 @@ fn a_kotlin_use_binds_to_the_declaration_of_its_import() {
     assert_eq!(
         definition(&store, "src/app/App.kt", offset(APP, "    helper()", "helper")),
         Some(("src/acme/Util.kt".to_string(), offset(UTIL, "fun helper", "helper")))
+    );
+}
+
+const SHAPE: &str = "namespace Acme.Shapes;\n\npublic class Circle {}\n";
+const SHAPE_USER: &str =
+    "using Round = Acme.Shapes.Circle;\n\nnamespace App;\n\npublic class User {\n    Round field;\n}\n";
+
+#[test]
+fn a_csharp_using_alias_binds_to_the_type_it_names() {
+    let (_dir, store) = scanned(&[("src/Circle.cs", SHAPE), ("src/User.cs", SHAPE_USER)]);
+    let class = ("src/Circle.cs".to_string(), offset(SHAPE, "class Circle", "Circle"));
+    assert_eq!(
+        definition(&store, "src/User.cs", offset(SHAPE_USER, "Round =", "Round")),
+        Some(class.clone()),
+        "the alias the `using` binds"
+    );
+    assert_eq!(
+        definition(&store, "src/User.cs", offset(SHAPE_USER, "    Round field", "Round")),
+        Some(class),
+        "the use of the alias"
     );
 }
 

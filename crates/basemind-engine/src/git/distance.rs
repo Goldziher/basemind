@@ -12,7 +12,7 @@ impl Repo {
         let head = local.head_id().ok()?.detach();
         let base = local.rev_parse_single(commit).ok()?.detach();
         local.find_commit(base).ok()?;
-        let walk = local.rev_walk([head]).with_hidden([base]).all().ok()?;
+        let mut walk = local.rev_walk([head]).with_hidden([base]).all().ok()?;
         let count = walk.try_fold(0u32, |count, step| step.ok().map(|_| count.saturating_add(1)))?;
         Some(count)
     }

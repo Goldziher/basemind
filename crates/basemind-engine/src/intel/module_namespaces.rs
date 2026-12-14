@@ -223,9 +223,26 @@ pub(crate) fn namespace_target(
 
 /// C# `using` resolution.
 #[derive(Debug, Default)]
-pub struct CSharpNamespaces;
+pub struct CSharpNamespaces {
+    /// What the files a `using` alias reaches export, for [`Self::join`].
+    exports: ExportCache,
+}
 
 impl CSharpNamespaces {
+    /// Bind the names the `using` aliases of `importer` (`refs`) bring in, and the uses of them, to
+    /// the types of the files `resolved` (what [`Self::resolve`] returned) maps them to. A `using`
+    /// of a namespace binds no name, so it joins nothing.
+    pub(crate) fn join(
+        &mut self,
+        store: &Store,
+        probe: &mut Probe<'_>,
+        importer: &str,
+        resolved: &[ModuleImport],
+        refs: &FileResolvedRefs,
+    ) -> Join {
+        self.exports.join(store, probe, importer, resolved, refs)
+    }
+
     pub(crate) fn resolve(
         &mut self,
         probe: &mut Probe<'_>,
@@ -241,7 +258,7 @@ impl CSharpNamespaces {
                     namespace_target(probe, namespaces, &parts, '.', is_static).unwrap_or(ModuleTarget::External);
                 Some(ModuleImport {
                     anchor: import.start_byte,
-                    specifier: import.raw.clone(),
+                    specifier: parts.join("."),
                     target,
                     kind: EdgeKinds::IMPORT,
                 })
@@ -444,7 +461,7 @@ mod tests {
         let lookup = |rel: &str| files.contains(rel);
         let imports: Vec<Import> = imprts.iter().map(|raw| import(raw)).collect();
         let mut probes = ProbeSet::default();
-        CSharpNamespaces
+        CSharpNamespaces::default()
             .resolve(
                 &mut Probe {
                     root: Path::new("."),
@@ -487,6 +504,27 @@ mod tests {
                 files(&["src/A.cs"]),
             ]
         );
+    }
+
+    #[test]
+    fn a_csharp_using_alias_resolves_under_the_dotted_path_the_import_binding_names() {
+        let index = NamespaceIndex::from_rows(&[("src/Circle.cs", "Acme.Shapes", &["Circle"])]);
+        let indexed: AHashSet<String> = ["src/Circle.cs".to_string()].into_iter().collect();
+        let lookup = |rel: &str| indexed.contains(rel);
+        let mut probes = ProbeSet::default();
+        let resolved = CSharpNamespaces::default().resolve(
+            &mut Probe {
+                root: Path::new("."),
+                indexed: &lookup,
+                probes: &mut probes,
+            },
+            &index,
+            "b.cs",
+            &[import("using Round = Acme.Shapes.Circle;")],
+        );
+        assert_eq!(resolved.len(), 1);
+        assert_eq!(resolved[0].specifier, "Acme.Shapes.Circle");
+        assert_eq!(resolved[0].target, files(&["src/Circle.cs"]));
     }
 
     #[test]
