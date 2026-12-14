@@ -17,6 +17,7 @@
 
 use std::convert::Infallible;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use slang_solidity::bindings::BindingLocation;
 use slang_solidity::compilation::{CompilationBuilder, CompilationBuilderConfig, CompilationUnit};
@@ -32,6 +33,14 @@ const FILE_ID: &str = "input.sol";
 
 /// Sources above this size are left to tree-sitter: the binding graph of a file grows with it.
 const MAX_SOURCE_BYTES: usize = 2 * 1024 * 1024;
+
+/// Wall-clock budget of one file. Slang cannot be interrupted mid-parse, so the clock is checked
+/// after the binding graph is built and at every reference of the walk; a file that overruns
+/// degrades with [`DegradedReason::Timeout`] and tree-sitter answers instead.
+const RESOLVE_BUDGET: Duration = Duration::from_secs(5);
+
+/// Most identifiers one file's walk visits before it degrades with [`DegradedReason::NodeCap`].
+const MAX_REFERENCES: usize = 500_000;
 
 /// The cache stamp of a file resolved by Slang; a file resolved by tree-sitter carries `0`. Bump it
 /// with the exact `slang_solidity` version pinned in `Cargo.toml`.
@@ -109,8 +118,16 @@ struct Token {
 /// Fails with the reason the file is left to tree-sitter: [`DegradedReason::NonUtf8`],
 /// [`DegradedReason::NodeCap`] over [`MAX_SOURCE_BYTES`], [`DegradedReason::Unsupported`] when no
 /// version Slang supports satisfies the file's `pragma solidity`, and [`DegradedReason::Error`]
-/// when the file does not parse under the version its pragma selects.
+/// when the file does not parse under the version its pragma selects. A file that overruns
+/// [`RESOLVE_BUDGET`] fails with [`DegradedReason::Timeout`], and one with over [`MAX_REFERENCES`]
+/// identifiers with [`DegradedReason::NodeCap`].
 pub(crate) fn resolve_solidity(lang: LangId, source: &[u8]) -> Result<FileResolvedRefs, DegradedReason> {
+    resolve_within(lang, source, RESOLVE_BUDGET)
+}
+
+/// [`resolve_solidity`] under a wall-clock `budget`.
+fn resolve_within(lang: LangId, source: &[u8], budget: Duration) -> Result<FileResolvedRefs, DegradedReason> {
+    let started = Instant::now();
     let text = std::str::from_utf8(source).map_err(|_| DegradedReason::NonUtf8)?;
     if text.len() > MAX_SOURCE_BYTES {
         return Err(DegradedReason::NodeCap);
@@ -127,9 +144,12 @@ pub(crate) fn resolve_solidity(lang: LangId, source: &[u8]) -> Result<FileResolv
     if !file.errors().is_empty() {
         return Err(DegradedReason::Error);
     }
+    if started.elapsed() >= budget {
+        return Err(DegradedReason::Timeout);
+    }
     let root = file.create_tree_cursor();
     let mut out = FileResolvedRefs::new(lang);
-    out.intra = intra_edges(&unit, &root);
+    out.intra = intra_edges(&unit, &root, started, budget)?;
     out.imports = imports(&root);
     out.exports = exports(&root);
     out.engine = Some(ResolveEngine::Slang);
@@ -138,11 +158,27 @@ pub(crate) fn resolve_solidity(lang: LangId, source: &[u8]) -> Result<FileResolv
 
 /// Every identifier the binding graph binds to a definition of the file, one edge per definition,
 /// ordered by use position.
-fn intra_edges(unit: &CompilationUnit, root: &Cursor) -> Vec<ResolvedEdge> {
+///
+/// Fails with [`DegradedReason::Timeout`] once `budget` has elapsed since `started` and with
+/// [`DegradedReason::NodeCap`] past [`MAX_REFERENCES`] identifiers.
+fn intra_edges(
+    unit: &CompilationUnit,
+    root: &Cursor,
+    started: Instant,
+    budget: Duration,
+) -> Result<Vec<ResolvedEdge>, DegradedReason> {
     let graph = unit.binding_graph();
     let mut cursor = root.spawn();
     let mut edges = Vec::new();
+    let mut visited = 0usize;
     while cursor.go_to_next_terminal_with_kind(TerminalKind::Identifier) {
+        visited += 1;
+        if visited > MAX_REFERENCES {
+            return Err(DegradedReason::NodeCap);
+        }
+        if started.elapsed() >= budget {
+            return Err(DegradedReason::Timeout);
+        }
         let Some(reference) = graph.reference_at(&cursor) else {
             continue;
         };
@@ -165,7 +201,7 @@ fn intra_edges(unit: &CompilationUnit, root: &Cursor) -> Vec<ResolvedEdge> {
         }
     }
     edges.sort_by_key(|edge| edge.use_start);
-    edges
+    Ok(edges)
 }
 
 /// The `import` directives of the file. `import "p"`, `import "p" as N` and `import * as N from "p"`

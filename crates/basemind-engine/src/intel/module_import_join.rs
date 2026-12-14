@@ -130,3 +130,7 @@ mod tests;
 #[cfg(all(test, feature = "code-intel-stack"))]
 #[path = "module_import_join_scan_tests.rs"]
 mod scan_tests;
+
+#[cfg(all(test, feature = "code-intel-php"))]
+#[path = "module_php_scan_tests.rs"]
+mod php_scan_tests;
