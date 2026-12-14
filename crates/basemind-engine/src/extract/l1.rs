@@ -323,7 +323,7 @@ fn build_symbol(
 
 /// The name a captured literal stands for: a Ruby `:name` symbol literal (an `attr_reader` or
 /// `Struct.new` member) is `name`; every other capture is its text.
-fn symbol_literal_name<'a>(lang: LangId, text: &'a str) -> &'a str {
+fn symbol_literal_name(lang: LangId, text: &str) -> &str {
     if lang == "ruby" {
         text.strip_prefix(':').unwrap_or(text)
     } else {

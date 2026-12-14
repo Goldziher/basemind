@@ -1159,6 +1159,7 @@ dependencies = [
  "regex",
  "regex-syntax",
  "rmp-serde",
+ "ruby-prism",
  "ruff_db",
  "ruff_python_ast",
  "ruff_python_parser",
@@ -11471,6 +11472,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9da7f59328b09405b181fee1018925fad50f157afb43c0c0f5c522c256dd5907"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "ruby-prism"
+version = "2.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "08c7454f55f588ac8a02e0d240acf6638afab29c92fad4dc7f19c85aca3c0897"
+dependencies = [
+ "ruby-prism-sys",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "ruby-prism-sys"
+version = "2.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1fcfca28ae22c5f9ca3c93b7e0fd7c8d9e27efe0f845d703b335b18bde125752"
+dependencies = [
+ "cc",
+ "shlex",
 ]
 
 [[package]]

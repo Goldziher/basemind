@@ -11,7 +11,7 @@ fn export_names(refs: &FileResolvedRefs) -> Vec<&str> {
     refs.exports.iter().map(|export| export.name.as_str()).collect()
 }
 
-fn imports_at<'a>(refs: &'a FileResolvedRefs, start: u32) -> Vec<(&'a str, Option<&'a str>)> {
+fn imports_at(refs: &FileResolvedRefs, start: u32) -> Vec<(&str, Option<&str>)> {
     refs.imports
         .iter()
         .filter(|import| import.local_start == start)

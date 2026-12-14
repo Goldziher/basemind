@@ -314,7 +314,10 @@ fn sweep_harness_buckets_files() {
 /// kept.
 #[test]
 fn cause_signature_folds_digits_and_keeps_the_first_line() {
-    assert_eq!(cause_signature("steps=600001 phases=3 paths=17\nsecond"), "steps=N phases=N paths=N");
+    assert_eq!(
+        cause_signature("steps=600001 phases=3 paths=17\nsecond"),
+        "steps=N phases=N paths=N"
+    );
     assert_eq!(cause_signature(""), "");
     assert_eq!(cause_signature(&"a".repeat(500)).chars().count(), MAX_SIGNATURE_CHARS);
 }

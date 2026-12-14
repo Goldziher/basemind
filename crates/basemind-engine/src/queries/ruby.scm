@@ -124,8 +124,6 @@
 ;; A bare identifier is a call when it stands as a statement or an assignment's value.
 [
   (program (identifier) @call.callee @call.range)
-  (class (identifier) @call.callee @call.range)
-  (module (identifier) @call.callee @call.range)
   (body_statement (identifier) @call.callee @call.range)
   (block_body (identifier) @call.callee @call.range)
   (then (identifier) @call.callee @call.range)
