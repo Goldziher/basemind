@@ -44,6 +44,10 @@ impl WorkspaceEmbedder {
     /// # Errors
     ///
     /// An empty text is refused; a model that will not load or run is the call's failure.
+    #[cfg_attr(
+        not(any(feature = "memory", feature = "code-search")),
+        allow(dead_code, reason = "the memory and code-search lanes embed passages")
+    )]
     pub(crate) fn embed(&self, text: &str) -> Result<Vec<f32>, RetrievalError> {
         if text.is_empty() {
             return Err(RetrievalError::InvalidInput("the text to embed is empty".into()));
