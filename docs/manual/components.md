@@ -14,7 +14,7 @@ ceiling. A crash fails that one batch; the scan carries on with the built-in eng
 | Component | Covers | Engine |
 |---|---|---|
 | `resolver-python` | Import specifiers of Python sources, for the cross-file stitch | ty's module resolver |
-| `documents` | Markdown, plain text, Jupyter notebooks, Office and OpenDocument files, spreadsheets, email, HTML, XML, MDX, PDF text layers and, with the `ocr` tier, images and scanned PDF pages | xberg (the native Rust PDF engine, not pdfium) + Tesseract |
+| `documents` | Markdown, plain text, Jupyter notebooks, Office and OpenDocument files, spreadsheets, email, HTML, XML, MDX, PDF text layers and, with the `ocr` tier, images, HEIC/HEIF photos and scanned PDF pages | xberg (the native Rust PDF engine, not pdfium) + Tesseract + `heifer` |
 | `semantic` | Embedding a batch of texts with the presets `[documents] embedding_preset` selects | xberg |
 
 `documents` answers the extracted text, the chunks and the enrichment of a file: the core stores what
@@ -22,9 +22,10 @@ it receives, and the parity test asserts the same text, the same chunks (page ra
 same enrichment as the built-in path for every covered format, so a scan through the helper writes the
 blob the built-in extractor would have written.
 
-A format the helper does not cover — HEIC, whose tier carries libheif, and any image in a build
-without the `ocr` tier — is declined, and the built-in extractor answers it. The release build of the
-helper carries Tesseract and leptonica, so images and scanned PDF pages get text; with
+A format the helper does not cover — an image in a build without the `ocr` tier, or HEIC/HEIF
+without the `heic` tier — is declined, and the built-in extractor answers it. The release build of
+the helper carries Tesseract and leptonica, so images and scanned PDF pages get text, and the
+pure-Rust `heifer` decoder for HEIC and HEIF, so its archive needs no native library. With
 `BASEMIND_TESSDATA_DIR` set, OCR reads the operator's trained data and downloads nothing, exactly as
 the core's own tier does. A file the
 helper tried and failed to extract — including an answer that arrived past

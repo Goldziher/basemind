@@ -17,6 +17,10 @@ default = []
 # compiles leptonica and tesseract from source; the release build enables it.
 ocr = ["xberg/ocr"]
 
+# HEIC and HEIF photos beside the other raster images (#855). xberg decodes them with the pure-Rust
+# `heifer` crate, so the archive needs no native library; OCR turns the decoded image into text.
+heic = ["ocr", "xberg/heic"]
+
 [dependencies]
 basemind-component-protocol = { path = "../basemind-component-protocol" }
 blake3 = "1"
