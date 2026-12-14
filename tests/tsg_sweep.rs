@@ -4,7 +4,10 @@
 //! every file of the language and buckets the outcome per `DegradedReason`, then groups the
 //! failures by cause (the engine's failure detail with digits folded away). The tests are
 //! `#[ignore]`d and read the checkout from `BASEMIND_TSG_CORPUS_<LANG>` (upper case, for example
-//! `BASEMIND_TSG_CORPUS_JAVA`); without it they print a skip message and pass.
+//! `BASEMIND_TSG_CORPUS_JAVA`); without it they print a skip message and pass. The failure ceiling
+//! of a language is its `CEILING_<LANG>` constant, which `BASEMIND_TSG_CEILING_<LANG>` (a percent)
+//! overrides for one run. `scripts/tsg_sweep_corpora.sh` clones the public corpora and prints the
+//! exact commands.
 //!
 //! ```text
 //! BASEMIND_TSG_CORPUS_JAVA=/path/to/checkout \
@@ -34,6 +37,23 @@ const CEILING_HCL: f64 = 100.0;
 const CEILING_TERRAFORM: f64 = 100.0;
 const CEILING_PROTO: f64 = 100.0;
 const CEILING_PYTHON: f64 = 100.0;
+
+/// The ceiling of a language run: `BASEMIND_TSG_CEILING_<suffix>` when it parses as a percent,
+/// else the language's `CEILING_*` constant.
+fn ceiling_for(env_suffix: &str, default: f64) -> f64 {
+    let var = format!("BASEMIND_TSG_CEILING_{env_suffix}");
+    parse_ceiling(std::env::var(&var).ok().as_deref(), &var, default)
+}
+
+/// `value` as a percent in `0..=100`; an unset value is `default` and a malformed one panics, so a
+/// typo never silently restores the permissive ceiling.
+fn parse_ceiling(value: Option<&str>, var: &str, default: f64) -> f64 {
+    let Some(raw) = value else { return default };
+    match raw.trim().parse::<f64>() {
+        Ok(percent) if (0.0..=100.0).contains(&percent) => percent,
+        _ => panic!("{var} must be a percent between 0 and 100, got {raw:?}"),
+    }
+}
 
 /// Files larger than this are not read: the engine gives up on them anyway (`node_cap`) and the
 /// sweep would only spend time loading them.
@@ -212,13 +232,14 @@ fn reason_name(reason: DegradedReason) -> &'static str {
 
 /// Run the sweep for `lang` when its corpus variable is set, print the table and assert the
 /// ceiling.
-fn run_sweep(lang: &'static str, env_suffix: &str, extensions: &[&str], names: &[&str], ceiling: f64) {
+fn run_sweep(lang: &'static str, env_suffix: &str, extensions: &[&str], names: &[&str], default_ceiling: f64) {
     let var = format!("BASEMIND_TSG_CORPUS_{env_suffix}");
     let Some(root) = std::env::var_os(&var).map(PathBuf::from) else {
         println!("skipping tsg_sweep_{lang}: {var} is not set");
         return;
     };
     assert!(root.is_dir(), "{var} must name a directory: {}", root.display());
+    let ceiling = ceiling_for(env_suffix, default_ceiling);
     let report = sweep(lang, &root, extensions, names);
     report.print(lang);
     assert!(report.total() > 0, "{var}={} holds no {lang} files", root.display());
@@ -348,4 +369,16 @@ fn hcl_sweep_sees_terraform_files() {
     fs::write(dir.path().join("note.txt"), "x").unwrap();
 
     assert_eq!(collect_files(dir.path(), HCL_EXTENSIONS, &[]).len(), 2);
+}
+
+/// An unset ceiling is the constant, a set one is the percent, and a malformed or out-of-range one
+/// is refused.
+#[test]
+fn ceiling_override_parses_a_percent_and_refuses_garbage() {
+    assert!((parse_ceiling(None, "V", 7.5) - 7.5).abs() < f64::EPSILON);
+    assert!((parse_ceiling(Some(" 2.5 "), "V", 7.5) - 2.5).abs() < f64::EPSILON);
+    for bad in ["abc", "-1", "100.1", ""] {
+        let refused = std::panic::catch_unwind(|| parse_ceiling(Some(bad), "V", 7.5));
+        assert!(refused.is_err(), "{bad:?} must be refused");
+    }
 }

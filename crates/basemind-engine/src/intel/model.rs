@@ -133,9 +133,11 @@ pub use crate::extract::SCHEMA_VER;
 ///   nesting, class, module and constant definitions are exports keyed by their fully qualified
 ///   name, and calls to methods of the same class or its mixins bind to them; the blob records
 ///   [`ResolveEngine::Prism`].
-/// - 49: Rust and Kotlin files keep the edges from a use to its own import binding apart from `intra`, in
+/// - 49: Java stack-graph rules no longer abort the build of a file with an array-suffixed parameter
+///   (`String args[]`) or a marker annotation as an annotation argument, so such files gain facts.
+/// - 50: Rust and Kotlin files keep the edges from a use to its own import binding apart from `intra`, in
 ///   `import_bound`, for the import join that redirects them to the imported definition.
-pub const RESOLVE_EPOCH: u16 = 49;
+pub const RESOLVE_EPOCH: u16 = 50;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
