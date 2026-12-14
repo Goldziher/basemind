@@ -697,6 +697,11 @@ impl BasemindComponent for DocumentsComponent {
                     "documents answers document text, not rerank batches",
                 ));
             }
+            Request::Ner(_) | Request::Tokenize(_) => {
+                return Err(ComponentCallError::new(
+                    "documents answers document text, not NER or token counting",
+                ));
+            }
             Request::VectorUpsert(_)
             | Request::VectorSearch(_)
             | Request::VectorDelete(_)

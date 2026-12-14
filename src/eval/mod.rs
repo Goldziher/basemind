@@ -26,7 +26,7 @@ use anyhow::{Context, Result, bail};
 use clap::Args;
 
 use crate::dispatch::LocalEngine;
-use crate::mcp::tokens::{TOKENS_ARE_COUNTED, o200k_counted};
+use crate::mcp::tokens::{TOKENS_ARE_COUNTED, o200k_counted_at};
 
 pub use gate::{
     GATE_MIN_CREDITED, GREP_MIN_SYMBOL_ACCURACY, GateVerdict, Job, LOCATING_MAX_RECALL_DEFICIT, LOCATING_MIN_RATIO,
@@ -114,7 +114,7 @@ pub(crate) async fn run(server: &LocalEngine, args: &EvalArgs, out: &mut impl Wr
         None => out.write_all(ndjson.as_bytes()).context("write results")?,
     }
 
-    let tokenizer = if o200k_counted() {
+    let tokenizer = if o200k_counted_at(&root) {
         "o200k"
     } else if TOKENS_ARE_COUNTED {
         "word-estimate"

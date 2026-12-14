@@ -186,6 +186,7 @@ pub(crate) fn process_doc(
     let started = Instant::now();
     match extract_with_component(&abs, rel, &mime_type, &doc_config, extractor.as_ref()) {
         Ok(ComponentDoc::Extracted(mut doc)) => {
+            crate::extract::doc_ner::apply_component_ner(&mut doc, &doc_config, store.ner_extractor());
             doc.config_digest.clone_from(&filters.doc_digest);
             let chunk_count = doc.chunks.len();
             let over_chunk_cap = chunk_count > documents.max_chunks_per_document;
@@ -291,6 +292,10 @@ pub(crate) fn process_doc(
 #[cfg(test)]
 #[path = "scanner_docs_component_fault_tests.rs"]
 mod fault_tests;
+
+#[cfg(test)]
+#[path = "scanner_docs_component_ner_tests.rs"]
+mod ner_tests;
 
 #[cfg(test)]
 #[path = "scanner_docs_component_stamp_tests.rs"]

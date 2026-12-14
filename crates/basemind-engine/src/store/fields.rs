@@ -86,6 +86,10 @@ pub struct Store {
     /// core, so a build without the embedding stack still vectorises text once the component is
     /// installed (ADR-0063, #857).
     pub(crate) embedder: Option<std::sync::Arc<dyn crate::embed_seam::Embedder>>,
+    /// The named-entity extractor an installed `semantic` component backs, if the host set one
+    /// ([`Store::with_ner_extractor`]): document extraction asks it before the tier compiled into
+    /// the core, so a build without `documents-ner` still stores entities (#854).
+    pub(crate) ner_extractor: Option<std::sync::Arc<dyn crate::ner_seam::NerExtractor>>,
     /// The L1 namespace index (C#, Kotlin, Scala, PHP) the resolve stitch narrows imports with,
     /// kept for one scan generation so an incremental pass does not re-read every outline of a
     /// namespace language (see [`crate::intel::module_namespaces::NamespaceCache`]).
@@ -198,6 +202,10 @@ pub struct Store {
     /// core, so a build without the embedding stack still vectorises text once the component is
     /// installed (ADR-0063, #857).
     pub(crate) embedder: Option<std::sync::Arc<dyn crate::embed_seam::Embedder>>,
+    /// The named-entity extractor an installed `semantic` component backs, if the host set one
+    /// ([`Store::with_ner_extractor`]): document extraction asks it before the tier compiled into
+    /// the core, so a build without `documents-ner` still stores entities (#854).
+    pub(crate) ner_extractor: Option<std::sync::Arc<dyn crate::ner_seam::NerExtractor>>,
     /// The L1 namespace index (C#, Kotlin, Scala, PHP) the resolve stitch narrows imports with,
     /// kept for one scan generation so an incremental pass does not re-read every outline of a
     /// namespace language (see [`crate::intel::module_namespaces::NamespaceCache`]).

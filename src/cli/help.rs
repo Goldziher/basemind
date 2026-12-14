@@ -500,8 +500,8 @@ Next: `basemind sessions` for the agents' shell searches next to their basemind 
 pub const ADMIN_TOKENS: &str = "\
 When to use: scoring text in a script with the same tokenizer as basemind's budgets.
 
-Returns: the o200k token count of stdin, as a bare integer. Needs the `tokenizer` feature, which
-`documents` includes.
+Returns: the o200k token count of stdin, as a bare integer. Needs the `tokenizer` feature (which
+`documents` includes) or an installed `semantic` component.
 
 Example:
   basemind admin tokens --stdin < README.md

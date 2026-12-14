@@ -66,11 +66,10 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 #[test]
-fn the_protocol_version_is_ten() {
-    // 10 adds the rerank batch: one query scored against the documents a search fused, so the
-    // retrieval tier's rerank stage can run in the `semantic` helper (#854). The host refuses any
-    // other version before a call.
-    assert_eq!(PROTOCOL_VERSION, 10);
+fn the_protocol_version_is_eleven() {
+    // 11 adds NER and token counting, the rest of the retrieval stack a `semantic` helper answers
+    // (#854). The host refuses any other version before a call.
+    assert_eq!(PROTOCOL_VERSION, 11);
 }
 
 /// An embedding batch round trips with its texts, and its answer with the model, the dimension and
@@ -121,6 +120,54 @@ fn a_rerank_batch_and_its_answer_round_trip() {
     };
     let encoded = encode_response(&Response::Reranked(answer.clone())).expect("encode");
     assert_eq!(decode_response(&encoded).expect("decode"), Response::Reranked(answer));
+}
+
+/// A NER batch round trips: the text and settings out, the located entities back.
+#[test]
+fn a_ner_batch_and_its_answer_round_trip() {
+    let batch = NerBatch {
+        config_id: 4,
+        engine: "xberg".to_string(),
+        model: Some("gliner".to_string()),
+        categories: vec!["person".to_string()],
+        custom_labels: vec!["Vessel".to_string()],
+        text: "Ada Lovelace works at Acme".to_string(),
+    };
+    let encoded = encode_request(&Request::Ner(batch.clone())).expect("encode");
+    assert_eq!(decode_request(&encoded).expect("decode"), Request::Ner(batch));
+
+    let answer = NerResult {
+        model: Some("gliner".to_string()),
+        entities: vec![NerEntity {
+            text: "Ada Lovelace".to_string(),
+            category: "person".to_string(),
+            start: 0,
+            end: 12,
+            confidence: Some(0.75),
+        }],
+        reads: Vec::new(),
+    };
+    let encoded = encode_response(&Response::Nered(answer.clone())).expect("encode");
+    assert_eq!(decode_response(&encoded).expect("decode"), Response::Nered(answer));
+}
+
+/// A tokenizer batch and its per-text counts round trip.
+#[test]
+fn a_tokenize_batch_and_its_answer_round_trip() {
+    let batch = TokenizeBatch {
+        config_id: 4,
+        engine: "xberg".to_string(),
+        texts: vec!["Hello, world!".to_string(), String::new()],
+    };
+    let encoded = encode_request(&Request::Tokenize(batch.clone())).expect("encode");
+    assert_eq!(decode_request(&encoded).expect("decode"), Request::Tokenize(batch));
+
+    let answer = TokenizeResult {
+        counts: vec![4, 0],
+        reads: Vec::new(),
+    };
+    let encoded = encode_response(&Response::Tokenized(answer.clone())).expect("encode");
+    assert_eq!(decode_response(&encoded).expect("decode"), Response::Tokenized(answer));
 }
 
 /// An empty batch is well formed, and so is the empty answer it earns: nothing to embed is not an

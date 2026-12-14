@@ -7,9 +7,12 @@
 
 use std::sync::Arc;
 
+use basemind_engine::config::NerConfig;
 use basemind_engine::embed_seam::Embedder;
 #[cfg(feature = "intelligence")]
 use basemind_engine::embeddings::{RerankControl, Reranker};
+use basemind_engine::ner_seam::{NerEntity, NerExtractor};
+use basemind_engine::token_seam::Tokenizer;
 
 use super::supervisor::Supervisor;
 #[cfg(feature = "intelligence")]
@@ -136,5 +139,43 @@ impl Embedder for SemanticHelperProxy {
             ));
         }
         Ok(reply.vectors)
+    }
+}
+
+impl NerExtractor for SemanticHelperProxy {
+    fn extract_entities(&self, text: &str, config: &NerConfig) -> Result<Vec<NerEntity>, String> {
+        let reply = self
+            .supervisor
+            .ner(
+                &self.component,
+                &self.engine,
+                config.model.as_deref(),
+                &config.categories,
+                &config.custom_labels,
+                text,
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(reply
+            .entities
+            .into_iter()
+            .map(|entity| NerEntity {
+                text: entity.text,
+                category: entity.category,
+                start: entity.start,
+                end: entity.end,
+                confidence: entity.confidence,
+            })
+            .collect())
+    }
+}
+
+impl Tokenizer for SemanticHelperProxy {
+    fn count_batch(&self, texts: &[&str]) -> Result<Vec<u64>, String> {
+        if texts.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.supervisor
+            .tokenize(&self.component, &self.engine, texts)
+            .map_err(|error| error.to_string())
     }
 }

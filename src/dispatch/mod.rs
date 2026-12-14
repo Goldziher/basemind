@@ -148,7 +148,7 @@ fn record_row(
     result: &Result<CallToolResult, McpError>,
 ) {
     let corpus = ws.corpus_bytes.load(std::sync::atomic::Ordering::Relaxed);
-    record_call_to(telemetry, corpus, tool, params, started, result);
+    record_call_to(&ws.root, telemetry, corpus, tool, params, started, result);
 }
 
 /// `result` with its text block written in `tool`'s encoding ([`crate::wire::encode`]); the

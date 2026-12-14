@@ -15,7 +15,7 @@ ceiling. A crash fails that one batch; the scan carries on with the built-in eng
 |---|---|---|
 | `resolver-python` | Import specifiers of Python sources, for the cross-file stitch | ty's module resolver |
 | `documents` | Markdown, plain text, Jupyter notebooks, Office and OpenDocument files, spreadsheets, email, HTML, XML, MDX, PDF text layers and, with the `ocr` tier, images, HEIC/HEIF photos and scanned PDF pages | xberg (the native Rust PDF engine, not pdfium) + Tesseract + `heifer` |
-| `semantic` | Embedding a batch of texts with the presets `[documents] embedding_preset` selects | xberg |
+| `semantic` | Embedding a batch of texts with the presets `[documents] embedding_preset` selects, cross-encoder reranking, named-entity recognition and o200k token counting | xberg |
 
 `documents` answers the extracted text, the chunks and the enrichment of a file: the core stores what
 it receives, and the parity test asserts the same text, the same chunks (page ranges included) and the
@@ -48,7 +48,14 @@ which both sides run one text at a time, with the default CPU execution provider
 not dynamically quantized is embedded in batches whose padded width follows the host's `[resources]
 embed_batch_size`, and a host that configures CoreML, CUDA or TensorRT in `[resources] onnx_provider`
 gets this component's CPU vectors, so the last bits are not promised to match. The helper also answers the vector-store operations over the dataset directory the core
-computes (protocol 6), so it opens an existing dataset in place and never re-embeds.
+computes (protocol 6), so it opens an existing dataset in place and never re-embeds. Protocol 10 adds
+cross-encoder reranking of a search's fused documents, and protocol 11 adds named-entity recognition
+(`Ner`, the same ONNX GLiNER backend the core's `documents-ner` tier runs) and o200k token counting
+(`Tokenize`, the same xberg tokenizer the `tokenizer` feature links). A `documents` or `slim` build
+without `documents-ner` stores the entities the helper answers for `[documents.ner]`, and a build
+without `tokenizer` counts tokens through the helper for savings telemetry, `basemind admin eval` and
+`basemind admin tokens`; a failed helper keeps the built-in entities and falls back to the in-core
+counter or the `bytes / 4` heuristic.
 
 Which store a workspace uses is the deployment's choice (ADR-0065). With
 `BASEMIND_COMPONENT_VECTOR_STORE=1` and a repository whose `[components]` does not disable `semantic`,

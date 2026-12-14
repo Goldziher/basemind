@@ -1100,6 +1100,7 @@ dependencies = [
  "basemind-component-protocol",
  "basemind-engine",
  "tempfile",
+ "tokio",
  "xberg",
 ]
 

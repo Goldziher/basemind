@@ -26,11 +26,16 @@ pub struct SavingsRow {
 }
 
 /// Real token count of `text`, routed through [`super::tokens::count_tokens`]: a true o200k
-/// (gpt-4o) tokenizer under the `documents` feature, `bytes / 4` otherwise. Use this — not
-/// [`super::tokens::bytes_to_tokens`] — wherever the full response text is available, so telemetry
-/// reports honest token figures when a tokenizer is compiled in.
+/// (gpt-4o) tokenizer under the `documents` feature or from an installed helper, `bytes / 4`
+/// otherwise. Use this — not [`super::tokens::bytes_to_tokens`] — wherever the full response text
+/// is available, so telemetry reports honest token figures when a tokenizer is compiled in.
 fn tokens_for_text(text: &str) -> u64 {
     super::tokens::count_tokens(text)
+}
+
+/// [`tokens_for_text`] for `root`'s workspace, asking that repository's semantic component first.
+fn tokens_for_text_at(root: &std::path::Path, text: &str) -> u64 {
+    super::tokens::count_tokens_at(root, text)
 }
 
 /// Scale a response's token count by a baseline multiplier expressed in percent (`120` = 1.2x).
@@ -166,8 +171,17 @@ fn canonical_key(tool: &str) -> &str {
 /// recomputed after each rescan). Retained for signature stability and potential future
 /// per-tool models; the grep-style baselines are now corpus-independent (derived from the
 /// response payload), so this argument currently goes unused.
-pub fn estimate_from_text(tool: &str, _corpus_bytes: u64, resp_text: &str) -> SavingsRow {
-    let actual = tokens_for_text(resp_text);
+pub fn estimate_from_text(tool: &str, corpus_bytes: u64, resp_text: &str) -> SavingsRow {
+    estimate_from_text_with(tool, corpus_bytes, resp_text, tokens_for_text(resp_text))
+}
+
+/// [`estimate_from_text`] for `root`'s workspace: token counts come from the helper that workspace's
+/// `[components]` allows before the in-core counter.
+pub fn estimate_from_text_at(root: &std::path::Path, tool: &str, corpus_bytes: u64, resp_text: &str) -> SavingsRow {
+    estimate_from_text_with(tool, corpus_bytes, resp_text, tokens_for_text_at(root, resp_text))
+}
+
+fn estimate_from_text_with(tool: &str, _corpus_bytes: u64, resp_text: &str, actual: u64) -> SavingsRow {
     let key = canonical_key(tool);
     let (baseline, baseline_name) = match MEASURED.iter().find(|(name, _, _)| *name == key) {
         Some((_, pct, name)) if *pct > NO_SAVING_PCT && !returned_nothing(resp_text) => (scaled(actual, *pct), *name),
@@ -187,7 +201,15 @@ pub fn estimate_from_text(tool: &str, _corpus_bytes: u64, resp_text: &str) -> Sa
 /// The row for an `isError` result: the agent got a refusal to act on, not an answer, so nothing
 /// was saved.
 pub fn refusal(resp_text: &str) -> SavingsRow {
-    let actual = tokens_for_text(resp_text);
+    refusal_with(tokens_for_text(resp_text))
+}
+
+/// [`refusal`] for `root`'s workspace, using its installed helper when one answers.
+pub fn refusal_at(root: &std::path::Path, resp_text: &str) -> SavingsRow {
+    refusal_with(tokens_for_text_at(root, resp_text))
+}
+
+fn refusal_with(actual: u64) -> SavingsRow {
     SavingsRow {
         baseline_tokens: actual,
         actual_tokens: actual,

@@ -145,6 +145,11 @@ impl BasemindComponent for PythonComponent {
                     "resolver-python answers module lookups, not rerank batches",
                 ));
             }
+            Request::Ner(_) | Request::Tokenize(_) => {
+                return Err(ComponentCallError::new(
+                    "resolver-python answers module lookups, not NER or token counting",
+                ));
+            }
             Request::VectorUpsert(_)
             | Request::VectorSearch(_)
             | Request::VectorDelete(_)

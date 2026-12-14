@@ -24,14 +24,19 @@
 //! batches whose padded width depends on the host's `[resources] embed_batch_size`, so the two
 //! sides may differ in a vector's last bits; the engine's parity test pins the promised case.
 
+use std::sync::OnceLock;
+
 use basemind_component_protocol::{
-    BasemindComponent, Capability, ComponentCallError, Describe, EmbedBatch, EmbedBatchResult, PROTOCOL_VERSION,
-    Request, RerankBatch, RerankHit, RerankResult, Response, decode_request, encode_describe, encode_response,
+    BasemindComponent, Capability, ComponentCallError, Describe, EmbedBatch, EmbedBatchResult, NerBatch, NerEntity,
+    NerResult, PROTOCOL_VERSION, Request, RerankBatch, RerankHit, RerankResult, Response, TokenizeBatch,
+    TokenizeResult, decode_request, encode_describe, encode_response,
 };
 use xberg::EmbeddingConfig;
 use xberg::EmbeddingModelType;
+use xberg::NerBackend as _;
 use xberg::core::config::{RerankerConfig, RerankerModelType};
 use xberg::embeddings::{EMBEDDING_PRESETS, EmbeddingBackend, EmbeddingPreset};
+use xberg::types::entity::EntityCategory;
 
 #[cfg(feature = "vector")]
 pub mod vector;
@@ -192,6 +197,93 @@ fn config(model: &str) -> EmbeddingConfig {
     }
 }
 
+/// The blocking runtime xberg's NER backend runs on. Built once for the life of the helper.
+fn runtime() -> Result<&'static tokio::runtime::Runtime, String> {
+    static RUNTIME: OnceLock<Result<tokio::runtime::Runtime, String>> = OnceLock::new();
+    RUNTIME
+        .get_or_init(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()
+                .map_err(|error| format!("the NER runtime could not start: {error}"))
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
+/// The lowercase category string the core's blobs store.
+fn category_str(category: EntityCategory) -> String {
+    use EntityCategory::*;
+    match category {
+        Person => "person".to_string(),
+        Organization => "organization".to_string(),
+        Location => "location".to_string(),
+        Date => "date".to_string(),
+        Time => "time".to_string(),
+        Money => "money".to_string(),
+        Percent => "percent".to_string(),
+        Email => "email".to_string(),
+        Phone => "phone".to_string(),
+        Url => "url".to_string(),
+        Custom(name) => name,
+    }
+}
+
+/// Extract entities from `text` with xberg's ONNX GLiNER backend, the same backend and labels the
+/// core's `documents-ner` tier runs in process (#854).
+///
+/// An empty or blank text answers no entities without loading a model, so the model download is
+/// only paid when a document has something to recognise.
+///
+/// # Errors
+///
+/// An unknown model name, a model that could not be downloaded or loaded, or inference failure.
+pub fn ner(
+    text: &str,
+    model: Option<&str>,
+    categories: &[String],
+    custom_labels: &[String],
+) -> Result<Vec<NerEntity>, String> {
+    if text.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let categories: Vec<EntityCategory> = categories.iter().cloned().map(EntityCategory::from).collect();
+    let runtime = runtime()?;
+    let backend = runtime
+        .block_on(xberg::text::ner::gline::get_or_init_backend(model))
+        .map_err(|error| match model {
+            Some(model) => format!("loading the NER model `{model}`: {error}"),
+            None => format!("loading the default NER model: {error}"),
+        })?;
+    let entities = runtime
+        .block_on(backend.detect_with_custom(text, &categories, custom_labels))
+        .map_err(|error| format!("running named-entity recognition: {error}"))?;
+    Ok(entities
+        .into_iter()
+        .map(|entity| NerEntity {
+            text: entity.text,
+            category: category_str(entity.category),
+            start: entity.start,
+            end: entity.end,
+            confidence: entity.confidence,
+        })
+        .collect())
+}
+
+/// Count o200k tokens for each text, one count per text in request order, with the same xberg
+/// tokenizer the core's `tokenizer` feature calls (#854).
+///
+/// # Errors
+///
+/// None today: xberg falls back to its word estimate when the tokenizer is offline, exactly as the
+/// core's in-process path does.
+pub fn tokenize(texts: &[&str]) -> Result<Vec<u64>, String> {
+    Ok(texts
+        .iter()
+        .map(|text| xberg::chunking::count_tokens(text, None) as u64)
+        .collect())
+}
+
 /// The `semantic` component.
 #[derive(Default)]
 pub struct SemanticComponent {
@@ -268,6 +360,42 @@ impl SemanticComponent {
             reads: Vec::new(),
         })
     }
+
+    /// One NER batch: the entities of the document text.
+    fn ner_batch(&self, batch: &NerBatch) -> Result<NerResult, String> {
+        if batch.engine != ENGINE {
+            return Err(format!(
+                "named-entity recognition with `{}`: this component answers `{ENGINE}`",
+                batch.engine
+            ));
+        }
+        let entities = ner(
+            &batch.text,
+            batch.model.as_deref(),
+            &batch.categories,
+            &batch.custom_labels,
+        )?;
+        Ok(NerResult {
+            model: batch.model.clone(),
+            entities,
+            reads: Vec::new(),
+        })
+    }
+
+    /// One tokenize batch: one o200k count per text.
+    fn tokenize_batch(&self, batch: &TokenizeBatch) -> Result<TokenizeResult, String> {
+        if batch.engine != ENGINE {
+            return Err(format!(
+                "token counting with `{}`: this component answers `{ENGINE}`",
+                batch.engine
+            ));
+        }
+        let texts: Vec<&str> = batch.texts.iter().map(String::as_str).collect();
+        Ok(TokenizeResult {
+            counts: tokenize(&texts)?,
+            reads: Vec::new(),
+        })
+    }
 }
 
 impl BasemindComponent for SemanticComponent {
@@ -299,6 +427,18 @@ impl BasemindComponent for SemanticComponent {
                     engine: VECTOR_ENGINE.to_string(),
                     engine_version: VECTOR_ENGINE_VERSION.to_string(),
                 });
+                capabilities.push(Capability {
+                    capability: "ner".to_string(),
+                    languages: Vec::new(),
+                    engine: ENGINE.to_string(),
+                    engine_version: ENGINE_VERSION.to_string(),
+                });
+                capabilities.push(Capability {
+                    capability: "tokenize".to_string(),
+                    languages: Vec::new(),
+                    engine: ENGINE.to_string(),
+                    engine_version: ENGINE_VERSION.to_string(),
+                });
                 capabilities
             },
         };
@@ -329,6 +469,24 @@ impl BasemindComponent for SemanticComponent {
                     )));
                 }
                 Response::Reranked(self.rerank_batch(&batch).map_err(ComponentCallError::new)?)
+            }
+            Request::Ner(batch) => {
+                if !body.is_empty() {
+                    return Err(ComponentCallError::new(format!(
+                        "a NER batch carries its text in the header; {} body bytes accompanied it",
+                        body.len()
+                    )));
+                }
+                Response::Nered(self.ner_batch(&batch).map_err(ComponentCallError::new)?)
+            }
+            Request::Tokenize(batch) => {
+                if !body.is_empty() {
+                    return Err(ComponentCallError::new(format!(
+                        "a tokenize batch carries its texts in the header; {} body bytes accompanied it",
+                        body.len()
+                    )));
+                }
+                Response::Tokenized(self.tokenize_batch(&batch).map_err(ComponentCallError::new)?)
             }
             Request::Resolve(_) | Request::ResolveModule(_) => {
                 return Err(ComponentCallError::new(
