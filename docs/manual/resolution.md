@@ -113,6 +113,14 @@ the rows per grade, before any filter.
   `error` or `node_cap`. The engine reports as `prism`. `[code_intel] ruby_resolver = "tree-sitter"`,
   or `precise_resolution = false`, keeps the name-based references; changing it recomputes the Ruby
   files on the next scan, while a change of `ruby_autoload_paths` takes effect at the next stitch.
+  Two opt-in measurements guard the engine, both run by `scripts/ruby_gate.sh`: `gate <app> <app>`
+  samples 40 resolved edges from each of two Rails checkouts and fails when more than 1 is wrong
+  against the name-matching oracle (the sample is written to `BASEMIND_RUBY_GATE_REPORT` for the
+  comparison with trekr; a reviewer's extra verdicts go in `BASEMIND_RUBY_GATE_WRONG`), and `budget`
+  resolves a synthetic tree of 1,500 files (about 12 MB) in release and fails over the time and
+  peak-memory budgets (`BASEMIND_RUBY_BUDGET_MS`, `BASEMIND_RUBY_BUDGET_RSS_MB`). The CI job
+  `ruby-targets` compiles the feature on darwin arm64, linux gnu x64 and arm64, windows msvc and
+  musl.
 - **Solidity.** With the `code-intel-solidity` feature (in `code-intel` and `full`), references
   inside a `.sol` file bind through Slang's binding graph: parameters and locals, state
   variables, modifiers, events, errors and file-level constants, base contracts in the inheritance
