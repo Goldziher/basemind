@@ -138,3 +138,29 @@ fn a_disabled_configuration_touches_nothing() {
     config.enabled = false;
     assert!(!touches_configured_index(dir.path(), &config, &["index.scip".to_string()]));
 }
+
+#[test]
+fn the_touched_indexes_are_the_changed_paths_that_name_one() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("index.scip"), b"x").expect("write");
+    let config = enabled_with(vec![entry("index.scip", 8)]);
+    let rels = ["src/main.go".to_string(), "index.scip".to_string(), "index.scip.bak".to_string()];
+    assert_eq!(
+        touched_configured_indexes(dir.path(), &config, &rels),
+        vec!["index.scip".to_string()]
+    );
+}
+
+#[test]
+fn rebuilt_index_paths_keep_only_configured_indexes_and_nothing_when_disabled() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("index.scip"), b"x").expect("write");
+    let mut config = enabled_with(vec![entry("index.scip", 8)]);
+    let dropped = vec![dir.path().join("index.scip"), dir.path().join("other.scip")];
+    assert_eq!(
+        rebuilt_index_paths(dir.path(), &config, &dropped),
+        vec![dir.path().join("index.scip")]
+    );
+    config.enabled = false;
+    assert!(rebuilt_index_paths(dir.path(), &config, &dropped).is_empty());
+}

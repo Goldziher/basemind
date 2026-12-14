@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `code-search` no longer implies `intelligence` (#854, ADR-0064): a build with `code-search` alone carries the chunk index, the BM25 and symbol lanes and the seams, and takes embeddings and the dataset from the `semantic` component. In-core code search needs `intelligence` as well, which `full` carries, and the in-core cross-encoder moved there with it (`intelligence` now enables xberg's reranker presets; a `code-search`-only build lists and fetches no reranker, since the component owns that model). `code-search` now implies `embed-presets` and `anyhow`.
 - `memory` no longer implies `intelligence` (#854, ADR-0064): a build with `memory` alone carries the notes' index, the lexical lane and the seams, and takes embeddings and the dataset from the `semantic` component (ADR-0065). `full` still carries `intelligence`, so the shipped binary is unchanged; a source build with `memory` alone needs the component, and answers a model-unavailable error naming `[components]` when it is not installed. `memory` now implies `embed-presets` (the preset table without ONNX Runtime).
 
 ### Added
