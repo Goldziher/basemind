@@ -421,6 +421,10 @@ split-debuginfo = "packed"
 panic = "unwind"
 
 [[example]]
+name = "python_resolver_dump"
+required-features = ["code-intel-ty"]
+
+[[example]]
 name = "doc_measure"
 required-features = ["documents"]
 

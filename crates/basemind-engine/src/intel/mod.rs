@@ -114,6 +114,12 @@ pub(crate) mod python_facts;
 /// policy and the per-worker memory budget.
 #[cfg(feature = "code-intel-ty")]
 pub mod python_hybrid;
+/// The ty database one resolve worker reuses across Python files (feature `code-intel-ty`).
+#[cfg(feature = "code-intel-ty")]
+mod ty_db;
+/// The ty-backed Python name and attribute engine (feature `code-intel-ty`).
+#[cfg(feature = "code-intel-ty")]
+pub mod ty_engine;
 /// The process-wide `[code_intel] python_resolver` mode of a scan.
 pub mod python_resolver;
 pub mod resolve;
