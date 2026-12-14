@@ -458,3 +458,11 @@ mod tests;
 #[cfg(test)]
 #[path = "ruby_prism_golden_tests.rs"]
 mod golden;
+
+#[cfg(test)]
+#[path = "ruby_prism_gate_tests.rs"]
+mod gate;
+
+#[cfg(test)]
+#[path = "ruby_prism_budget_tests.rs"]
+mod budget;
