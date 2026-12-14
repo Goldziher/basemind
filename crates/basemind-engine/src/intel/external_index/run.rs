@@ -146,7 +146,7 @@ fn check_output(command: &IndexerCommand) -> Result<u64, RunError> {
             max: command.max_bytes,
         });
     }
-    Ok(meta.len())
+    Ok(if command.directory { 0 } else { meta.len() })
 }
 
 #[cfg(test)]

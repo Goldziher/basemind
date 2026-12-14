@@ -195,6 +195,12 @@ fn a_compiler_index_that_cannot_be_read_fails_that_index_only() {
         let fixture = fixture();
         let mut config = config(true);
         config.index[0].format = format;
+        if format == ExternalIndexFormat::Indexstore {
+            let store = fixture.root.join("store");
+            std::fs::create_dir(&store).expect("store dir");
+            std::fs::write(store.join("garbage"), b"not a store").expect("write");
+            config.index[0].path = "store".to_string();
+        }
         let outcome = run(&fixture, &config);
         assert!(
             matches!(&outcome.indexes[0].run, IndexRun::Failed(_)),
