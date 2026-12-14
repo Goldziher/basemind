@@ -137,9 +137,10 @@ pub use crate::extract::SCHEMA_VER;
 ///   (`String args[]`) or a marker annotation as an annotation argument, so such files gain facts.
 /// - 50: Rust and Kotlin files keep the edges from a use to its own import binding apart from `intra`, in
 ///   `import_bound`, for the import join that redirects them to the imported definition.
-/// - 51: C# files record the names their `using` aliases bind as imports, and keep the edges from a use to
+/// - 51: C# files with a qualified namespace name of six to eight segments build their stack graph, so they gain facts.
+/// - 52: C# files record the names their `using` aliases bind as imports, and keep the edges from a use to
 ///   an alias in `import_bound` for the import join.
-pub const RESOLVE_EPOCH: u16 = 51;
+pub const RESOLVE_EPOCH: u16 = 52;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
