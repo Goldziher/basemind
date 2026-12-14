@@ -222,7 +222,9 @@ pub(crate) fn stage_input(scratch: &Path, source: &Path) -> io::Result<StagedInp
     let name = source
         .file_name()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "the document has no file name"))?;
-    let dir = scratch.join(INPUT_DIR).join(NEXT.fetch_add(1, Ordering::Relaxed).to_string());
+    let dir = scratch
+        .join(INPUT_DIR)
+        .join(NEXT.fetch_add(1, Ordering::Relaxed).to_string());
     std::fs::create_dir_all(&dir)?;
     let staged = StagedInput { path: dir.join(name) };
     if std::fs::hard_link(source, &staged.path).is_err() {
@@ -316,9 +318,15 @@ mod tests {
             Path::new("/opt/bin/basemind"),
             Some(PathBuf::from("/srv/tessdata")),
         );
-        assert_eq!(setting.read_roots, [PathBuf::from("/opt/bin"), PathBuf::from("/srv/tessdata")]);
+        assert_eq!(
+            setting.read_roots,
+            [PathBuf::from("/opt/bin"), PathBuf::from("/srv/tessdata")]
+        );
         let bare = SandboxSetting::new(DocSandbox::Auto, Path::new("basemind"), None);
-        assert!(bare.read_roots.is_empty(), "a bare program name has no directory to grant");
+        assert!(
+            bare.read_roots.is_empty(),
+            "a bare program name has no directory to grant"
+        );
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]

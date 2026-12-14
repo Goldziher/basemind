@@ -136,7 +136,7 @@ pub struct Workspace {
     /// The host's reranker, when it supplied one ([`Workspace::set_reranker`]); the searches run
     /// xberg's configured cross-encoder otherwise.
     #[cfg(any(feature = "documents", feature = "code-search"))]
-    pub(crate) reranker: std::sync::OnceLock<Arc<dyn crate::embeddings::Reranker>>,
+    pub(crate) reranker: std::sync::OnceLock<Arc<dyn crate::rerank_seam::Reranker>>,
     /// The host's budget estimate, when it supplied one ([`Workspace::set_token_estimate`]); budgets
     /// estimate bytes / 4 otherwise.
     pub(crate) token_estimate: std::sync::OnceLock<Arc<dyn crate::engine::tokens::TokenEstimate>>,
@@ -343,7 +343,7 @@ pub struct Workspace {
     /// The host's reranker, when it supplied one ([`Workspace::set_reranker`]); the searches run
     /// xberg's configured cross-encoder otherwise.
     #[cfg(any(feature = "documents", feature = "code-search"))]
-    pub(crate) reranker: std::sync::OnceLock<Arc<dyn crate::embeddings::Reranker>>,
+    pub(crate) reranker: std::sync::OnceLock<Arc<dyn crate::rerank_seam::Reranker>>,
     /// The host's budget estimate, when it supplied one ([`Workspace::set_token_estimate`]); budgets
     /// estimate bytes / 4 otherwise.
     pub(crate) token_estimate: std::sync::OnceLock<Arc<dyn crate::engine::tokens::TokenEstimate>>,

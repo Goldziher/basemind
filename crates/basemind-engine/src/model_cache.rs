@@ -92,6 +92,7 @@ fn is_cached(hub: &Path, repo: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "intelligence")]
     use crate::models::list;
 
     fn policy(offline: bool, cache: &Path) -> ModelPolicy {

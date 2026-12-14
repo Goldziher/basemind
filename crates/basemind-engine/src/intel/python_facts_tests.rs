@@ -101,7 +101,12 @@ fn imports(src: &str) -> Vec<ImportRow> {
 }
 
 fn import(local: &str, specifier: &str, imported: Option<&str>, start: u32) -> ImportRow {
-    (local.to_string(), specifier.to_string(), imported.map(str::to_string), start)
+    (
+        local.to_string(),
+        specifier.to_string(),
+        imported.map(str::to_string),
+        start,
+    )
 }
 
 #[test]
@@ -121,7 +126,10 @@ fn import_forms_bind_the_local_name_at_its_identifier() {
             "from .impl import helper as helper\n",
             vec![import("helper", ".impl", Some("helper"), 28)],
         ),
-        ("from ..pkg.mod import g\n", vec![import("g", "..pkg.mod", Some("g"), 22)]),
+        (
+            "from ..pkg.mod import g\n",
+            vec![import("g", "..pkg.mod", Some("g"), 22)],
+        ),
         ("from m import *\n", vec![]),
     ];
     for (src, expected) in cases {
@@ -178,7 +186,10 @@ fn a_star_import_binds_no_import_edge() {
 #[test]
 fn a_star_import_inside_a_conditional_is_still_a_module_level_reexport() {
     let src = "try:\n    from fast import *\nexcept ImportError:\n    from slow import *\n";
-    let specifiers: Vec<String> = star_reexports(src).into_iter().map(|(specifier, _)| specifier).collect();
+    let specifiers: Vec<String> = star_reexports(src)
+        .into_iter()
+        .map(|(specifier, _)| specifier)
+        .collect();
     assert_eq!(specifiers, ["fast", "slow"]);
 }
 

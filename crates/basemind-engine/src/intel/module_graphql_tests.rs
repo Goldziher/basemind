@@ -104,7 +104,11 @@ fn project() -> tempfile::TempDir {
     write(dir.path(), "api/schema.graphqls", SCHEMA);
     write(dir.path(), "api/types/user.graphqls", USER);
     write(dir.path(), "api/ops/user.graphql", OPERATION);
-    write(dir.path(), "api/node_modules/dep/schema.graphqls", "type Query { user: Nope }\n");
+    write(
+        dir.path(),
+        "api/node_modules/dep/schema.graphqls",
+        "type Query { user: Nope }\n",
+    );
     write(dir.path(), "other/schema.graphqls", "type User { other: Int }\n");
     dir
 }

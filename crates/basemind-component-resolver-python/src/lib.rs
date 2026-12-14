@@ -140,6 +140,11 @@ impl BasemindComponent for PythonComponent {
                     "resolver-python answers module lookups, not embedding batches",
                 ));
             }
+            Request::Rerank(_) => {
+                return Err(ComponentCallError::new(
+                    "resolver-python answers module lookups, not rerank batches",
+                ));
+            }
             Request::VectorUpsert(_)
             | Request::VectorSearch(_)
             | Request::VectorDelete(_)

@@ -18,7 +18,10 @@ fn metadata_decodes_the_tool_and_the_root() {
 fn a_document_decodes_its_path_encoding_text_and_occurrences() {
     let encoded = Doc::new(
         "pkg/a.go",
-        vec![def(0, 5, 8, "scip-go gomod m v1 pkg/Foo#"), reference(2, 1, 4, "scip-go gomod m v1 pkg/Foo#")],
+        vec![
+            def(0, 5, 8, "scip-go gomod m v1 pkg/Foo#"),
+            reference(2, 1, 4, "scip-go gomod m v1 pkg/Foo#"),
+        ],
     )
     .with_text("type Foo\n")
     .with_encoding(2)
@@ -61,11 +64,17 @@ fn a_four_number_range_keeps_both_lines() {
 
 #[test]
 fn a_malformed_range_drops_the_occurrence_and_is_counted() {
-    for bad in [vec![1, 2], vec![1, 2, 3, 4, 5], vec![-1, 0, 1], vec![3, 5, 2], vec![2, 5, 1, 0]] {
+    for bad in [
+        vec![1, 2],
+        vec![1, 2, 3, 4, 5],
+        vec![-1, 0, 1],
+        vec![3, 5, 2],
+        vec![2, 5, 1, 0],
+    ] {
         let mut doc = Doc::new("a.go", vec![def(0, 0, 1, "s"), def(0, 0, 1, "t")]);
         doc.occurrences[0].range = bad.clone();
         let encoded = doc.encode();
-    let document = parse_document(&encoded).expect("decode");
+        let document = parse_document(&encoded).expect("decode");
         assert_eq!(document.occurrences.len(), 1, "{bad:?}");
         assert_eq!(document.malformed_ranges, 1, "{bad:?}");
     }

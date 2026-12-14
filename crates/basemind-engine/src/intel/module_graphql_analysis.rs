@@ -101,8 +101,13 @@ fn input_fields(fields: &[Node<ast::InputValueDefinition>]) -> Vec<FieldShape<'_
 }
 
 fn shape(definition: &Definition) -> Option<Shape<'_>> {
-    let (name, extension, references, directives, fields): (&Name, bool, Vec<&Name>, &ast::DirectiveList, Vec<FieldShape<'_>>) =
-        match definition {
+    let (name, extension, references, directives, fields): (
+        &Name,
+        bool,
+        Vec<&Name>,
+        &ast::DirectiveList,
+        Vec<FieldShape<'_>>,
+    ) = match definition {
         Definition::ObjectTypeDefinition(def) => (
             &def.name,
             false,
@@ -385,7 +390,10 @@ impl Linker<'_> {
                     self.selections(info.map(|info| info.ty.as_str()), &field.selection_set);
                 }
                 Selection::FragmentSpread(spread) => {
-                    self.link(&spread.fragment_name, index.fragments.get(spread.fragment_name.as_str()));
+                    self.link(
+                        &spread.fragment_name,
+                        index.fragments.get(spread.fragment_name.as_str()),
+                    );
                     self.link_directives(&spread.directives);
                 }
                 Selection::InlineFragment(inline) => {

@@ -137,11 +137,10 @@ mod tests {
     }
 }
 
-// `sql-ast` raises EXTRACT_EPOCH by one, so the recorded rows describe a build without it.
-#[cfg(all(test, not(feature = "sql-ast")))]
+#[cfg(test)]
 #[path = "format_guard_tests.rs"]
 mod format_guard_tests;
 
-#[cfg(all(test, not(feature = "sql-ast")))]
+#[cfg(test)]
 #[path = "format_golden_tests.rs"]
 mod format_golden_tests;

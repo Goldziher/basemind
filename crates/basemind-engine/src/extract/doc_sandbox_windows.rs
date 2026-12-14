@@ -99,16 +99,16 @@ pub(super) fn apply(policy: &SandboxPolicy) -> Enforcement {
     let mut enforcement = Enforcement::default();
     match lower_integrity() {
         Ok(()) => enforcement.enforced.push("low integrity".to_string()),
-        Err(error) => enforcement
-            .notices
-            .push(format!("could not lower the worker to low integrity ({error}); it can write wherever the user can")),
+        Err(error) => enforcement.notices.push(format!(
+            "could not lower the worker to low integrity ({error}); it can write wherever the user can"
+        )),
     }
     if policy.deny_process_creation {
         match limit_job() {
             Ok(()) => enforcement.enforced.push("job object (no child process)".to_string()),
-            Err(error) => enforcement
-                .notices
-                .push(format!("could not limit the worker's job object ({error}); it can start processes")),
+            Err(error) => enforcement.notices.push(format!(
+                "could not limit the worker's job object ({error}); it can start processes"
+            )),
         }
     }
     enforcement
@@ -137,7 +137,11 @@ fn lower_integrity() -> io::Result<()> {
             };
             let length = std::mem::size_of::<TokenMandatoryLabel>() as u32 + GetLengthSid(sid);
             let set = SetTokenInformation(token, TOKEN_INTEGRITY_LEVEL_CLASS, (&raw mut label).cast(), length);
-            let result = if set == 0 { Err(io::Error::last_os_error()) } else { Ok(()) };
+            let result = if set == 0 {
+                Err(io::Error::last_os_error())
+            } else {
+                Ok(())
+            };
             CloseHandle(token);
             result
         };

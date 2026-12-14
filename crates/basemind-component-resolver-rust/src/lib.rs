@@ -95,6 +95,7 @@ impl<L: Loader> RustComponent<L> {
             Request::Resolve(_)
             | Request::Extract(_)
             | Request::Embed(_)
+            | Request::Rerank(_)
             | Request::VectorUpsert(_)
             | Request::VectorSearch(_)
             | Request::VectorDelete(_)

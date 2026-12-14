@@ -260,7 +260,10 @@ fn probe_version(binary: &Path, version_args: &[&str]) -> Option<String> {
     }
     let mut text = String::new();
     std::io::Read::read_to_string(child.stdout.as_mut()?, &mut text).ok()?;
-    text.lines().map(str::trim).find(|line| !line.is_empty()).map(str::to_string)
+    text.lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(str::to_string)
 }
 
 /// Detect every family. `path_dirs` are the `PATH` directories (the caller reads the environment);

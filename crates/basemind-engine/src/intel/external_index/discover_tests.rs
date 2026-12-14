@@ -16,7 +16,10 @@ fn discovery_finds_scip_files_at_the_root_and_in_the_known_directories() {
     touch(dir.path(), "src/deep.scip", b"e");
     touch(dir.path(), "notes.txt", b"f");
     let rels: Vec<String> = discover(dir.path()).into_iter().map(|a| a.rel).collect();
-    assert_eq!(rels, vec![".scip/go.scip", "build/x.scip", "index.scip", "target/y.scip"]);
+    assert_eq!(
+        rels,
+        vec![".scip/go.scip", "build/x.scip", "index.scip", "target/y.scip"]
+    );
 }
 
 #[test]
@@ -29,7 +32,10 @@ fn discovery_reports_a_hiedb_and_a_swiftpm_index_store() {
     assert_eq!(
         formats,
         vec![
-            (".build/arm64-apple-macosx/index/store".to_string(), ExternalIndexFormat::Indexstore),
+            (
+                ".build/arm64-apple-macosx/index/store".to_string(),
+                ExternalIndexFormat::Indexstore
+            ),
             ("project.hiedb".to_string(), ExternalIndexFormat::Hiedb),
         ]
     );

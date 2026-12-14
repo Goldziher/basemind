@@ -141,13 +141,17 @@ fn restrict_filesystem(policy: &SandboxPolicy) -> Result<i32, String> {
     if ruleset < 0 {
         return Err(format!("Landlock refused a ruleset ({})", io::Error::last_os_error()));
     }
-    let ruleset = libc::c_int::try_from(ruleset).map_err(|_| "Landlock returned an out-of-range descriptor".to_string())?;
+    let ruleset =
+        libc::c_int::try_from(ruleset).map_err(|_| "Landlock returned an out-of-range descriptor".to_string())?;
     let outcome = add_grants(ruleset, policy, handled).and_then(|()| {
         // SAFETY: `ruleset` is the descriptor created above; the call takes no pointers.
         if unsafe { libc::syscall(SYS_LANDLOCK_RESTRICT_SELF, ruleset, 0 as libc::c_ulong) } == 0 {
             Ok(())
         } else {
-            Err(format!("Landlock refused to restrict the worker ({})", io::Error::last_os_error()))
+            Err(format!(
+                "Landlock refused to restrict the worker ({})",
+                io::Error::last_os_error()
+            ))
         }
     });
     // SAFETY: `ruleset` is a descriptor this function owns and has not closed.
@@ -177,7 +181,10 @@ fn add_grants(ruleset: libc::c_int, policy: &SandboxPolicy, handled: u64) -> Res
         // SAFETY: `fd` was opened by `open_path` and is closed once.
         unsafe { libc::close(fd) };
         if added != 0 {
-            return Err(format!("Landlock refused a rule for {} ({error})", grant.path.display()));
+            return Err(format!(
+                "Landlock refused a rule for {} ({error})",
+                grant.path.display()
+            ));
         }
     }
     Ok(())
@@ -258,7 +265,10 @@ const AUDIT_ARCH: Option<u32> = None;
 /// Load the seccomp filter for `policy`.
 fn install_seccomp(policy: &SandboxPolicy) -> Result<(), String> {
     let Some(arch) = AUDIT_ARCH else {
-        return Err("seccomp is not configured for this CPU architecture; the worker keeps network and process creation".to_string());
+        return Err(
+            "seccomp is not configured for this CPU architecture; the worker keeps network and process creation"
+                .to_string(),
+        );
     };
     let program = seccomp_program(arch, &seccomp_rules(policy));
     let filter = libc::sock_fprog {
@@ -308,7 +318,10 @@ mod tests {
         assert_eq!(handled_fs(1) & (FS_REFER | FS_TRUNCATE), 0);
         assert_eq!(handled_fs(2) & FS_TRUNCATE, 0);
         assert_ne!(handled_fs(3) & FS_TRUNCATE, 0);
-        assert_eq!(allowed_rights(Access::ReadWrite, false, handled_fs(1)), FS_READ_FILE | FS_WRITE_FILE);
+        assert_eq!(
+            allowed_rights(Access::ReadWrite, false, handled_fs(1)),
+            FS_READ_FILE | FS_WRITE_FILE
+        );
     }
 
     /// Run `probe` in a forked child and return its exit code. The child makes only direct system
@@ -325,7 +338,10 @@ mod tests {
         let mut status = 0;
         // SAFETY: `status` is a valid out-parameter and `pid` is this test's child.
         assert_eq!(unsafe { libc::waitpid(pid, &mut status, 0) }, pid);
-        assert!(libc::WIFEXITED(status), "the probe child did not exit normally ({status})");
+        assert!(
+            libc::WIFEXITED(status),
+            "the probe child did not exit normally ({status})"
+        );
         libc::WEXITSTATUS(status)
     }
 

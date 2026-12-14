@@ -11,6 +11,12 @@ rust-version.workspace = true
 name = "basemind-component-documents"
 path = "src/main.rs"
 
+[features]
+default = []
+# Tesseract OCR for images and PDF pages with no text layer (#855). Off by default because it
+# compiles leptonica and tesseract from source; the release build enables it.
+ocr = ["xberg/ocr"]
+
 [dependencies]
 basemind-component-protocol = { path = "../basemind-component-protocol" }
 blake3 = "1"
@@ -25,9 +31,9 @@ toml = "1.2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 xberg = { git = "https://github.com/xberg-io/xberg", branch = "main", default-features = false, features = [
   "chunking",
-  # Every pure-Rust format the core's `documents` tier extracts. PDF is absent on purpose: its
-  # feature links pdfium, which the archive has to carry and sign, and that is the native-libraries
-  # slice of #855. OCR and HEIC are the same story.
+  # Every pure-Rust format the core's `documents` tier extracts. `pdf` is the native Rust engine
+  # (`xberg-native-pdf`), not the optional pdfium renderer (`pdf-pdfium`), so it adds no library the
+  # archive has to carry and sign. OCR and HEIC are the native-libraries slice of #855.
   "excel",
   "email",
   "html",
@@ -38,6 +44,7 @@ xberg = { git = "https://github.com/xberg-io/xberg", branch = "main", default-fe
   "mdx",
   "notebook",
   "office",
+  "pdf",
   "quality",
   "summarization",
   "simd-utf8",

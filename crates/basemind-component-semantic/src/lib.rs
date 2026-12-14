@@ -26,10 +26,11 @@
 
 use basemind_component_protocol::{
     BasemindComponent, Capability, ComponentCallError, Describe, EmbedBatch, EmbedBatchResult, PROTOCOL_VERSION,
-    Request, Response, decode_request, encode_describe, encode_response,
+    Request, RerankBatch, RerankHit, RerankResult, Response, decode_request, encode_describe, encode_response,
 };
 use xberg::EmbeddingConfig;
 use xberg::EmbeddingModelType;
+use xberg::core::config::{RerankerConfig, RerankerModelType};
 use xberg::embeddings::{EMBEDDING_PRESETS, EmbeddingBackend, EmbeddingPreset};
 
 #[cfg(feature = "vector")]
@@ -40,6 +41,20 @@ pub const COMPONENT: &str = "semantic";
 
 /// The engine id the host expects these vectors from: the embedding API the presets run on.
 pub const ENGINE: &str = "xberg";
+
+/// Where the reranker weights live, resolved the way the host resolves them so a warm cache is
+/// shared: `BASEMIND_MODEL_CACHE_DIR`, else `HF_HUB_CACHE`, else `$HF_HOME/hub`.
+fn model_cache_dir() -> Option<std::path::PathBuf> {
+    if let Some(dir) = std::env::var_os("BASEMIND_MODEL_CACHE_DIR").filter(|value| !value.is_empty()) {
+        return Some(dir.into());
+    }
+    if let Some(dir) = std::env::var_os("HF_HUB_CACHE").filter(|value| !value.is_empty()) {
+        return Some(dir.into());
+    }
+    std::env::var_os("HF_HOME")
+        .filter(|value| !value.is_empty())
+        .map(|home| std::path::PathBuf::from(home).join("hub"))
+}
 
 /// The xberg release the component links, for the capability row. Informational: the host routes by
 /// the component id, and alef's lock is what pins the build.
@@ -193,6 +208,54 @@ impl SemanticComponent {
         Self::default()
     }
 
+    /// Score `batch.documents` against `batch.query` with the preset `batch.model`, best first.
+    ///
+    /// An unknown preset is refused before a model is touched, so a typo cannot start a download;
+    /// an empty document list is a well-formed batch with no hits.
+    fn rerank_batch(&self, batch: &RerankBatch) -> Result<RerankResult, String> {
+        if batch.engine != ENGINE {
+            return Err(format!(
+                "reranking with `{}`: this component answers `{ENGINE}`",
+                batch.engine
+            ));
+        }
+        if batch.query.trim().is_empty() {
+            return Err("a rerank batch needs a non-empty query".to_string());
+        }
+        if batch.documents.is_empty() {
+            return Ok(RerankResult {
+                model: batch.model.clone(),
+                hits: Vec::new(),
+                reads: Vec::new(),
+            });
+        }
+        if xberg::get_reranker_preset(&batch.model).is_none() {
+            return Err(format!("unknown reranker preset `{}`", batch.model));
+        }
+        let config = RerankerConfig {
+            model: RerankerModelType::Preset {
+                name: batch.model.clone(),
+            },
+            top_k: (batch.top > 0).then_some(batch.top as usize),
+            cache_dir: model_cache_dir(),
+            ..Default::default()
+        };
+        let scored = xberg::rerank(batch.query.clone(), batch.documents.clone(), &config)
+            .map_err(|error| format!("reranking with `{}`: {error}", batch.model))?;
+        let hits = scored
+            .into_iter()
+            .map(|hit| RerankHit {
+                index: u32::try_from(hit.index).unwrap_or(u32::MAX),
+                score: hit.score,
+            })
+            .collect();
+        Ok(RerankResult {
+            model: batch.model.clone(),
+            hits,
+            reads: Vec::new(),
+        })
+    }
+
     /// One embedding batch: the vectors, or the reason the whole batch failed.
     fn embed_batch(&self, batch: &EmbedBatch) -> Result<EmbedBatchResult, String> {
         let texts: Vec<&str> = batch.texts.iter().map(String::as_str).collect();
@@ -257,6 +320,15 @@ impl BasemindComponent for SemanticComponent {
                     )));
                 }
                 Response::Embedded(self.embed_batch(&batch).map_err(ComponentCallError::new)?)
+            }
+            Request::Rerank(batch) => {
+                if !body.is_empty() {
+                    return Err(ComponentCallError::new(format!(
+                        "a rerank batch carries its documents in the header; {} body bytes accompanied it",
+                        body.len()
+                    )));
+                }
+                Response::Reranked(self.rerank_batch(&batch).map_err(ComponentCallError::new)?)
             }
             Request::Resolve(_) | Request::ResolveModule(_) => {
                 return Err(ComponentCallError::new(
@@ -353,4 +425,60 @@ fn refuse_body(body: &[u8], what: &str) -> Result<(), ComponentCallError> {
 /// the host closes the stream. `main` prints it and exits nonzero.
 pub fn serve() -> Result<(), basemind_component_protocol::producer::ServeError> {
     basemind_component_protocol::producer::serve_stdio(&SemanticComponent::new())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A preset this build does not know is refused before a model is touched, so a typo in a
+    /// configuration cannot start a download.
+    #[test]
+    fn an_unknown_reranker_preset_is_refused_before_a_model_load() {
+        let component = SemanticComponent::new();
+        let batch = RerankBatch {
+            config_id: 0,
+            engine: ENGINE.to_string(),
+            model: "no-such-preset".to_string(),
+            query: "retry".to_string(),
+            documents: vec!["a passage".to_string()],
+            top: 1,
+        };
+        let error = component
+            .rerank_batch(&batch)
+            .expect_err("an unknown preset is refused");
+        assert!(error.contains("no-such-preset"), "{error}");
+    }
+
+    /// Nothing to score is a well-formed batch, not an error, and the preset is echoed.
+    #[test]
+    fn an_empty_rerank_batch_answers_no_hits() {
+        let component = SemanticComponent::new();
+        let batch = RerankBatch {
+            config_id: 0,
+            engine: ENGINE.to_string(),
+            model: "balanced".to_string(),
+            query: "retry".to_string(),
+            documents: Vec::new(),
+            top: 5,
+        };
+        let answer = component.rerank_batch(&batch).expect("an empty batch answers");
+        assert!(answer.hits.is_empty());
+        assert_eq!(answer.model, "balanced");
+    }
+
+    /// A batch for another engine is refused rather than scored with xberg's.
+    #[test]
+    fn a_rerank_batch_for_another_engine_is_refused() {
+        let component = SemanticComponent::new();
+        let batch = RerankBatch {
+            config_id: 0,
+            engine: "ort".to_string(),
+            model: "balanced".to_string(),
+            query: "retry".to_string(),
+            documents: vec!["a passage".to_string()],
+            top: 1,
+        };
+        assert!(component.rerank_batch(&batch).is_err());
+    }
 }

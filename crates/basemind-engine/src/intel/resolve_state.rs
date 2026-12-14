@@ -47,8 +47,8 @@ use std::path::Path;
 
 use ahash::{AHashMap, AHashSet};
 
-use crate::config::{CodeIntelConfig, MaxFootprint};
 use crate::config::list_only::ListedEntry;
+use crate::config::{CodeIntelConfig, MaxFootprint};
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 use crate::index::view::IndexView;
 use crate::intel::model::RESOLVE_EPOCH;

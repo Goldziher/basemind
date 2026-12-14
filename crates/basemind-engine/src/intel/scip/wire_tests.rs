@@ -68,5 +68,8 @@ fn skip_steps_over_every_supported_wire_type() {
     cursor.skip(WireType::Fixed32).expect("fixed32");
     cursor.skip(WireType::Delimited).expect("delimited");
     assert!(cursor.at_end());
-    assert_eq!(Cursor::new(&[1, 2]).skip(WireType::Fixed32), Err(DecodeError::Truncated));
+    assert_eq!(
+        Cursor::new(&[1, 2]).skip(WireType::Fixed32),
+        Err(DecodeError::Truncated)
+    );
 }

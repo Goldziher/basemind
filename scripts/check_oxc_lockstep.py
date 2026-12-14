@@ -59,7 +59,9 @@ def problems(lock: str, manifest: str) -> list[str]:
             found.append(f"{name} is locked at {len(locked)} versions ({', '.join(sorted(locked))})")
     distinct = sorted({version for locked in versions.values() for version in locked})
     if len(distinct) > 1:
-        found.append(f"oxc crates are locked at {len(distinct)} versions ({', '.join(distinct)}); they release in lockstep")
+        found.append(
+            f"oxc crates are locked at {len(distinct)} versions ({', '.join(distinct)}); they release in lockstep"
+        )
     required = requirements(manifest)
     if not required:
         found.append("no oxc crate is required by the engine Cargo.toml")

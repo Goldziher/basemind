@@ -23,7 +23,10 @@ pub mod doc_record;
 #[cfg(feature = "documents")]
 pub(crate) mod doc_sandbox;
 #[cfg(feature = "documents")]
-#[allow(dead_code, reason = "each platform builds its sandbox from one half of these filters; tests cover both")]
+#[allow(
+    dead_code,
+    reason = "each platform builds its sandbox from one half of these filters; tests cover both"
+)]
 mod doc_sandbox_filters;
 #[cfg(all(feature = "documents", target_os = "linux"))]
 mod doc_sandbox_linux;
@@ -56,14 +59,16 @@ pub mod l1;
 pub mod l2;
 pub mod l3;
 pub mod locals;
-mod metrics;
 #[cfg(test)]
 mod lua_override_tests;
+mod metrics;
 #[cfg(test)]
 mod override_parity_tests;
 mod query_walk;
 mod rationale;
 mod rust_macro_items;
+#[cfg(test)]
+mod solidity_tests;
 #[cfg(feature = "sql-ast")]
 pub(crate) mod sql_ast;
 #[cfg(all(test, feature = "sql-ast"))]
@@ -76,8 +81,6 @@ mod starlark_header;
 pub mod symbol_id;
 #[cfg(test)]
 mod symbol_id_tests;
-#[cfg(test)]
-mod solidity_tests;
 #[cfg(test)]
 mod symbol_kinds_proto_tests;
 #[cfg(test)]
@@ -232,14 +235,15 @@ pub const SCHEMA_VER: u16 = crate::version::BLOB_FORMAT;
 ///   qualified interface as an inheritance edge, not only a bare name.
 /// - 31: chunking and enrichment moved into the `documents` helper, so a blob written by the
 ///   previous pipeline is re-extracted instead of reused.
-/// - 32: Lua `require` calls and Solidity imports are captured as import edges.
+/// - 32: the resolver query set grew (GraphQL, proto, Starlark, Solidity and the PHP/Lua/Rust
+///   additions), which changes what every build extracts; it also carries the SQL output the
+///   `sql-ast` feature adds (dialect-normalized relation names, `CREATE INDEX ... ON`, triggers and
+///   foreign keys). One bump for both, because the query change re-extracts a default build anyway,
+///   so the feature no longer needs an epoch of its own.
 /// - 33: Ruby calls include bare identifiers and constant references (a constant-receiver `new` reports
 ///   the class), `include A::B` is an implementation, and `attr_*`, `Struct.new`, `Data.define` and
 ///   `define_method` with a literal name are symbols.
-/// - 34 (only in a build with the `sql-ast` feature, which keeps 33 otherwise so a default build never
-///   re-extracts): SQL calls carry sqlparser's dialect-normalized relation names and gain the relations of
-///   `CREATE INDEX ... ON`, triggers and foreign keys.
-pub const EXTRACT_EPOCH: u16 = if cfg!(feature = "sql-ast") { 34 } else { 33 };
+pub const EXTRACT_EPOCH: u16 = 33;
 
 #[derive(Debug, Error)]
 pub enum ExtractError {

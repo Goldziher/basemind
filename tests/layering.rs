@@ -207,6 +207,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("upgrade_plan", Core),
     ("vector_backend", Core),
     ("vector_backend_memory", Core),
+    ("rerank_seam", Core),
     ("vector_seam", Core),
     ("version", Core),
     ("watch_health", Core),

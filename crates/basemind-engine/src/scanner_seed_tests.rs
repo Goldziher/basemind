@@ -161,8 +161,20 @@ fn a_worktree_of_an_indexed_tree_is_indexed_without_reading_its_files() {
         assert_same_entries(&control_store, &seeded_store);
         let (a, b) = (control_report.stats, seeded_report.stats);
         assert_eq!(
-            (a.updated, a.reused_extraction, a.skipped_unchanged, a.read_failed, a.extract_failed),
-            (b.updated, b.reused_extraction, b.skipped_unchanged, b.read_failed, b.extract_failed),
+            (
+                a.updated,
+                a.reused_extraction,
+                a.skipped_unchanged,
+                a.read_failed,
+                a.extract_failed
+            ),
+            (
+                b.updated,
+                b.reused_extraction,
+                b.skipped_unchanged,
+                b.read_failed,
+                b.extract_failed
+            ),
             "the scan reports the same outcome (code_search={code_search})"
         );
     }
@@ -186,7 +198,11 @@ fn a_tree_that_differs_from_the_donors_is_read_in_full_and_indexed_correctly() {
     let trees = worktrees();
     let [_, seeded, _] = &trees.linked;
     let (main_store, _) = indexed(&trees.main, &config(true, false));
-    std::fs::write(seeded.join("src/a.rs"), "// scanner-seed\npub fn alpha() -> u32 { 9 }\n").expect("edit");
+    std::fs::write(
+        seeded.join("src/a.rs"),
+        "// scanner-seed\npub fn alpha() -> u32 { 9 }\n",
+    )
+    .expect("edit");
     git(seeded, &["add", "src/a.rs"]);
     git(seeded, &["commit", "-q", "-m", "edit a"]);
 
@@ -328,10 +344,16 @@ fn a_file_the_checkout_index_vouches_for_is_taken_from_the_donor() {
 #[test]
 fn a_donor_entry_that_does_not_describe_the_file_is_not_taken() {
     let cases: Vec<(&str, Evidence)> = vec![
-        ("another blob id", evidence().with_entry(|e| e.git_oid = Some("1".repeat(40)))),
+        (
+            "another blob id",
+            evidence().with_entry(|e| e.git_oid = Some("1".repeat(40))),
+        ),
         ("no blob id", evidence().with_entry(|e| e.git_oid = None)),
         ("another size", evidence().with_entry(|e| e.size_bytes += 1)),
-        ("another language", evidence().with_entry(|e| e.language = "python".to_string())),
+        (
+            "another language",
+            evidence().with_entry(|e| e.language = "python".to_string()),
+        ),
         (
             "an older extract epoch",
             evidence().with_entry(|e| e.extract_epoch = crate::extract::EXTRACT_EPOCH - 1),
@@ -347,7 +369,11 @@ fn a_donor_entry_that_does_not_describe_the_file_is_not_taken() {
 #[test]
 fn a_file_the_checkout_index_does_not_vouch_for_is_not_taken() {
     let edited = evidence();
-    std::fs::write(edited.root.join("src/a.rs"), "// scanner-seed\npub fn alpha() -> u32 { 7 }\n").expect("edit");
+    std::fs::write(
+        edited.root.join("src/a.rs"),
+        "// scanner-seed\npub fn alpha() -> u32 { 7 }\n",
+    )
+    .expect("edit");
     assert!(!edited.vouched(), "an edited file");
 
     let mut unindexed = evidence();

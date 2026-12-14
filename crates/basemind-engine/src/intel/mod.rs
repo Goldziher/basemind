@@ -13,17 +13,14 @@
 
 /// Files whose precise resolution engine gave up, summarised for every surface over the facts.
 pub mod degraded;
-/// Opt-in use of indexes built by a language's own indexer: discovery, toolchain detection, the runner and staleness.
-pub mod external_index;
 /// Grades the resolved edges of two engines against each other for the precision gate's dump.
 pub mod edge_diff;
+/// Opt-in use of indexes built by a language's own indexer: discovery, toolchain detection, the runner and staleness.
+pub mod external_index;
 pub mod file_resolver;
 #[cfg(feature = "code-intel-js")]
 pub mod js;
 pub mod model;
-/// PHP names resolved by mago's names tier.
-#[cfg(feature = "code-intel-php")]
-pub(crate) mod php_mago;
 /// PHP method calls bound to the methods of statically known classes (`php_resolver = "mago-typed"`).
 #[cfg(feature = "code-intel-php")]
 mod php_mago_members;
@@ -68,9 +65,6 @@ pub(crate) mod module_resolver;
 /// Ruby `require_relative` and `require` resolution.
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 pub(crate) mod module_ruby;
-/// Solidity `import` resolution: relative paths, remappings, library directories and `node_modules`.
-#[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
-pub(crate) mod module_solidity;
 /// Solidity reference resolution with Slang's binding graph (feature `code-intel-solidity`).
 #[cfg(feature = "code-intel-solidity")]
 pub(crate) mod slang;
@@ -87,6 +81,9 @@ pub mod module_seam;
 /// Shell `source ./lib.sh` resolution (a literal script path → the script file).
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 pub(crate) mod module_shell;
+/// Solidity `import` resolution: relative paths, remappings, library directories and `node_modules`.
+#[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
+pub(crate) mod module_solidity;
 /// Starlark `load()` label resolution (`//pkg:file.bzl` → the file).
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 pub(crate) mod module_starlark;
@@ -97,12 +94,18 @@ pub(crate) mod module_swift;
 /// module-directory join that binds a file's unbound references to the declarations of its siblings.
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 pub(crate) mod module_terraform;
+/// PHP names resolved by mago's names tier.
+#[cfg(feature = "code-intel-php")]
+pub(crate) mod php_mago;
 /// Protocol Buffers resolution facts: declarations and references read from a `protox-parse` descriptor.
 #[cfg(feature = "code-intel-proto")]
 pub(crate) mod proto_facts;
 /// The import join of Protocol Buffers: unbound type references bound by protoc's lookup order.
 #[cfg(feature = "code-intel-proto")]
 pub(crate) mod proto_join;
+/// Python imports, exports and star re-exports from ruff's parser (feature `code-intel-python`).
+#[cfg(feature = "code-intel-python")]
+pub(crate) mod python_facts;
 /// Python resolution through ty (feature `code-intel-ty`): the engine seam, the `hybrid` merge
 /// policy and the per-worker memory budget.
 #[cfg(feature = "code-intel-ty")]
@@ -120,16 +123,10 @@ pub(crate) mod resolve_pass;
 pub(crate) mod resolve_schedule;
 /// Which resolve pass a working-tree scan may run: skipped, incremental or wholesale.
 pub mod resolve_state;
-/// SCIP index ingestion (feature `code-intel-scip`): definition and reference edges from a language's own indexer.
-#[cfg(feature = "code-intel-scip")]
-pub mod scip;
 /// Resolves files beside the extract phase, warming the per-file cache the resolve pass reads.
 pub(crate) mod resolve_stream;
 /// The byte bounds of the warm-up: queued source, the largest file, source resolving at once.
 pub(crate) mod resolve_stream_budget;
-/// Python imports, exports and star re-exports from ruff's parser (feature `code-intel-python`).
-#[cfg(feature = "code-intel-python")]
-pub(crate) mod python_facts;
 /// Python scopes, bindings and name resolution from ruff's semantic model (feature `code-intel-python`).
 #[cfg(feature = "code-intel-python")]
 pub(crate) mod python_semantic;
@@ -141,20 +138,23 @@ pub(crate) mod resolver;
 /// see different input.
 #[cfg_attr(not(any(feature = "code-intel-js", feature = "code-intel-stack")), allow(dead_code))]
 pub(crate) mod resolver_io;
+/// SCIP index ingestion (feature `code-intel-scip`): definition and reference edges from a language's own indexer.
+#[cfg(feature = "code-intel-scip")]
+pub mod scip;
 /// Stack-graph resolution engine (feature `code-intel-stack`): runs `.tsg` name-binding rules to
 /// produce precise intra-file resolution for Python and Java, plus the import/export facts the
 /// cross-file join consumes.
 #[cfg(feature = "code-intel-stack")]
 pub mod stackgraph;
-/// Starlark names resolved over `starlark_syntax`'s parse tree (feature `code-intel-starlark`); the
-/// stack-graph rules stay the fallback.
-#[cfg(feature = "code-intel-starlark")]
-pub(crate) mod starlark_facts;
 /// Byte-bounded serial index staging for the resolve pass and the cross-file stitch, reporting to
 /// the same process-wide staged-byte ledger the scanner's parallel path uses.
 pub(crate) mod stage_budget;
 /// Memory readings the resolve pass writes at its stage boundaries.
 pub(crate) mod stage_memory;
+/// Starlark names resolved over `starlark_syntax`'s parse tree (feature `code-intel-starlark`); the
+/// stack-graph rules stay the fallback.
+#[cfg(feature = "code-intel-starlark")]
+pub(crate) mod starlark_facts;
 /// Cross-file resolution stitch (importer binding → resolved target export), run once at the end
 /// of the scanner's resolve pass. Resolves each importer's specifiers via the per-language
 /// [`resolver::SpecifierResolver`], so it covers any language with a compiled-in resolver (JS/TS

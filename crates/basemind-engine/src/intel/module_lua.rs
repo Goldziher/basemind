@@ -104,7 +104,10 @@ fn load_templates(root: &Path) -> Vec<String> {
 }
 
 fn default_templates() -> Vec<String> {
-    DEFAULT_TEMPLATES.iter().map(|template| (*template).to_string()).collect()
+    DEFAULT_TEMPLATES
+        .iter()
+        .map(|template| (*template).to_string())
+        .collect()
 }
 
 /// The string list `.luarc.json` holds under `section.key`, spelled nested or as one dotted key.

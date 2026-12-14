@@ -48,19 +48,32 @@ impl Workspace {
     /// configured cross-encoder; [`crate::embeddings::NoReranker`] skips the stage. The first
     /// reranker set stays: `false` when one was already set.
     #[cfg(any(feature = "documents", feature = "code-search"))]
-    pub fn set_reranker(&self, reranker: Arc<dyn crate::embeddings::Reranker>) -> bool {
+    pub fn set_reranker(&self, reranker: Arc<dyn crate::rerank_seam::Reranker>) -> bool {
         self.reranker.set(reranker).is_ok()
     }
 
-    /// The reranker a search runs: the host's, or xberg's `preset` with the configured acceleration.
+    /// The reranker a search runs: the host's engine-wide one, the installed component's for this
+    /// workspace, or xberg's `preset` with the configured acceleration.
     #[cfg(any(feature = "documents", feature = "code-search"))]
-    pub(crate) fn reranker_for(&self, preset: &str) -> Arc<dyn crate::embeddings::Reranker> {
+    pub(crate) fn reranker_for(&self, preset: &str) -> Arc<dyn crate::rerank_seam::Reranker> {
         self.reranker.get().map_or_else(
             || {
-                Arc::new(crate::embeddings::XbergReranker::new(
-                    preset,
-                    crate::embeddings::acceleration(self.config.resources.onnx_provider),
-                )) as Arc<dyn crate::embeddings::Reranker>
+                crate::rerank_seam::host_reranker(&self.root, preset).unwrap_or_else(|| {
+                    #[cfg(feature = "intelligence")]
+                    {
+                        Arc::new(crate::embeddings::XbergReranker::new(
+                            preset,
+                            crate::embeddings::acceleration(self.config.resources.onnx_provider),
+                        )) as Arc<dyn crate::rerank_seam::Reranker>
+                    }
+                    #[cfg(not(feature = "intelligence"))]
+                    {
+                        // No in-core cross-encoder: without a host's reranker the stage is skipped
+                        // and the search reports it, rather than failing the answer.
+                        let _ = preset;
+                        Arc::new(crate::rerank_seam::NoReranker) as Arc<dyn crate::rerank_seam::Reranker>
+                    }
+                })
             },
             Arc::clone,
         )

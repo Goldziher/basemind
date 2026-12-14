@@ -46,11 +46,7 @@ fn a_field_type_binds_to_its_definition_in_another_file() {
         edges,
         [
             edge(at(QUERY, "User\n"), "s/user.graphqls", at(USER, "User implements")),
-            edge(
-                at(QUERY, "SearchResult"),
-                "s/user.graphqls",
-                at(USER, "SearchResult =")
-            ),
+            edge(at(QUERY, "SearchResult"), "s/user.graphqls", at(USER, "SearchResult =")),
         ]
     );
 }
@@ -60,11 +56,7 @@ fn interfaces_unions_directives_and_argument_types_bind_across_files() {
     let edges = schema().edges_for("s/user.graphqls");
     assert_eq!(
         edges,
-        [edge(
-            at(USER, "Group\n"),
-            "s/group.graphqls",
-            at(GROUP, "Group {")
-        )]
+        [edge(at(USER, "Group\n"), "s/group.graphqls", at(GROUP, "Group {"))]
     );
 }
 
@@ -91,21 +83,45 @@ fn an_operation_binds_selections_arguments_fragments_and_types() {
     ]);
     let expected = [
         edge(at(DOCUMENT, "FriendKind)"), "s/user.graphqls", at(USER, "FriendKind {")),
-        edge(at(DOCUMENT, "user(id: $id) {\n    name"), "s/query.graphqls", at(QUERY, "user(id")),
-        edge(at(DOCUMENT, "id: $id) {\n    name"), "s/query.graphqls", at(QUERY, "id: ID!")),
+        edge(
+            at(DOCUMENT, "user(id: $id) {\n    name"),
+            "s/query.graphqls",
+            at(QUERY, "user(id"),
+        ),
+        edge(
+            at(DOCUMENT, "id: $id) {\n    name"),
+            "s/query.graphqls",
+            at(QUERY, "id: ID!"),
+        ),
         edge(at(DOCUMENT, "name\n"), "s/user.graphqls", at(USER, "name: String")),
         edge(at(DOCUMENT, "friends"), "s/user.graphqls", at(USER, "friends")),
         edge(at(DOCUMENT, "first: 3"), "s/user.graphqls", at(USER, "first: Int")),
-        edge(at(DOCUMENT, "kind: $kind"), "s/user.graphqls", at(USER, "kind: FriendKind")),
+        edge(
+            at(DOCUMENT, "kind: $kind"),
+            "s/user.graphqls",
+            at(USER, "kind: FriendKind"),
+        ),
         edge(at(DOCUMENT, "Brief"), "q/brief.graphql", at(FRAGMENTS, "Brief")),
-        edge(at(DOCUMENT, "User { nickname"), "s/user.graphqls", at(USER, "User implements")),
+        edge(
+            at(DOCUMENT, "User { nickname"),
+            "s/user.graphqls",
+            at(USER, "User implements"),
+        ),
         edge(at(DOCUMENT, "nickname"), "s/group.graphqls", at(GROUP, "nickname")),
         edge(at(DOCUMENT, "search"), "s/query.graphqls", at(QUERY, "search")),
         edge(at(DOCUMENT, "term:"), "s/query.graphqls", at(QUERY, "term:")),
         edge(at(DOCUMENT, "Group {"), "s/group.graphqls", at(GROUP, "Group {")),
         edge(at(DOCUMENT, "title"), "s/group.graphqls", at(GROUP, "title")),
-        edge(at(DOCUMENT, "user(id: $id) { missing"), "s/query.graphqls", at(QUERY, "user(id")),
-        edge(at(DOCUMENT, "id: $id) { missing"), "s/query.graphqls", at(QUERY, "id: ID!")),
+        edge(
+            at(DOCUMENT, "user(id: $id) { missing"),
+            "s/query.graphqls",
+            at(QUERY, "user(id"),
+        ),
+        edge(
+            at(DOCUMENT, "id: $id) { missing"),
+            "s/query.graphqls",
+            at(QUERY, "id: ID!"),
+        ),
     ];
     let mut expected = expected.to_vec();
     expected.sort_unstable();

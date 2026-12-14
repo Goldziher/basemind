@@ -25,6 +25,40 @@ fn should_render_markdown_text_and_notebooks_itself_and_hand_the_rest_to_xberg()
     assert_eq!(Format::of("no-extension"), Format::Document);
 }
 
+/// An image is covered only when OCR is compiled in: without it xberg returns metadata and no
+/// text, so the core's extractor answers instead. HEIC is its own library tier and stays declined.
+#[test]
+fn an_image_is_covered_exactly_when_ocr_is_compiled_in() {
+    assert_eq!(covers("image/png"), cfg!(feature = "ocr"));
+    assert_eq!(covers("image/jpeg"), cfg!(feature = "ocr"));
+    assert!(!covers("image/heic"), "HEIC needs its own decoder");
+    // SVG is covered as XML text, not as a raster image, with or without OCR.
+    assert!(covers("image/svg+xml"));
+}
+
+/// OCR needs Tesseract's trained data. Run it with a directory holding `eng.traineddata`:
+///
+/// ```sh
+/// BASEMIND_TESSDATA_DIR=/opt/homebrew/share/tessdata \
+///   cargo test -p basemind-component-documents --features ocr --test extract -- --ignored
+/// ```
+#[cfg(feature = "ocr")]
+#[test]
+#[ignore = "needs BASEMIND_TESSDATA_DIR with eng.traineddata"]
+fn an_image_is_ocrd_and_its_text_comes_back() {
+    let dir = std::env::var_os("BASEMIND_TESSDATA_DIR").expect("BASEMIND_TESSDATA_DIR must name tessdata");
+    assert!(
+        std::path::Path::new(&dir).join("eng.traineddata").is_file(),
+        "eng.traineddata in {dir:?}"
+    );
+    let bytes = fixture("notice.png");
+    let document = extract("notice.png", "image/png", &bytes).expect("the image OCRs");
+    let text = document.text.to_lowercase();
+    assert!(text.contains("retry"), "{}", document.text);
+    assert!(text.contains("upload"), "{}", document.text);
+    assert!(!document.chunks.is_empty(), "the text is chunked");
+}
+
 /// The pure-Rust formats this build links are covered; the ones whose feature carries a native
 /// library are declined per file so the core's own extractor answers them (#855).
 #[test]
@@ -38,6 +72,7 @@ fn should_cover_every_pure_rust_document_format() {
         "application/xhtml+xml",
         "application/x-ipynb+json",
         "message/rfc822",
+        "application/pdf",
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         "application/vnd.oasis.opendocument.text",
@@ -46,7 +81,8 @@ fn should_cover_every_pure_rust_document_format() {
     ] {
         assert!(covers(mime), "{mime} should be covered");
     }
-    for mime in ["application/pdf", "image/png", "image/heic", "application/octet-stream"] {
+    assert_eq!(covers("image/png"), cfg!(feature = "ocr"));
+    for mime in ["image/heic", "application/octet-stream"] {
         assert!(!covers(mime), "{mime} needs a native library this build does not carry");
     }
 }
@@ -132,8 +168,8 @@ fn a_batch_answers_one_outcome_per_file_in_order() {
             len: start,
         },
         BatchFile {
-            path: "docs/photo.png".to_string(),
-            language: "image/png".to_string(),
+            path: "docs/archive.zip".to_string(),
+            language: "application/zip".to_string(),
             digest: String::new(),
             start,
             len: 0,

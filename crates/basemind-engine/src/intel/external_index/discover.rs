@@ -54,8 +54,18 @@ pub fn discover(root: &Path) -> Vec<Artefact> {
     found
 }
 
-fn collect_with_extension(root: &Path, dir: &str, extension: &str, format: ExternalIndexFormat, out: &mut Vec<Artefact>) {
-    let base = if dir.is_empty() { root.to_path_buf() } else { root.join(dir) };
+fn collect_with_extension(
+    root: &Path,
+    dir: &str,
+    extension: &str,
+    format: ExternalIndexFormat,
+    out: &mut Vec<Artefact>,
+) {
+    let base = if dir.is_empty() {
+        root.to_path_buf()
+    } else {
+        root.join(dir)
+    };
     let Ok(entries) = std::fs::read_dir(&base) else {
         return;
     };
@@ -122,7 +132,11 @@ pub fn match_entry_path(root: &Path, pattern: &str) -> Option<FoundFile> {
     if !has_glob_chars(pattern) {
         return regular_file(&root.join(pattern));
     }
-    let matcher = GlobBuilder::new(pattern).literal_separator(true).build().ok()?.compile_matcher();
+    let matcher = GlobBuilder::new(pattern)
+        .literal_separator(true)
+        .build()
+        .ok()?
+        .compile_matcher();
     let literal_end = pattern.find(['*', '?', '[']).unwrap_or(pattern.len());
     let literal = &pattern[..literal_end];
     let base_rel = literal.rsplit_once('/').map_or("", |(dir, _)| dir);

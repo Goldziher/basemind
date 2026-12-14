@@ -114,12 +114,21 @@ fn hybrid_takes_plain_names_from_ty_and_attributes_from_the_stack_graph() {
 fn hybrid_never_gives_a_use_edges_from_both_engines() {
     let facts = resolve_with(PythonResolver::Hybrid, Some(&ty_answers()), b"", &SIDES);
     let at_plain_name: Vec<_> = facts.intra.iter().filter(|e| e.use_start == 10).collect();
-    assert_eq!(at_plain_name, vec![&edge(10, 0)], "the stack graph's edge for the plain name is dropped");
+    assert_eq!(
+        at_plain_name,
+        vec![&edge(10, 0)],
+        "the stack graph's edge for the plain name is dropped"
+    );
 }
 
 #[test]
 fn hybrid_keeps_the_full_stack_graph_facts_when_ty_fails() {
-    let facts = resolve_with(PythonResolver::Hybrid, Some(&Fake(Err(DegradedReason::Timeout))), b"", &SIDES);
+    let facts = resolve_with(
+        PythonResolver::Hybrid,
+        Some(&Fake(Err(DegradedReason::Timeout))),
+        b"",
+        &SIDES,
+    );
     assert_eq!(facts.intra, vec![edge(10, 7), edge(20, 5)]);
     assert_eq!(facts.engine, Some(ResolveEngine::Stackgraph));
     assert_eq!(facts.degraded_reason, Some(DegradedReason::Timeout));
@@ -156,7 +165,12 @@ fn hybrid_falls_back_to_locals_when_both_engines_fail() {
         stackgraph: stackgraph_gives_up,
         ..SIDES
     };
-    let facts = resolve_with(PythonResolver::Hybrid, Some(&Fake(Err(DegradedReason::Error))), b"", &sides);
+    let facts = resolve_with(
+        PythonResolver::Hybrid,
+        Some(&Fake(Err(DegradedReason::Error))),
+        b"",
+        &sides,
+    );
     assert_eq!(facts.intra, vec![edge(30, 31)]);
     assert_eq!(facts.engine, Some(ResolveEngine::Locals));
     assert_eq!(facts.degraded_reason, Some(DegradedReason::Error));
@@ -178,7 +192,12 @@ fn ty_mode_resolves_names_with_ty_and_builds_no_stack_graph() {
 
 #[test]
 fn ty_mode_falls_back_to_locals_when_ty_fails() {
-    let facts = resolve_with(PythonResolver::Ty, Some(&Fake(Err(DegradedReason::Timeout))), b"", &SIDES);
+    let facts = resolve_with(
+        PythonResolver::Ty,
+        Some(&Fake(Err(DegradedReason::Timeout))),
+        b"",
+        &SIDES,
+    );
     assert_eq!(facts.intra, vec![edge(30, 31)]);
     assert_eq!(facts.engine, Some(ResolveEngine::Locals));
     assert_eq!(facts.degraded_reason, Some(DegradedReason::Timeout));
@@ -212,7 +231,10 @@ fn the_stackgraph_mode_ignores_the_engine() {
 fn an_engine_over_its_worker_budget_is_trimmed_after_the_file() {
     let heavy = Heavy(AtomicBool::new(false));
     resolve_with(PythonResolver::Ty, Some(&heavy), b"", &SIDES);
-    assert!(heavy.0.load(Ordering::SeqCst), "retained bytes over the budget trim the engine");
+    assert!(
+        heavy.0.load(Ordering::SeqCst),
+        "retained bytes over the budget trim the engine"
+    );
 }
 
 #[test]

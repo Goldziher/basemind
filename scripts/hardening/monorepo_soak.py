@@ -113,20 +113,47 @@ def parse_corpus(text: str) -> list[CorpusRow]:
     return rows
 
 
+# The stores a save can write, by the marker in the path under the data home. A save that rewrites
+# tens of MiB is not diagnosable from a total alone: the group's Fjall journal, the content-addressed
+# blobs and the per-view workspace files are different fixes.
+STORE_MARKERS = (
+    ("index.fjall", "/index.fjall/"),
+    ("lance", "/lance/"),
+    ("code-lance", "/code-lance/"),
+    ("blobs", "/blobs/"),
+    ("workspaces", "/workspaces/"),
+    ("git", "/git-cache/"),
+    ("comms", "/comms/"),
+)
+
+
+def store_of(path: str) -> str:
+    # A Windows runner reports backslashes; the markers are written with the separator the data home
+    # uses on every platform, so normalize before matching.
+    path = path.replace("\\", "/")
+    for name, marker in STORE_MARKERS:
+        if marker in path:
+            return name
+    return "other"
+
+
 def rewritten_bytes(root: Path, since_ns: int) -> dict[str, int]:
     """Bytes of the files under `root` modified at or after `since_ns`: an upper bound on what the
-    stores wrote since then, `index.msgpack` counted apart."""
+    stores wrote since then, `index.msgpack` counted apart and every byte attributed to a store."""
     out = {"total": 0, MSGPACK: 0}
     for dirpath, _dirs, files in os.walk(root):
         for name in files:
+            path = Path(dirpath) / name
             try:
-                st = os.lstat(os.path.join(dirpath, name))
+                st = path.lstat()
             except OSError:
                 continue
             if st.st_mtime_ns >= since_ns:
                 out["total"] += st.st_size
                 if name == MSGPACK:
                     out[MSGPACK] += st.st_size
+                store = store_of(str(path))
+                out[store] = out.get(store, 0) + st.st_size
     return out
 
 

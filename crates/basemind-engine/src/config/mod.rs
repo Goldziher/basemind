@@ -11,9 +11,9 @@ pub mod layered;
 pub mod list_only;
 pub mod resources;
 pub mod roles;
-pub mod rust_analyzer;
 pub mod root_guard;
 pub mod rules;
+pub mod rust_analyzer;
 pub mod secrets;
 pub mod source;
 pub mod trust;
@@ -27,7 +27,6 @@ use thiserror::Error;
 
 pub use code::CodeSearchConfig;
 pub use comms::CommsConfig;
-pub use rust_analyzer::RustAnalyzerConfig;
 pub use components::{ComponentInstall, ComponentLimitsConfig, ComponentOnMissing, ComponentsConfig};
 pub use documents::{
     AGENT_CONFIG_GLOBS, DependenciesConfig, DocLanguageConfig, DocumentsConfig, KeywordAlgorithm, KeywordsConfig,
@@ -42,6 +41,7 @@ pub use resources::{
     DEFAULT_EMBED_BATCH_TOKENS, DocumentModelProfile, FootprintKeyword, MaxFootprint, OnnxProvider, ResourcesConfig,
 };
 pub use roles::{PathRoles, Role, RolesConfig};
+pub use rust_analyzer::RustAnalyzerConfig;
 pub use secrets::{ApiKey, SecretString};
 pub use source::{ConfigSource, ProvenanceMap};
 pub use v1::{
@@ -397,10 +397,8 @@ pub mod tests {
     fn code_intel_rust_analyzer_is_off_by_default_and_parses_through_the_load_path() {
         let default_cfg = parse_str("\"$schema\" = \"v1\"\n").unwrap();
         assert!(!default_cfg.code_intel.rust_analyzer.enabled);
-        let on = parse_str(
-            "\"$schema\" = \"v1\"\n[code_intel.rust_analyzer]\nenabled = true\nmax_files = 42\n",
-        )
-        .expect("[code_intel.rust_analyzer] is a schema-accepted table");
+        let on = parse_str("\"$schema\" = \"v1\"\n[code_intel.rust_analyzer]\nenabled = true\nmax_files = 42\n")
+            .expect("[code_intel.rust_analyzer] is a schema-accepted table");
         assert!(on.code_intel.rust_analyzer.enabled);
         assert_eq!(on.code_intel.rust_analyzer.max_files, 42);
         assert_eq!(on.code_intel.rust_analyzer.load_timeout_secs, 300);

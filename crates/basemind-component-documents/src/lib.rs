@@ -132,12 +132,20 @@ fn text_source(mime: &str, bytes: &[u8]) -> Option<String> {
 /// Whether this build's xberg features cover a document the host classified as `mime`.
 ///
 /// The host sends every document the document tier admitted, so a format this build does not link
-/// is declined per file and the core's own extractor answers it: PDF and images here, because their
-/// features carry pdfium, and anything else outside the pure-Rust formats.
+/// is declined per file and the core's own extractor answers it: HEIC here, because its feature
+/// carries libheif, and anything else outside the formats this build links. PDF is covered:
+/// `xberg/pdf` is the native Rust engine, not the optional pdfium renderer. An image is covered
+/// when the `ocr` feature is on; without it xberg would return metadata and no text.
 #[must_use]
 pub fn covers(mime: &str) -> bool {
     let mime = mime.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
     mime.starts_with("text/")
+        || mime == "application/pdf"
+        // An image is a document only when OCR is compiled in: without it xberg returns metadata
+        // and no text, so the core's extractor (which may have the tier) should answer instead.
+        || (cfg!(feature = "ocr")
+            && mime.starts_with("image/")
+            && !matches!(mime.as_str(), "image/svg+xml" | "image/heic" | "image/heif"))
         || mime == "message/rfc822"
         || mime.contains("officedocument")
         || mime.contains("opendocument")
@@ -262,6 +270,16 @@ fn extract_with_xberg(
         answer.chunks = chunk::linear_chunks(&answer.text, source.as_deref());
     }
     Ok(answer)
+}
+
+/// The operator's Tesseract data, when `BASEMIND_TESSDATA_DIR` names a directory: OCR reads it and
+/// downloads nothing, the same contract the core's own tier honours.
+fn ocr_config() -> Option<xberg::core::config::OcrConfig> {
+    let dir = std::env::var_os("BASEMIND_TESSDATA_DIR").filter(|value| !value.is_empty())?;
+    Some(xberg::core::config::OcrConfig {
+        tessdata_path: Some(std::path::PathBuf::from(dir)),
+        ..Default::default()
+    })
 }
 
 /// The enrichment a text document carries, computed by xberg over its own bytes as `text/plain`.
@@ -482,7 +500,10 @@ fn config(chunking: bool, policy: &Policy) -> ExtractionConfig {
     ExtractionConfig {
         use_cache: false,
         output_format: OutputFormat::Markdown,
-        disable_ocr: true,
+        // OCR is the `ocr` feature; without it the flag keeps xberg from trying, exactly as a
+        // core built without `documents-ocr` does.
+        disable_ocr: !cfg!(feature = "ocr"),
+        ocr: ocr_config(),
         chunking: chunking.then(|| ChunkingConfig {
             max_characters: chunk::MAX_CHARACTERS,
             overlap: chunk::OVERLAP,
@@ -666,6 +687,11 @@ impl BasemindComponent for DocumentsComponent {
             Request::Embed(_) => {
                 return Err(ComponentCallError::new(
                     "documents answers document text, not embedding batches",
+                ));
+            }
+            Request::Rerank(_) => {
+                return Err(ComponentCallError::new(
+                    "documents answers document text, not rerank batches",
                 ));
             }
             Request::VectorUpsert(_)

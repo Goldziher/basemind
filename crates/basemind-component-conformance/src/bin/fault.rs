@@ -160,6 +160,19 @@ impl FaultComponent {
             Request::Configure(_) => Response::Configured,
             Request::Index(_) => Response::Indexed,
             Request::Shutdown => Response::ShuttingDown,
+            Request::Rerank(batch) => Response::Reranked(basemind_component_protocol::RerankResult {
+                model: batch.model.clone(),
+                hits: batch
+                    .documents
+                    .iter()
+                    .enumerate()
+                    .map(|(index, _)| basemind_component_protocol::RerankHit {
+                        index: u32::try_from(index).unwrap_or(u32::MAX),
+                        score: 0.0,
+                    })
+                    .collect(),
+                reads: Vec::new(),
+            }),
             Request::Resolve(batch) => Response::Resolved(ResolveBatchResult {
                 items: batch
                     .files

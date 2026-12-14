@@ -19,12 +19,7 @@ path = "src/main.rs"
 default = []
 # Resolve through rust-analyzer. Without it the component builds, answers every lookup as a miss
 # and reports why, so the host falls back to its built-in Rust resolution.
-code-intel-rust-analyzer = [
-  "dep:ra_ap_ide",
-  "dep:ra_ap_load-cargo",
-  "dep:ra_ap_project_model",
-  "dep:ra_ap_vfs",
-]
+code-intel-rust-analyzer = ["dep:ra_ap_ide", "dep:ra_ap_load-cargo", "dep:ra_ap_project_model", "dep:ra_ap_vfs"]
 
 [dependencies]
 basemind-component-protocol = { path = "../basemind-component-protocol" }

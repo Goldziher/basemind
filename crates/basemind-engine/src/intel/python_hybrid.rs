@@ -21,8 +21,8 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, RwLock};
 
 use crate::config::PythonResolver;
-use crate::intel::resolve::degraded;
 use crate::intel::model::{DegradedReason, FileResolvedRefs, ResolveEngine, ResolvedEdge};
+use crate::intel::resolve::degraded;
 use crate::lang::{ParseOutcome, parse_with_default_timeout, with_parser};
 
 /// The most memory a ty database may retain per resolve worker once its caches are trimmed.
@@ -160,11 +160,7 @@ fn hybrid_facts(edges: Vec<ResolvedEdge>, source: &[u8], sides: &Sides) -> FileR
 
 /// ty's edges, plus the stack-graph edges whose use is an attribute identifier and that ty left
 /// unanswered, ordered by use position.
-fn merge(
-    ty: Vec<ResolvedEdge>,
-    stackgraph: Vec<ResolvedEdge>,
-    attributes: &[(u32, u32)],
-) -> Vec<ResolvedEdge> {
+fn merge(ty: Vec<ResolvedEdge>, stackgraph: Vec<ResolvedEdge>, attributes: &[(u32, u32)]) -> Vec<ResolvedEdge> {
     let attributes: HashSet<(u32, u32)> = attributes.iter().copied().collect();
     let answered: HashSet<u32> = ty.iter().map(|edge| edge.use_start).collect();
     let mut merged = ty;

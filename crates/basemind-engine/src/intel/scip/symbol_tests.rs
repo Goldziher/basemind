@@ -31,7 +31,10 @@ fn parameters_type_parameters_macros_and_meta_parse() {
         Some(("T".to_string(), DescriptorKind::TypeParameter))
     );
     assert_eq!(last("scip-x m p v m!"), Some(("m".to_string(), DescriptorKind::Macro)));
-    assert_eq!(last("scip-x m p v Foo#x:"), Some(("x".to_string(), DescriptorKind::Meta)));
+    assert_eq!(
+        last("scip-x m p v Foo#x:"),
+        Some(("x".to_string(), DescriptorKind::Meta))
+    );
 }
 
 #[test]

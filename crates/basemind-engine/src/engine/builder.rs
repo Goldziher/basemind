@@ -103,7 +103,7 @@ impl EngineBuilder {
     /// the stage.
     #[cfg(any(feature = "documents", feature = "code-search"))]
     #[must_use]
-    pub fn reranker(mut self, reranker: Arc<dyn crate::embeddings::Reranker>) -> Self {
+    pub fn reranker(mut self, reranker: Arc<dyn crate::rerank_seam::Reranker>) -> Self {
         self.seams.reranker = Some(reranker);
         self
     }

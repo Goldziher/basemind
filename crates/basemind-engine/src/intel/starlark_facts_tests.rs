@@ -126,10 +126,7 @@ fn a_macro_binds_its_parameters_and_later_module_functions() {
 #[test]
 fn a_lambda_binds_its_parameters_and_sees_the_module() {
     let src = "base = 1\nadd = lambda arg: arg + base\n";
-    assert_eq!(
-        facts(src).intra,
-        vec![edge(src, "arg", 1, 0), edge(src, "base", 1, 0)]
-    );
+    assert_eq!(facts(src).intra, vec![edge(src, "arg", 1, 0), edge(src, "base", 1, 0)]);
 }
 
 #[test]

@@ -251,9 +251,13 @@ def m9_from_watcher(total: dict[str, Any], polled_mib: int = 0) -> str:
 def rewritten_counts() -> dict[str, int]:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        old, fresh, packed = root / "old.bin", root / "fresh.bin", root / "v" / MSGPACK
-        packed.parent.mkdir()
-        for path, size, ns in ((old, 10, 1_000), (fresh, 20, 5_000), (packed, 30, 6_000)):
+        old = root / "old.bin"
+        fresh = root / "cache" / "blobs" / "v9" / "ab.msgpack"
+        journal = root / "cache" / "groups" / "g" / "index.fjall" / "journal"
+        packed = root / "cache" / "workspaces" / "w" / "views" / "working" / MSGPACK
+        for path in (fresh, journal, packed):
+            path.parent.mkdir(parents=True, exist_ok=True)
+        for path, size, ns in ((old, 10, 1_000), (fresh, 20, 5_000), (journal, 7, 5_000), (packed, 30, 6_000)):
             path.write_bytes(b"z" * size)
             os.utime(path, ns=(ns, ns))
         return rewritten_bytes(root, 5_000)
@@ -310,7 +314,11 @@ CASES: list[tuple[str, Callable[[], object], object]] = [
     ("a duplicate is refused", lambda: "listed twice" in corpus_error(ROW + ROW), True),
     ("a depth of zero is refused", lambda: corpus_error(tab("d", "https://x", COMMIT, "0", "p")) != "", True),
     ("a non-https URL is refused", lambda: corpus_error(tab("d", "git://x", COMMIT, "1", "p")) != "", True),
-    ("bytes rewritten since a time", rewritten_counts, {"total": 50, MSGPACK: 30}),
+    (
+        "bytes rewritten since a time, attributed to a store",
+        rewritten_counts,
+        {"total": 57, MSGPACK: 30, "blobs": 20, "index.fjall": 7, "workspaces": 30},
+    ),
     ("the watcher counts a rewrite once, not the first sight, and a same-mtime resize", watcher_counts, (550, 2)),
     ("daemon write totals sum pids, never shrink, skip unreadable pids", write_accounting, (None, 570, 970, 970, 970)),
     ("a lower bound and an upper bound under the ceiling pass M9", lambda: m9_cell(lambda r: None), "pass"),
@@ -398,7 +406,8 @@ CASES: list[tuple[str, Callable[[], object], object]] = [
     ("fewer sessions than worktrees", lambda: validation(sessions=5) is not None, True),
     ("retiring every worktree", lambda: validation(retire=20) is not None, True),
     ("a healthy run fails nothing", lambda: failing(healthy()), []),
-    ("daemon over its RSS limit", lambda: mutated(lambda r: set_all(r, "proc", rss=3000 * MIB)), ["M1"]),
+    ("daemon over its per-workspace RSS budget", lambda: mutated(lambda r: set_all(r, "proc", rss=3600 * MIB)), ["M1"]),
+    ("daemon inside its per-workspace RSS budget", lambda: mutated(lambda r: set_all(r, "proc", rss=3500 * MIB)), []),
     ("no daemon sampled", lambda: mutated(lambda r: drop(r, "proc")), ["M1"]),
     ("saves over 200 ms", lambda: mutated(lambda r: set_all(r, "save", ms=450)), ["M2"]),
     ("three saves are too few", lambda: mutated(lambda r: keep(r, "save", 3)), ["M2", "M7"]),

@@ -240,17 +240,7 @@ pub(crate) fn resolve_pass_incremental(
     }
 
     #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
-    return resolve_with_probe_view(
-        root,
-        store,
-        delta,
-        precise,
-        footprint,
-        intel,
-        events,
-        &index_db.view(),
-    )
-    .0;
+    return resolve_with_probe_view(root, store, delta, precise, footprint, intel, events, &index_db.view()).0;
     #[cfg(not(any(feature = "code-intel-js", feature = "code-intel-stack")))]
     resolve_in_chunks(
         root,
@@ -304,9 +294,8 @@ pub(crate) fn resolve_with_probe_view(
             harvest_cross_file_facts(facts, &mut importers);
         },
     );
-    let complete = changed_complete
-        && affected_complete
-        && stitch_in_span(root, store, index_db, importers, &modules, intel);
+    let complete =
+        changed_complete && affected_complete && stitch_in_span(root, store, index_db, importers, &modules, intel);
     (complete, affected)
 }
 

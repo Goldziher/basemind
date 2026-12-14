@@ -4,11 +4,11 @@ use serde::{Deserialize, Serialize};
 use super::code::CodeSearchConfig;
 use super::comms::CommsConfig;
 use super::components::ComponentsConfig;
-use super::rust_analyzer::RustAnalyzerConfig;
 use super::documents::{DocumentsConfig, LlmConfig};
 use super::external_indexes::ExternalIndexesConfig;
 use super::resources::ResourcesConfig;
 use super::roles::RolesConfig;
+use super::rust_analyzer::RustAnalyzerConfig;
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

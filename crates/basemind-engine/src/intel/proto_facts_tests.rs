@@ -36,7 +36,10 @@ fn declarations_are_exported_under_their_qualified_names_without_map_entries() {
             "acme.v1.Billing.Pay"
         ]
     );
-    assert_eq!(refs.exports[0].name_start, offset(INVOICE, "message Invoice", "Invoice"));
+    assert_eq!(
+        refs.exports[0].name_start,
+        offset(INVOICE, "message Invoice", "Invoice")
+    );
     assert_eq!(refs.engine, Some(ResolveEngine::Protox));
 }
 
@@ -64,7 +67,11 @@ fn references_to_other_files_are_unbound_with_their_scope_and_last_segment_span(
             "common.Money.Unit",
             offset(INVOICE, "common.Money.Unit unit", "Unit"),
         ),
-        ("acme.v1.Invoice", "common.Money", offset(INVOICE, "common.Money total", "Money")),
+        (
+            "acme.v1.Invoice",
+            "common.Money",
+            offset(INVOICE, "common.Money total", "Money"),
+        ),
         (
             "acme.v1.Invoice",
             ".common.Money",
@@ -76,8 +83,16 @@ fn references_to_other_files_are_unbound_with_their_scope_and_last_segment_span(
             offset(INVOICE, "common.Money> by_currency", "Money"),
         ),
         ("acme.v1.Invoice", "Status", offset(INVOICE, "Status status", "Status")),
-        ("acme.v1.Billing", "common.Money", offset(INVOICE, "Pay(common.Money)", "Money")),
-        ("acme.v1.Billing", "Receipt", offset(INVOICE, "returns (Receipt)", "Receipt")),
+        (
+            "acme.v1.Billing",
+            "common.Money",
+            offset(INVOICE, "Pay(common.Money)", "Money"),
+        ),
+        (
+            "acme.v1.Billing",
+            "Receipt",
+            offset(INVOICE, "returns (Receipt)", "Receipt"),
+        ),
     ];
     for expected in want {
         assert!(unbound.contains(&expected), "{expected:?} missing from {unbound:?}");
@@ -128,10 +143,7 @@ fn a_syntax_error_or_invalid_utf8_degrades_the_file() {
 
 #[test]
 fn lookup_candidates_run_from_the_innermost_scope_out_to_the_root() {
-    assert_eq!(
-        candidates("a.b.M", "x.Y"),
-        ["a.b.M.x.Y", "a.b.x.Y", "a.x.Y", "x.Y"]
-    );
+    assert_eq!(candidates("a.b.M", "x.Y"), ["a.b.M.x.Y", "a.b.x.Y", "a.x.Y", "x.Y"]);
     assert_eq!(candidates("a.b.M", ".c.D"), ["c.D"]);
     assert_eq!(candidates("", "Z"), ["Z"]);
 }

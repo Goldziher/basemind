@@ -89,7 +89,10 @@ fn a_use_declaration_records_one_import_per_name_it_binds() {
         ),
         ("use a::{self as x};", &[("x", "a", None, false)]),
         ("use a::b::*;", &[("", "a::b", None, true)]),
-        ("use a::{b::*, c};", &[("", "a::b", None, true), ("c", "a::c", Some("c"), false)]),
+        (
+            "use a::{b::*, c};",
+            &[("", "a::b", None, true), ("c", "a::c", Some("c"), false)],
+        ),
         (
             "fn f() { use std::cmp::max; }",
             &[("max", "std::cmp::max", Some("max"), false)],

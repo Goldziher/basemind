@@ -31,7 +31,11 @@ fn resolve(resolver: &PhpResolver, root: &Path, importer: &str, fqn: &str) -> (O
 #[test]
 fn a_psr4_root_places_a_class_and_the_probes_are_recorded() {
     let dir = tempfile::tempdir().unwrap();
-    write(dir.path(), "composer.json", r#"{"autoload":{"psr-4":{"Acme\\":"src/"}}}"#);
+    write(
+        dir.path(),
+        "composer.json",
+        r#"{"autoload":{"psr-4":{"Acme\\":"src/"}}}"#,
+    );
     write(dir.path(), "src/Models/User.php", "");
     let resolver = PhpResolver::default();
     let (hit, probes) = resolve(&resolver, dir.path(), "src/App.php", "Acme\\Models\\User");
@@ -43,7 +47,11 @@ fn a_psr4_root_places_a_class_and_the_probes_are_recorded() {
 #[test]
 fn a_missing_psr4_file_is_recorded_so_adding_it_restitches() {
     let dir = tempfile::tempdir().unwrap();
-    write(dir.path(), "composer.json", r#"{"autoload":{"psr-4":{"Acme\\":"src/"}}}"#);
+    write(
+        dir.path(),
+        "composer.json",
+        r#"{"autoload":{"psr-4":{"Acme\\":"src/"}}}"#,
+    );
     let resolver = PhpResolver::default();
     let (hit, probes) = resolve(&resolver, dir.path(), "src/App.php", "Acme\\Models\\Gone");
     assert_eq!(hit, None);
@@ -63,13 +71,20 @@ fn a_nested_manifest_anchors_its_roots_to_its_own_directory() {
     let resolver = PhpResolver::default();
     let (hit, probes) = resolve(&resolver, dir.path(), "packages/api/src/App.php", "App\\Models\\User");
     assert_eq!(hit.as_deref(), Some("packages/api/src/Models/User.php"));
-    assert!(!probes.contains("composer.json"), "no manifest above the package is read");
+    assert!(
+        !probes.contains("composer.json"),
+        "no manifest above the package is read"
+    );
 }
 
 #[test]
 fn a_manifest_is_read_once_but_recorded_for_every_importer() {
     let dir = tempfile::tempdir().unwrap();
-    write(dir.path(), "composer.json", r#"{"autoload":{"psr-4":{"Acme\\":"src/"}}}"#);
+    write(
+        dir.path(),
+        "composer.json",
+        r#"{"autoload":{"psr-4":{"Acme\\":"src/"}}}"#,
+    );
     write(dir.path(), "src/A.php", "");
     let resolver = PhpResolver::default();
     let (first, _) = resolve(&resolver, dir.path(), "src/X.php", "Acme\\A");
@@ -84,7 +99,11 @@ fn a_manifest_is_read_once_but_recorded_for_every_importer() {
 fn the_namespace_index_places_a_function_no_psr4_root_maps() {
     let dir = tempfile::tempdir().unwrap();
     let resolver = PhpResolver {
-        namespaces: Arc::new(NamespaceIndex::from_rows(&[("lib/helpers.php", "App\\Support", &["format"])])),
+        namespaces: Arc::new(NamespaceIndex::from_rows(&[(
+            "lib/helpers.php",
+            "App\\Support",
+            &["format"],
+        )])),
         ..PhpResolver::default()
     };
     let (hit, _) = resolve(&resolver, dir.path(), "src/App.php", "App\\Support\\format");
@@ -108,7 +127,11 @@ fn a_name_two_files_declare_is_not_guessed() {
 #[test]
 fn a_global_name_resolves_to_nothing() {
     let dir = tempfile::tempdir().unwrap();
-    write(dir.path(), "composer.json", r#"{"autoload":{"psr-4":{"Acme\\":"src/"}}}"#);
+    write(
+        dir.path(),
+        "composer.json",
+        r#"{"autoload":{"psr-4":{"Acme\\":"src/"}}}"#,
+    );
     let (hit, _) = resolve(&PhpResolver::default(), dir.path(), "src/App.php", "strlen");
     assert_eq!(hit, None);
 }

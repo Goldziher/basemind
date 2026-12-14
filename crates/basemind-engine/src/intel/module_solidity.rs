@@ -119,7 +119,9 @@ fn resolve_specifier(probe: &mut Probe<'_>, project: &Project, importer: &str, s
     if specifier.starts_with("./") || specifier.starts_with("../") {
         return join_normalized(parent_dir(importer), specifier)
             .filter(|candidate| probe.indexed(candidate))
-            .map_or(ModuleTarget::Unresolved, |candidate| ModuleTarget::Files(vec![candidate]));
+            .map_or(ModuleTarget::Unresolved, |candidate| {
+                ModuleTarget::Files(vec![candidate])
+            });
     }
     if specifier.starts_with('/') || specifier.contains("://") {
         return ModuleTarget::External;
@@ -128,9 +130,8 @@ fn resolve_specifier(probe: &mut Probe<'_>, project: &Project, importer: &str, s
         let hit = join_normalized(&project.dir, &remapped).filter(|candidate| probe.indexed(candidate));
         return hit.map_or(ModuleTarget::External, |candidate| ModuleTarget::Files(vec![candidate]));
     }
-    first_indexed(probe, project, importer, specifier).map_or(ModuleTarget::External, |candidate| {
-        ModuleTarget::Files(vec![candidate])
-    })
+    first_indexed(probe, project, importer, specifier)
+        .map_or(ModuleTarget::External, |candidate| ModuleTarget::Files(vec![candidate]))
 }
 
 /// `specifier` with the longest matching remapping applied, when one governs the importer.
@@ -260,7 +261,12 @@ fn parse_foundry(text: &str) -> FoundryProfile {
         profile
             .get(key)
             .and_then(toml::Value::as_array)
-            .map(|items| items.iter().filter_map(|item| item.as_str().map(str::to_string)).collect())
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| item.as_str().map(str::to_string))
+                    .collect()
+            })
             .unwrap_or_default()
     };
     FoundryProfile {
