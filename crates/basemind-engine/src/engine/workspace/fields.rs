@@ -117,9 +117,9 @@ pub struct Workspace {
     /// ([`Workspace::memory_index`]).
     #[cfg(feature = "memory")]
     pub(crate) memory_rescoped: AtomicBool,
-    /// Shared embedding engine. Lazy-init on first embed call ([`Workspace::shared_embedder`]).
+    /// Shared embedding engine. Lazy-init on first embed call ([`Workspace::embedder`]).
     #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
-    pub embedder: std::sync::OnceLock<Arc<crate::embeddings::SharedEmbedder>>,
+    pub embedder: std::sync::OnceLock<Arc<crate::engine::workspace_embedder::WorkspaceEmbedder>>,
     /// The retrieval stack this workspace's scans and searches run with: its own engine's, else
     /// this build's ([`crate::retrieval_wiring::backend`]). A scan that finds a host-owned vector
     /// store rewrites it, so the searches read where that scan wrote (ADR-0065).
@@ -324,9 +324,9 @@ pub struct Workspace {
     /// ([`Workspace::memory_index`]).
     #[cfg(feature = "memory")]
     pub(crate) memory_rescoped: AtomicBool,
-    /// Shared embedding engine. Lazy-init on first embed call ([`Workspace::shared_embedder`]).
+    /// Shared embedding engine. Lazy-init on first embed call ([`Workspace::embedder`]).
     #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
-    pub(crate) embedder: std::sync::OnceLock<Arc<crate::embeddings::SharedEmbedder>>,
+    pub(crate) embedder: std::sync::OnceLock<Arc<crate::engine::workspace_embedder::WorkspaceEmbedder>>,
     /// The retrieval stack this workspace's scans and searches run with: its own engine's, else
     /// this build's ([`crate::retrieval_wiring::backend`]). A scan that finds a host-owned vector
     /// store rewrites it, so the searches read where that scan wrote (ADR-0065).

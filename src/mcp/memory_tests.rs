@@ -26,9 +26,11 @@ fn session(root: &std::path::Path, store: Store, read_only: bool) -> super::Serv
     );
     // A stand-in model, so no test loads (or downloads) one.
     let fake = |text: &str| Ok(vec![text.len() as f32; 4]);
-    let _ = shared
-        .embedder
-        .set(Arc::new(crate::embeddings::SharedEmbedder::fake("fake", 4, fake)));
+    let _ = shared.embedder.set(Arc::new(
+        basemind_engine::engine::workspace_embedder::WorkspaceEmbedder::InCore(Arc::new(
+            crate::embeddings::SharedEmbedder::fake("fake", 4, fake),
+        )),
+    ));
     super::ServerState::for_connection(super::ServedWorkspace::new(Arc::new(shared), &telemetry_dir))
 }
 

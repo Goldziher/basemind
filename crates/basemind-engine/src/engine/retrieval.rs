@@ -12,12 +12,20 @@ use std::sync::{Arc, PoisonError};
 use super::Workspace;
 #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
 use super::error::EngineError;
-use crate::embeddings::SharedEmbedder;
+#[cfg(not(feature = "intelligence"))]
+use super::workspace_embedder::ComponentEmbedder;
+use super::workspace_embedder::WorkspaceEmbedder;
+use crate::scan_retrieval::RetrievalError;
 
 impl Workspace {
-    /// The shared embedding engine, loaded on first use. Callers that arrive during the load wait
-    /// for it; a load that fails is tried again by the next call.
-    pub(crate) fn shared_embedder(&self) -> Result<Arc<SharedEmbedder>, crate::scan_retrieval::RetrievalError> {
+    /// The embedding engine this workspace embeds through, loaded on first use. Callers that
+    /// arrive during the load wait for it; a load that fails is tried again by the next call.
+    ///
+    /// # Errors
+    ///
+    /// Why no engine could be had: a model that will not load, or a build without the in-process
+    /// embedding stack and no `semantic` component installed.
+    pub(crate) fn embedder(&self) -> Result<Arc<WorkspaceEmbedder>, RetrievalError> {
         if let Some(embedder) = self.embedder.get() {
             return Ok(Arc::clone(embedder));
         }
@@ -25,23 +33,45 @@ impl Workspace {
         if let Some(embedder) = self.embedder.get() {
             return Ok(Arc::clone(embedder));
         }
+        let loaded = self.load_embedder()?;
+        Ok(Arc::clone(self.embedder.get_or_init(|| Arc::new(loaded))))
+    }
+
+    /// The engine compiled into the core: xberg's preset for `[documents] embedding_preset`, with
+    /// the `semantic` component asked first when one is installed.
+    #[cfg(feature = "intelligence")]
+    fn load_embedder(&self) -> Result<WorkspaceEmbedder, RetrievalError> {
         let config = &self.config;
-        let loaded = SharedEmbedder::load_with_provider(
+        let embedder = crate::embeddings::SharedEmbedder::load_with_provider(
             &config.documents.embedding_preset,
             config
                 .resources
                 .effective_embed_threads(config.documents.embed_max_threads),
             config.resources.embed_batch_size,
             config.resources.onnx_provider,
-        )
-        .map(|embedder| {
-            Arc::new(
-                embedder
-                    .with_pools(self.pools())
-                    .with_component(self.store_read().embedder().cloned()),
-            )
-        })?;
-        Ok(Arc::clone(self.embedder.get_or_init(|| loaded)))
+        )?;
+        Ok(WorkspaceEmbedder::InCore(Arc::new(
+            embedder
+                .with_pools(self.pools())
+                .with_component(self.store_read().embedder().cloned()),
+        )))
+    }
+
+    /// The `semantic` component's engine: this build has no in-process model, so the component is the
+    /// only one there is and its absence is the failure.
+    #[cfg(not(feature = "intelligence"))]
+    fn load_embedder(&self) -> Result<WorkspaceEmbedder, RetrievalError> {
+        let Some(component) = self.store_read().embedder().cloned() else {
+            return Err(RetrievalError::ModelUnavailable(
+                "this build has no in-process embedding stack and no `semantic` component is \
+                 installed; allow it under `[components]`"
+                    .to_string(),
+            ));
+        };
+        Ok(WorkspaceEmbedder::Component(ComponentEmbedder::new(
+            component,
+            &self.config.documents.embedding_preset,
+        )?))
     }
 
     /// Run `reranker` in the rerank stage of `code_search` and `docs_search`, in place of xberg's
@@ -114,7 +144,7 @@ impl Workspace {
             return retrieval.embedder.embed_batch(&spec, texts).map_err(embed_error);
         }
         let embedder = self
-            .shared_embedder()
+            .embedder()
             .map_err(|error| EngineError::unavailable(error.to_string()))?;
         embedder.embed_batch(texts).map_err(embed_error)
     }
@@ -144,7 +174,7 @@ impl Workspace {
             return Ok(embedded);
         }
         let embedder = self
-            .shared_embedder()
+            .embedder()
             .map_err(|error| EngineError::unavailable(error.to_string()))?;
         let embedded = if query {
             embedder.embed_query(text)
@@ -226,10 +256,18 @@ impl Workspace {
             // workspace without a backend.
             None => match self.seam_backend() {
                 Some(backend) => backend,
+                #[cfg(feature = "intelligence")]
                 None => Arc::new(crate::lance::backend::LanceBackend::for_group(
                     self.identity.group.clone(),
                     self.config.documents.embedding_preset.clone(),
                 )),
+                #[cfg(not(feature = "intelligence"))]
+                None => {
+                    return Err(EngineError::unavailable(
+                        "this build has no in-process vector store and no `semantic` component is \
+                         installed; allow it under `[components]`",
+                    ));
+                }
             },
         } as Arc<dyn crate::vector_backend::VectorBackend>;
         Ok(Arc::clone(self.vector_backend.get_or_init(|| backend)))
@@ -256,7 +294,7 @@ impl Workspace {
         let host = !self.uses_local_backend();
         let (model, dim) = if !host {
             let embedder = self
-                .shared_embedder()
+                .embedder()
                 .map_err(|error| EngineError::unavailable(error.to_string()))?;
             (embedder.model().to_string(), embedder.dim())
         } else {
@@ -275,10 +313,10 @@ impl Workspace {
             #[cfg(not(feature = "code-search"))]
             {
                 let embedder = self
-                    .shared_embedder()
+                    .embedder()
                     .map_err(|error| EngineError::unavailable(error.to_string()))?;
                 (
-                    crate::embeddings::model_key(&self.config.documents.embedding_preset).into_owned(),
+                    crate::embed_presets::model_key(&self.config.documents.embedding_preset).into_owned(),
                     embedder.dim(),
                 )
             }

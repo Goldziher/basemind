@@ -41,9 +41,16 @@ pub(crate) fn workspace(root: &Path, model: &str, embed: FakeEmbed) -> Workspace
             memory_owner: |_| "owner".to_string(),
         },
     );
+    // The stand-in is the core's own fake, so a build without the in-process stack keeps no
+    // embedder here: the tests that need one are gated with it.
+    #[cfg(feature = "intelligence")]
     ws.embedder
-        .set(Arc::new(SharedEmbedder::fake(model, DIM, embed)))
+        .set(Arc::new(crate::engine::workspace_embedder::WorkspaceEmbedder::InCore(
+            Arc::new(SharedEmbedder::fake(model, DIM, embed)),
+        )))
         .ok()
         .unwrap();
+    #[cfg(not(feature = "intelligence"))]
+    let _ = (model, embed);
     ws
 }

@@ -132,7 +132,7 @@ pub(crate) fn rows_owed_here(ws: &Workspace) -> u64 {
 /// The directory name of the table this process's embedder writes, or `None` without an embedder.
 #[cfg(feature = "intelligence")]
 fn table_name(ws: &Workspace) -> Option<String> {
-    let embedder = ws.shared_embedder().ok()?;
+    let embedder = ws.embedder().ok()?;
     let dir = memory_lance_dir(&ws.identity.group, embedder.model(), embedder.dim());
     dir.file_name().and_then(|name| name.to_str()).map(str::to_string)
 }
@@ -233,7 +233,7 @@ pub(crate) fn memory_lance_dir(group: &GroupId, model: &str, dim: u16) -> PathBu
 #[cfg(feature = "intelligence")]
 pub(crate) fn memory_lance_store(ws: &Workspace) -> Result<Arc<LanceStore>, crate::engine::lance_cell::Unavailable> {
     ws.memory_lance.get_or_open(|| {
-        let embedder = ws.shared_embedder().map_err(|e| format!("embedder init: {e}"))?;
+        let embedder = ws.embedder().map_err(|e| format!("embedder init: {e}"))?;
         let (model, dim) = (embedder.model(), embedder.dim());
         let dir = memory_lance_dir(&ws.identity.group, model, dim);
         LanceStore::open(&dir, dim, model)
@@ -249,7 +249,7 @@ fn memory_lance_store_if_any(ws: &Workspace) -> Option<Arc<LanceStore>> {
     if let Some(lance) = ws.memory_lance.get() {
         return Some(Arc::clone(lance));
     }
-    let embedder = ws.shared_embedder().ok()?;
+    let embedder = ws.embedder().ok()?;
     if !memory_lance_dir(&ws.identity.group, embedder.model(), embedder.dim()).is_dir() {
         return None;
     }
@@ -684,13 +684,10 @@ pub(crate) fn whole_notes(
 /// model rejects costs only itself; a note that still fails is logged and left out.
 #[cfg(feature = "intelligence")]
 fn embed_notes(ws: &Workspace, notes: Vec<WireMemoryEntry>) -> Vec<(WireMemoryEntry, Vec<f32>)> {
-    let batch = ws
-        .shared_embedder()
-        .map_err(|error| error.to_string())
-        .and_then(|embedder| {
-            let refs: Vec<&str> = notes.iter().map(|note| note.value.as_str()).collect();
-            embedder.embed_batch(&refs).map_err(|e| e.to_string())
-        });
+    let batch = ws.embedder().map_err(|error| error.to_string()).and_then(|embedder| {
+        let refs: Vec<&str> = notes.iter().map(|note| note.value.as_str()).collect();
+        embedder.embed_batch(&refs).map_err(|e| e.to_string())
+    });
     match batch {
         Ok(embeddings) if embeddings.len() == notes.len() => notes.into_iter().zip(embeddings).collect(),
         _ => {

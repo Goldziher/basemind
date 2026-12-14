@@ -82,6 +82,16 @@ pub fn known_preset_dimension(preset: &str) -> Result<u16, RetrievalError> {
     preset_dimension(preset).map_err(RetrievalError::ModelUnavailable)
 }
 
+/// Prepend `prefix` to `query`, once: a text already carrying it is left as it is. An empty prefix
+/// leaves the query alone.
+#[must_use]
+pub fn with_query_prefix(prefix: Option<&str>, query: &str) -> String {
+    match prefix {
+        Some(prefix) if !prefix.is_empty() && !query.starts_with(prefix) => format!("{prefix}{query}"),
+        _ => query.to_string(),
+    }
+}
+
 /// The prefix a query takes before it is embedded under `preset`, when the preset declares one.
 #[must_use]
 pub fn query_prefix(preset: &str) -> Option<String> {

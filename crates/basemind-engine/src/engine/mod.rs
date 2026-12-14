@@ -75,6 +75,7 @@ pub mod types;
 #[path = "vector_backend_tests.rs"]
 mod vector_backend_tests;
 pub mod workspace;
+pub mod workspace_embedder;
 mod workspace_open;
 #[cfg(test)]
 mod workspace_open_tests;

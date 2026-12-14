@@ -331,7 +331,7 @@ mod enabled {
             };
             let config = &self.config;
             let embedder = if config.documents.embed {
-                self.shared_embedder().map_err(embedder_off)
+                self.embedder().map_err(embedder_off)
             } else {
                 Err("embeddings are off (`[documents] embed = false`)".to_string())
             };
