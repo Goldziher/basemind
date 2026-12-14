@@ -208,7 +208,7 @@ stage_timeout_secs = 300
 
 [[code_intel.external_indexes.index]]
 path = "index.scip"     # repo-relative or absolute; a glob uses the newest match
-format = "scip"         # scip | hiedb | indexstore (only scip is ingested)
+format = "scip"         # scip | hiedb | indexstore
 languages = ["go"]      # optional filter
 max_mb = 2048           # a larger file is skipped with a warning
 ```
@@ -246,11 +246,49 @@ Each indexer needs a toolchain and a build that succeeds; `doctor` lists the bin
 lands in the directory the command runs in (`index.scip`); a partial index is normal when part of the
 build fails, and documents it lacks keep the per-file engines' edges.
 
-Haskell (`hiedb`) and Swift (index store) are detected and reported by `doctor` but not ingested:
-their formats are not SCIP. For Haskell, build with `-fwrite-ide-info -hiedir=.hie` (cabal
-`--ghc-options`, stack `--ghc-options`) and run `hiedb -D .hiedb index .hie`. For Swift, build with
-`swift build -Xswiftc -index-store-path -Xswiftc .build/index/store`, or use Xcode's
-`DerivedData/.../Index.noindex/DataStore`.
+### Haskell and Swift
+
+Two compiler indexes that are not SCIP are read through their own tools, which must be on `PATH`;
+basemind links no SQLite and no `libIndexStore`. List them with the matching `format`:
+
+```toml
+[[code_intel.external_indexes.index]]
+path = ".hiedb"
+format = "hiedb"        # read with `sqlite3 -readonly`; languages default to haskell
+
+[[code_intel.external_indexes.index]]
+path = ".build/default/index/store"
+format = "indexstore"   # a directory, printed with `c-index-test core -print-record`; languages default to swift, objc
+```
+
+- Haskell: build with `-fwrite-ide-info -hiedir=.hie` (cabal or stack `--ghc-options`) and run
+  `hiedb -D .hiedb index .hie`. A use is joined to its definition by the `refs`, `defs` and `mods`
+  tables; GHC columns are characters.
+- Swift and Objective-C: build with `swift build -Xswiftc -index-store-path -Xswiftc
+  .build/default/index/store`, or point `path` at Xcode's `DerivedData/.../Index.noindex/DataStore`.
+  A reference binds to the definition occurrences of its USR (the declarations when none is indexed);
+  columns are bytes.
+- Both follow the freshness rule of SCIP documents: a file modified after the index was built
+  contributes nothing, so an edit never leaves an edge on a wrong span. A name defined outside the
+  indexed files (a package or framework) yields no edge. The `languages` of an entry decide which
+  files lose earlier index edges when the index no longer has one for them.
+
+### Running the indexers
+
+`basemind scan --external-indexes` runs each configured entry's indexer in the repository root before
+the scan, so the scan reads what they wrote. It needs `enabled = true` and `run_indexers = true` in
+the operator's settings (a repository's own `basemind.toml` cannot set them, nor an entry's `command`
+and `args`), and it never runs from the daemon or from a plain scan. An entry with a `command` runs
+it; an entry without one runs the preset of its family when the preset writes the entry's `path`
+(`index.scip` for the SCIP indexers, `.hiedb`, `.build/default/index/store`). Each run is capped by
+`indexer_timeout_secs` and the entry's `max_mb`, its output goes to `<path>.basemind.log`, and the commit
+it was built from is recorded in `<path>.basemind.json`, which `max_commits_behind` reads. A failing
+indexer is reported and does not stop the scan.
+
+The index stage runs at the end of every scan's resolve phase, including a scan that changed no file, so a
+rebuilt index is read; it leaves the index untouched when its edges are already there. The file watcher
+does not run it. `scripts/grade_external_index.py` runs an installed indexer over a corpus, ingests it and
+samples 60 edges for manual precision grading.
 
 ## Failures name their fix
 

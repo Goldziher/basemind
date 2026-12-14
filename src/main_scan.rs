@@ -362,6 +362,10 @@ pub(super) fn cmd_scan(
     let root = &guard_workspace_root(root, Some(&cache_dir))?;
     let verbosity = output.verbosity;
     let mut out = output.human();
+    if args.external_indexes {
+        let config = load_or_default_with(root, Some(args.documents.clone()))?;
+        super::main_scan_external::run_external_indexers(&mut out, root, &config.code_intel.external_indexes)?;
+    }
     #[cfg(all(feature = "comms", any(unix, windows)))]
     {
         let view_flag = if args.staged {

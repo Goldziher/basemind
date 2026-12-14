@@ -1,5 +1,6 @@
 mod main_rescan;
 mod main_scan;
+mod main_scan_external;
 #[cfg(all(feature = "comms", any(unix, windows)))]
 mod main_scan_forward;
 use main_rescan::cmd_rescan;
@@ -321,6 +322,11 @@ struct ScanArgs {
     /// a history rewrite if revalidation didn't already trigger a rebuild.
     #[arg(long)]
     rebuild_git_history: bool,
+    /// Run the indexers named under `[code_intel.external_indexes]` (scip-go, scip-java, hiedb, ...)
+    /// before the scan, so it reads the indexes they write. Needs `enabled` and `run_indexers` in the
+    /// operator's settings; a repository's own `basemind.toml` cannot turn it on. Working-tree scans only.
+    #[arg(long, conflicts_with_all = ["staged", "rev"])]
+    external_indexes: bool,
     /// Document-tier overrides. Every flag in this group corresponds to a
     /// `[documents.…]` TOML key and a `BASEMIND_DOCUMENTS_…` env var.
     #[command(flatten)]

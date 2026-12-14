@@ -13,13 +13,21 @@
 //!   for `__init__`), which the freshness check must not read as a mismatch.
 //! - [`fresh`] decides whether a document still describes the file on disk, and [`symbol`] reads the
 //!   names the check compares against.
+//! - [`hiedb`] and [`indexstore`] read the two compiler indexes that are not SCIP (Haskell, Swift and
+//!   Objective-C) through their tools' text output; [`compiler_edges`] turns their line and column
+//!   sites into byte-offset edges under the same freshness rule and [`compiler`] hands them to the stage.
 //! - [`ingest`] runs the two passes (definitions, then references) and hands each fresh document's
 //!   edges to the caller; [`stage`] writes them to the index with SCIP provenance and
 //!   [`fingerprint`] identifies the index file cheaply.
 
+pub mod capture;
+pub mod compiler;
+pub mod compiler_edges;
 pub mod family;
 pub mod fingerprint;
 pub mod fresh;
+pub mod hiedb;
+pub mod indexstore;
 pub mod ingest;
 pub mod paths;
 pub mod position;
@@ -29,5 +37,7 @@ pub mod stage;
 pub mod symbol;
 pub mod wire;
 
+#[cfg(test)]
+mod families_tests;
 #[cfg(test)]
 mod fixture;

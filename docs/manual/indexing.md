@@ -118,6 +118,9 @@ server runs at once, how many run now and how many wait; a call that waits too l
 - After a scan the git-history index is updated, or its build is handed to the background (see
   above); `--no-git-history` skips it and `--rebuild-git-history` rebuilds it after a history
   rewrite.
+- `basemind scan --external-indexes` first runs the indexers configured under
+  `[code_intel.external_indexes]` (see `code.md`, "Running the indexers") so the scan reads the
+  indexes they write; it needs `run_indexers` in the operator's settings.
 
 ## Warm scans
 

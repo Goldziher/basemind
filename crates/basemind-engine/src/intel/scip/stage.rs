@@ -33,7 +33,7 @@ use super::ingest::{self, IngestError, IngestOptions, IngestReport, SourceFile, 
 use super::reader::ReadLimits;
 
 /// Documents staged per commit.
-const DOCS_PER_BATCH: usize = 256;
+pub(super) const DOCS_PER_BATCH: usize = 256;
 /// Largest source file the ingest reads to verify a document.
 const MAX_SOURCE_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -42,7 +42,7 @@ const MAX_SOURCE_BYTES: u64 = 64 * 1024 * 1024;
 pub enum IndexRun {
     /// Ingested; the report carries the counts and coverage.
     Ingested(Box<IngestReport>),
-    /// Not read, with the reason (a missing or oversized file, a format not ingested yet).
+    /// Not read, with the reason (a missing or oversized index).
     Skipped(String),
     /// Read and refused or failed.
     Failed(String),
@@ -77,9 +77,9 @@ pub struct StageInputs<'a> {
     pub commits_behind: &'a dyn Fn(&str) -> Option<u32>,
 }
 
-struct StoreSources<'a> {
-    root: &'a Path,
-    store: &'a Store,
+pub(super) struct StoreSources<'a> {
+    pub(super) root: &'a Path,
+    pub(super) store: &'a Store,
 }
 
 impl SourceProvider for StoreSources<'_> {
@@ -122,12 +122,6 @@ fn run_index(
     index: &ResolvedIndex,
     outcome: &mut StageOutcome,
 ) -> (IndexRun, Option<String>) {
-    if index.format != ExternalIndexFormat::Scip {
-        return (
-            IndexRun::Skipped(format!("{} indexes are not ingested yet", index.format.as_str())),
-            None,
-        );
-    }
     if let Some(warning) = index.status.warning(&index.rel) {
         tracing::warn!(index = %index.rel, "{warning}");
         return (IndexRun::Skipped(warning), None);
@@ -136,11 +130,17 @@ fn run_index(
     if let Some(note) = &note {
         tracing::warn!(index = %index.rel, "{note}");
     }
-    let run = match ingest_index(inputs, index, outcome) {
+    let ingested = match index.format {
+        ExternalIndexFormat::Scip => ingest_index(inputs, index, outcome).map_err(|error| error.to_string()),
+        ExternalIndexFormat::Hiedb | ExternalIndexFormat::Indexstore => {
+            super::compiler::ingest(inputs, index, outcome)
+        }
+    };
+    let run = match ingested {
         Ok(report) => IndexRun::Ingested(Box::new(report)),
         Err(error) => {
             tracing::warn!(index = %index.rel, %error, "external index not ingested");
-            IndexRun::Failed(error.to_string())
+            IndexRun::Failed(error)
         }
     };
     (run, note)
@@ -207,7 +207,12 @@ fn ingest_index(
     Ok(report)
 }
 
-fn stage_document(writer: &mut BudgetedWriter<'_>, outcome: &mut StageOutcome, path: &str, rows: &[ScipEdgeRow]) {
+pub(super) fn stage_document(
+    writer: &mut BudgetedWriter<'_>,
+    outcome: &mut StageOutcome,
+    path: &str,
+    rows: &[ScipEdgeRow],
+) {
     let use_rel = RelPath::from(path);
     match writer.writer().replace_with_scip_edges(&use_rel, rows) {
         Ok(replaced) if replaced.scip_orphaned > 0 => outcome.reresolve.push(path.to_string()),

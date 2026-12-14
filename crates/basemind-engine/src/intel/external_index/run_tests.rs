@@ -5,6 +5,7 @@ fn command(program: &str, args: &[&str], output: PathBuf, max_bytes: u64, timeou
         program: program.to_string(),
         args: args.iter().map(|arg| (*arg).to_string()).collect(),
         output,
+        directory: false,
         max_bytes,
         timeout,
     }
@@ -105,4 +106,38 @@ fn a_program_that_does_not_exist_is_a_spawn_error() {
     );
     let error = run_indexer(dir.path(), &cmd, &dir.path().join("run.log")).expect_err("spawn");
     assert!(matches!(error, RunError::Spawn { .. }), "{error}");
+}
+
+#[cfg(unix)]
+mod directory_output {
+    use super::*;
+
+    #[test]
+    fn a_directory_output_is_accepted_when_the_command_makes_one() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut cmd = command(
+            "sh",
+            &["-c", "mkdir -p store"],
+            dir.path().join("store"),
+            1,
+            Duration::from_secs(10),
+        );
+        cmd.directory = true;
+        assert_eq!(run_indexer(dir.path(), &cmd, &dir.path().join("run.log")).expect("run"), 0);
+    }
+
+    #[test]
+    fn a_file_where_a_directory_is_expected_is_no_output() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut cmd = command(
+            "sh",
+            &["-c", "printf x > store"],
+            dir.path().join("store"),
+            1024,
+            Duration::from_secs(10),
+        );
+        cmd.directory = true;
+        let error = run_indexer(dir.path(), &cmd, &dir.path().join("run.log")).expect_err("no output");
+        assert!(matches!(error, RunError::NoOutput { .. }), "{error}");
+    }
 }
