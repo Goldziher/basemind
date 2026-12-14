@@ -91,3 +91,18 @@ fn a_call_in_a_latin1_file_is_at_its_own_offsets() {
     assert_eq!(got, [("cr_me", 25, 32, 1, 15)]);
     assert_eq!(&src[25..32], b"cr\xe8me()");
 }
+
+#[test]
+fn starlark_calls_are_at_their_callee_names_and_a_load_is_no_call() {
+    let src = "\
+load(\"//lib:paths.bzl\", \"paths\")
+my_macro(name = \"a\")
+x = paths.join(\"a\", \"b\")
+";
+    let calls = extract_l2("starlark", src.as_bytes()).expect("extract l2").calls;
+    let mut names: Vec<&str> = calls.iter().map(|call| call.callee.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["join", "my_macro"]);
+    assert_eq!(position("starlark", src, "my_macro"), ((1, 0), "my_macro(name = \"a\")"));
+    assert_eq!(position("starlark", src, "join").0, (2, 10));
+}

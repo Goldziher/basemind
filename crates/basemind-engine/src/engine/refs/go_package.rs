@@ -83,6 +83,28 @@ fn definition_package(definition: &RelPath) -> Option<String> {
 /// the identifier before the dot of `receiver.callee`, for a row recorded at the field. The scan
 /// stays on the callee's line, so a plain call after a line ending in `.` names no receiver.
 fn receiver_at(source: &[u8], start: u32, callee: &str) -> Option<(String, u32)> {
+    let receiver = selector_receiver(source, start, callee)?;
+    // A receiver that is itself the field of a longer selector (`x.y.New()`) is a struct field, not
+    // a package-qualified call.
+    (!receiver.is_field).then_some((receiver.name, receiver.start))
+}
+
+/// Whether the call whose callee starts at `start` is `x.y.callee()`: a method of a struct field
+/// reached through a chain of selectors. The receiver's type is not recorded, so no definition can
+/// be inferred from the name alone.
+pub(crate) fn is_field_chain_call(source: &[u8], start: u32, callee: &str) -> bool {
+    selector_receiver(source, start, callee).is_some_and(|receiver| receiver.is_field)
+}
+
+/// The identifier before the dot of a selector call, where it starts and whether it is itself the
+/// field of a longer selector.
+struct SelectorReceiver {
+    name: String,
+    start: u32,
+    is_field: bool,
+}
+
+fn selector_receiver(source: &[u8], start: u32, callee: &str) -> Option<SelectorReceiver> {
     let is_ident = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'$';
     let at = usize::try_from(start).ok()?;
     if super::intel::identifier_at(source, start) != callee {
@@ -100,19 +122,15 @@ fn receiver_at(source: &[u8], start: u32, callee: &str) -> Option<(String, u32)>
     if begin == end {
         return None;
     }
-    // A receiver that is itself the field of a longer selector (`x.y.New()`) is a struct field, not
-    // a package-qualified call.
     let mut outer = begin;
     while outer > 0 && matches!(source[outer - 1], b' ' | b'\t') {
         outer -= 1;
     }
-    if outer > 0 && source[outer - 1] == b'.' {
-        return None;
-    }
-    Some((
-        String::from_utf8_lossy(&source[begin..end]).into_owned(),
-        u32::try_from(begin).ok()?,
-    ))
+    Some(SelectorReceiver {
+        name: String::from_utf8_lossy(&source[begin..end]).into_owned(),
+        start: u32::try_from(begin).ok()?,
+        is_field: outer > 0 && source[outer - 1] == b'.',
+    })
 }
 
 /// The import name each import declaration binds, to its module path: the explicit alias when one
