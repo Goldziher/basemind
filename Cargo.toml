@@ -123,7 +123,9 @@ documents-ner = ["basemind-engine/documents-ner", "documents"]
 
 code-search = ["basemind-engine/code-search", "intelligence"]
 
-memory = ["basemind-engine/memory", "intelligence"]
+# The collection and its seams; in-core embeddings and the local dataset need `intelligence` too,
+# which `full` carries. Without it the `semantic` component answers both (ADR-0064).
+memory = ["basemind-engine/memory"]
 
 # Self-profiling: `BASEMIND_TRACE=<path>` writes the engine's spans as a Chrome/Perfetto trace file
 # (`src/chrome_trace.rs`). Off by default and not part of `full`: a diagnostic, not a product feature.

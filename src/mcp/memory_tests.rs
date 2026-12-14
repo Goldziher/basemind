@@ -24,13 +24,17 @@ fn session(root: &std::path::Path, store: Store, read_only: bool) -> super::Serv
         }
         .into(),
     );
-    // A stand-in model, so no test loads (or downloads) one.
-    let fake = |text: &str| Ok(vec![text.len() as f32; 4]);
-    let _ = shared.embedder.set(Arc::new(
-        basemind_engine::engine::workspace_embedder::WorkspaceEmbedder::InCore(Arc::new(
-            crate::embeddings::SharedEmbedder::fake("fake", 4, fake),
-        )),
-    ));
+    // A stand-in model, so no test loads (or downloads) one. A build without the in-process stack
+    // has no stand-in to install; its embedding comes from a `semantic` component.
+    #[cfg(feature = "intelligence")]
+    {
+        let fake = |text: &str| Ok(vec![text.len() as f32; 4]);
+        let _ = shared.embedder.set(Arc::new(
+            basemind_engine::engine::workspace_embedder::WorkspaceEmbedder::InCore(Arc::new(
+                crate::embeddings::SharedEmbedder::fake("fake", 4, fake),
+            )),
+        ));
+    }
     super::ServerState::for_connection(super::ServedWorkspace::new(Arc::new(shared), &telemetry_dir))
 }
 
