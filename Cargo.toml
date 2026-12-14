@@ -207,17 +207,27 @@ sql-ast = ["basemind-engine/sql-ast"]
 # check-core-size.sh` gates this set (#844).
 slim = ["comms", "code-intel-js", "code-intel-stack"]
 
+# One engine component linked in-process, for parity tests and distributors (epic #843). The shipped
+# `slim` build answers through the helper instead; `full` is the union of these bundles.
+#
+# `bundle-semantic` carries the semantic helper's in-core stack: the vector store and embedder
+# (`intelligence`), the chunk and lexical lanes, the memory collection, NER and the tokenizer (#854).
+bundle-semantic = ["intelligence", "code-search", "memory", "documents-ner", "tokenizer"]
+
+# `bundle-documents` carries the documents helper's in-core stack: extraction, OCR and HEIC (#855).
+bundle-documents = ["documents", "documents-ocr", "documents-heic", "intelligence"]
+
+# `bundle-resolver-python` carries ty's module resolver in-process, the parity baseline for
+# `resolver-python` (#853).
+bundle-resolver-python = ["code-intel-python"]
+
 full = [
-  "documents",
-  "documents-ocr",
-  "documents-heic",
-  "documents-ner",
-  "intelligence",
-  "memory",
+  "bundle-semantic",
+  "bundle-documents",
+  "bundle-resolver-python",
   "comms",
   "code-intel",
   "code-intel-scip",
-  "code-search",
   "sql-ast",
 ]
 
