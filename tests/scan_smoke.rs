@@ -1117,7 +1117,7 @@ fn markdown_headings_and_obsidian_references_are_indexed() {
 /// entry survives, and a deleted document is pruned from `doc_files`. Uses `embed = false` so the
 /// test runs offline (no ONNX model download). SVG is chosen because it is xberg-extractable yet is
 /// not a tree-sitter language (so it routes to the document tier, not the code tier).
-#[cfg(feature = "documents")]
+#[cfg(all(feature = "documents", feature = "intelligence"))]
 #[test]
 fn documents_are_cached_unchanged_and_pruned() {
     let (dir, mut cfg) = fresh_repo();
@@ -1180,7 +1180,7 @@ fn documents_are_cached_unchanged_and_pruned() {
 
 /// WS2: two byte-identical documents at different paths share one content-addressed blob (same
 /// hash), so the copy reuses the cached extraction instead of recomputing it.
-#[cfg(feature = "documents")]
+#[cfg(all(feature = "documents", feature = "intelligence"))]
 #[test]
 fn identical_documents_share_the_content_addressed_cache() {
     let (dir, mut cfg) = fresh_repo();

@@ -357,7 +357,7 @@ mod code_chunks {
     }
 }
 
-#[cfg(feature = "documents")]
+#[cfg(all(feature = "documents", feature = "intelligence"))]
 mod documents {
     use super::*;
     use basemind::scanner::{CollectObserver, FileStatus, scan_with_observer};
