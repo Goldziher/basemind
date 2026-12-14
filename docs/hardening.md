@@ -579,8 +579,9 @@ replace the stack-graph rules for attributes (#774). Nothing here has a recorded
    least 90% of `stackgraph`'s correct attribute edges.
 4. Per-worker memory and determinism: `BASEMIND_TY_BUDGET_CORPUS=<dir> cargo test --release -p
    basemind-engine --features code-intel-ty -- --ignored ty_budget` checks that one worker's resident set
-   grows by at most the 150 MB retention cap plus typeshed, and that a reused database answers exactly as a
-   fresh one. Calibrate `RETAINED_BYTES_PER_SOURCE_BYTE` in `ty_engine.rs` from this run.
+   grows by at most the 150 MB retention cap plus typeshed, that many resolve workers share at most
+   `MAX_DATABASES` (2) ty databases so ty's resident state does not scale with the worker count beside the
+   stack-graph pass, and that a reused database answers exactly as a fresh one. Calibrate `RETAINED_BYTES_PER_SOURCE_BYTE` in `ty_engine.rs` from this run.
 5. Binary size: `scripts/check_ty_binary_size.sh` reports the `__text` growth of `full` with
    `code-intel-ty` and fails over 120 MiB (the 128 MiB branch-range cliff of `aarch64-apple-darwin`).
    Until it passes, `code-intel-ty` stays out of `code-intel` and `full`.
