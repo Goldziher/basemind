@@ -40,7 +40,8 @@ use crate::engine::types::memory::{
     MemoryPutParams, MemorySearchHit, MemorySearchParams, MemorySearchResponse, Visibility,
 };
 use crate::engine::{EngineError, Workspace};
-use crate::lance::{LanceStore, MemoryHit, MemoryRow, MemoryStamps};
+use crate::lance::LanceStore;
+use crate::lance_rows::{MemoryHit, MemoryRow, MemoryStamps};
 
 /// Notes listed per page while looking for the ones without a current row.
 pub(crate) const BACKFILL_PAGE: usize = 500;

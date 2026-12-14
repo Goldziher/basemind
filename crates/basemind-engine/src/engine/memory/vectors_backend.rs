@@ -24,7 +24,7 @@ use crate::engine::types::memory::{
     MemoryPutParams, MemorySearchHit, MemorySearchParams, MemorySearchResponse, Visibility,
 };
 use crate::engine::{EngineError, Workspace};
-use crate::lance::MemoryHit;
+use crate::lance_rows::MemoryHit;
 use crate::vector_backend::{
     Collection, Filter, RowBatch, RowKey, VectorBackend, VectorNamespace, VectorRow, memory_note_key, memory_row_key,
 };

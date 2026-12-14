@@ -502,12 +502,12 @@ fn vector_live<'a>(
 fn knn_within(
     contents: &[String],
     limit: usize,
-    mut search: impl FnMut(&[String], usize) -> Result<Vec<crate::lance::CodeChunkHit>, EngineError>,
-) -> Result<Vec<crate::lance::CodeChunkHit>, EngineError> {
+    mut search: impl FnMut(&[String], usize) -> Result<Vec<crate::lance_rows::CodeChunkHit>, EngineError>,
+) -> Result<Vec<crate::lance_rows::CodeChunkHit>, EngineError> {
     if contents.is_empty() || limit == 0 {
         return Ok(Vec::new());
     }
-    let mut hits: Vec<crate::lance::CodeChunkHit> = Vec::new();
+    let mut hits: Vec<crate::lance_rows::CodeChunkHit> = Vec::new();
     for chunk in contents.chunks(crate::lance::CODE_LIVE_PREFILTER) {
         hits.extend(search(chunk, limit)?);
         hits.sort_by(|a, b| a.distance.total_cmp(&b.distance));

@@ -7,7 +7,8 @@
 use crate::config::Config;
 use crate::embeddings::SharedEmbedder;
 #[cfg(feature = "code-search")]
-use crate::lance::{CodeRow, PendingBatch};
+use crate::lance::PendingBatch;
+use crate::lance_rows::CodeRow;
 use crate::scan_retrieval::{RetrievalError, VectorStore};
 #[cfg(feature = "code-search")]
 use crate::scanner_code::PendingCodeBatch;
@@ -329,7 +330,7 @@ fn flush_code_batches(store: &mut Store, batches: Vec<PendingCodeBatch>, embeddi
 
 #[cfg(all(test, feature = "code-search"))]
 mod tests {
-    use crate::lance::CodeRow;
+    use crate::lance_rows::CodeRow;
     use crate::scanner_code::purge_unembedded_code;
     use crate::scanner_filter::Filters;
     use crate::store::Store;

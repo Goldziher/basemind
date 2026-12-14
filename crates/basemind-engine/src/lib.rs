@@ -187,6 +187,11 @@ internal_module!(
     pub mod intel;
 );
 internal_module!(
+    /// The row and hit types the retrieval lanes share with a host's vector backend (ADR-0064):
+    /// plain data, so a `memory` or `code-search` build without the in-core store still names them.
+    pub mod lance_rows;
+);
+internal_module!(
     #[cfg(feature = "intelligence")]
     pub mod lance;
 );

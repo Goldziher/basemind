@@ -30,8 +30,8 @@ pub mod schema;
 pub mod session;
 pub mod stats;
 
+pub use crate::lance_rows::MemoryStamps;
 pub use batch::{BATCH_MAX_DOCS, BATCH_MAX_ROWS, PendingBatch, SCAN_RETENTION};
-pub use memory::MemoryStamps;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -160,6 +160,10 @@ pub const LANCEDB_VERSION: &str = "0.42.1";
 #[cfg(feature = "code-search")]
 pub const CODE_LIVE_PREFILTER: usize = 2_000;
 
+#[cfg(feature = "code-search")]
+pub use crate::lance_rows::{CodeChunkHit, CodeRow};
+pub use crate::lance_rows::{MemoryHit, MemoryRow, now_micros};
+
 /// The directory of the retrieval store for `model` at `dim`, under `parent`. The name ends in a
 /// hash of the model's own name, so two models whose readable slug collides never share, and wipe,
 /// one directory.
@@ -222,69 +226,6 @@ pub(crate) fn sweep_gate(dir: &Path) -> SweepGate {
     let gates = GATES.get_or_init(Default::default);
     let mut gates = gates.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     Arc::clone(gates.entry(dir.to_path_buf()).or_default())
-}
-
-/// One row in the `memory` table. It carries the note's vector and tags, never its text: a row
-/// can outlive its note, and the text of a deleted note must not.
-#[derive(Debug, Clone)]
-pub struct MemoryRow {
-    pub scope: String,
-    pub key: String,
-    pub tags: Vec<String>,
-    /// Memory tier: `"group"` (shared) or `"individual"` (per-agent).
-    pub visibility: String,
-    /// Owner of an individual-tier row; empty string for the group tier.
-    pub agent_id: String,
-    pub embedding: Vec<f32>,
-    /// Microseconds since unix epoch.
-    pub created_at: i64,
-    pub updated_at: i64,
-}
-
-/// A search hit from the `memory` table: which note, and which write of it. The note's text and
-/// tags are read from the note itself.
-#[derive(Debug, Clone)]
-pub struct MemoryHit {
-    pub key: String,
-    /// The `updated_at` of the note this row was embedded from. A row whose stamp differs from the
-    /// note's own was left behind by a newer write and must not be served.
-    pub updated_at: i64,
-    pub distance: f32,
-}
-
-/// One row in the `code_chunks` table.
-#[cfg(feature = "code-search")]
-#[derive(Debug, Clone)]
-pub struct CodeRow {
-    /// Hex hash of the source bytes the chunk was cut from: the key the row is replaced, selected
-    /// and swept by.
-    pub content_hash: String,
-    pub chunk_id: String,
-    pub symbol: String,
-    pub kind: String,
-    pub lang: String,
-    pub line_start: u32,
-    pub line_end: u32,
-    pub byte_start: u32,
-    pub byte_end: u32,
-    pub text: String,
-    pub embedding: Vec<f32>,
-}
-
-/// A search hit from the `code_chunks` table — a pointer, not a body.
-#[cfg(feature = "code-search")]
-#[derive(Debug, Clone)]
-pub struct CodeChunkHit {
-    pub chunk_id: String,
-    pub symbol: String,
-    pub kind: String,
-    pub lang: String,
-    pub line_start: u32,
-    pub line_end: u32,
-    pub byte_start: u32,
-    pub byte_end: u32,
-    /// L2 distance from the query vector (lower = closer).
-    pub distance: f32,
 }
 
 /// Embedded LanceDB store. Cheap to clone (internal Arc).
@@ -912,13 +853,6 @@ fn memory_namespace_predicate(scope: &str, visibility: &str, agent_id: &str) -> 
         escape_sql_literal(visibility),
         escape_sql_literal(agent_id),
     )
-}
-
-/// Convenience: current time as microseconds since unix epoch, saturating on
-/// the (effectively impossible) clock-before-epoch case.
-pub fn now_micros() -> i64 {
-    let dur = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-    i64::try_from(dur.as_micros()).unwrap_or(i64::MAX)
 }
 
 #[cfg(test)]
