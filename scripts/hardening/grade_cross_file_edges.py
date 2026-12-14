@@ -44,6 +44,8 @@ POOL_FACTOR = 12
 MAX_FILES_WALKED = 400
 SHOWN_LINE_CHARS = 160
 UNCHECKED_RESOLUTION = "name_only"
+# Rows that do not bind the use to the definition: unchecked by name, bound to another definition, or outside the index.
+NOT_AN_EDGE = frozenset({UNCHECKED_RESOLUTION, "elsewhere", "external"})
 
 
 def corpus_files(corpus: Path, language: str) -> list[str]:
@@ -86,7 +88,7 @@ def row_line(row: Any) -> tuple[int, str]:
 
 def cross_file_edges(refs: Any, def_path: str, def_line: int, name: str) -> list[dict[str, Any]]:
     """The rows of a `code refs` answer in other files than the definition, not graded `name_only`."""
-    default = (refs or {}).get("resolution_default", "")
+    default = (refs or {}).get("resolution_default") or UNCHECKED_RESOLUTION
     edges = []
     for use_path, rows in ((refs or {}).get("hits") or {}).items():
         if use_path == def_path:
@@ -94,7 +96,7 @@ def cross_file_edges(refs: Any, def_path: str, def_line: int, name: str) -> list
         for row in rows:
             line, resolution = row_line(row)
             resolution = resolution or default
-            if line and resolution != UNCHECKED_RESOLUTION:
+            if line and resolution not in NOT_AN_EDGE:
                 edges.append(
                     {
                         "name": name,
