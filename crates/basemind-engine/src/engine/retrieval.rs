@@ -369,20 +369,18 @@ fn embed_error(error: crate::scan_retrieval::RetrievalError) -> EngineError {
 mod tests {
     use super::*;
 
-    /// An empty `memory_search` query and an embedder that will not load were reported as internal
-    /// errors (review 3): the first is the caller's to fix, the second is unavailable for now.
+    /// An empty `memory_search` query is the caller's to fix; a model that will not load is
+    /// unavailable for now.
     #[test]
     fn embedding_failures_are_classed_by_what_the_caller_can_do() {
         assert!(matches!(require_text("  ", true), Err(EngineError::InvalidArgument(_))));
         assert!(matches!(require_text("", false), Err(EngineError::InvalidArgument(_))));
         assert!(require_text("rivers", true).is_ok());
-        let offline = crate::embeddings::embed_failure(&crate::embeddings::load_failure_for_test(
-            "failed to download model from huggingface",
-        ));
-        assert!(matches!(embed_error(offline), EngineError::Unavailable(_)));
-        let other = crate::embeddings::embed_failure(&anyhow::anyhow!("embed_texts returned empty result"));
-        assert!(matches!(embed_error(other), EngineError::Internal(_)));
         let refused = crate::scan_retrieval::RetrievalError::InvalidInput("the text to embed is empty".to_string());
         assert!(matches!(embed_error(refused), EngineError::InvalidArgument(_)));
+        let offline = crate::scan_retrieval::RetrievalError::ModelUnavailable("not cached".to_string());
+        assert!(matches!(embed_error(offline), EngineError::Unavailable(_)));
+        let other = crate::scan_retrieval::RetrievalError::Store("disk full".to_string().into());
+        assert!(matches!(embed_error(other), EngineError::Internal(_)));
     }
 }

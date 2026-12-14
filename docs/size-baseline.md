@@ -40,11 +40,11 @@ Each row is `scripts/measure-size.sh --features "<set>"` (the `none` row with `-
 clean release build of `0.35` on `aarch64-apple-darwin`, measured 2026-12-10. The two ends come first: a build with no features at
 all, and `slim`. Every other row is the `slim` core plus exactly one tier, so its difference from
 the `slim` row is what that tier costs a build that carries no other. A tier's own dependencies are
-included in its delta — `documents` pulls `intelligence` and `tokenizer`, `code-search` pulls
-`intelligence` — which is the number a component has to beat to pay for itself. The `memory` row was
-measured while `memory` still implied `intelligence`; since ADR-0064's memory slice it carries only
-the preset metadata (`embed-presets`) and the `semantic` component answers the rest, so its row is a
-one-off rather than a standing gate.
+included in its delta — `documents` pulls `intelligence` and `tokenizer` — which is the number a
+component has to beat to pay for itself. The `memory` and `code-search` rows were measured while both
+still implied `intelligence`; since ADR-0064's slices each carries only the preset metadata
+(`embed-presets`) and the `semantic` component answers the embeddings and the dataset, so those two
+rows are a one-off rather than a standing gate.
 
 | Feature set | Stripped | `.text` | Over `slim` (file / text) |
 |---|---:|---:|---:|

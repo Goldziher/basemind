@@ -91,6 +91,9 @@ pub(crate) mod module_solidity;
 /// Starlark `load()` label resolution (`//pkg:file.bzl` → the file).
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 pub(crate) mod module_starlark;
+/// Imports, exports and name-based import uses of the languages whose `locals` query binds no import (Swift, Scala).
+#[cfg(feature = "code-intel-stack")]
+pub(crate) mod import_use_facts;
 /// Swift `import Foo` resolution to the files of the SwiftPM target `Foo`.
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 pub(crate) mod module_swift;

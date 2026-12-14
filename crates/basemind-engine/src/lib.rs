@@ -122,7 +122,9 @@ internal_module!(
 internal_module!(
     /// Where the vector stores live: one directory per (group, model, dimension), as pure path
     /// arithmetic, so a build without the in-core store still names the directories a `semantic`
-    /// component is handed (ADR-0064).
+    /// component is handed (ADR-0064). It names a model through the preset table, so it rides the
+    /// feature that carries it.
+    #[cfg(feature = "embed-presets")]
     pub mod lance_layout;
 );
 internal_module!(
@@ -367,6 +369,7 @@ internal_module!(
 mod scanner_source;
 mod scanner_stamp;
 internal_module!(
+    #[cfg(feature = "intelligence")]
     pub mod scanner_vectors;
 );
 internal_module!(

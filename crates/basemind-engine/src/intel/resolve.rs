@@ -82,9 +82,6 @@ pub(crate) fn resolve_file_with(
     let mut refs = resolve_with_engine(lang, path, source, precise, proto);
     match import_binding_policy(lang) {
         ImportBindings::Keep => {}
-        ImportBindings::Drop => {
-            take_import_bound_edges(&mut refs);
-        }
         ImportBindings::Join => refs.import_bound = take_import_bound_edges(&mut refs),
     }
     refs
@@ -96,21 +93,16 @@ enum ImportBindings {
     /// They stay in `intra`: the binding stitch redirects them to the imported definition
     /// (JavaScript, TypeScript, Python, Java, PHP, Ruby, Starlark).
     Keep,
-    /// They are dropped: no stitch redirects them, so they would read as a definition in the
-    /// importing file and a caller or callee would grade as proven to bind there.
-    Drop,
     /// They move to `import_bound`, where the import join ([`crate::intel::module_import_join`])
     /// redirects each to the imported definition. An import the join cannot resolve leaves its uses
     /// unbound, which grade by name.
     Join,
 }
 
-/// The policy of `language`. Swift records no import bindings yet, so for it the drop removes
-/// nothing.
+/// The policy of `language`.
 fn import_binding_policy(language: &str) -> ImportBindings {
     match language {
-        "rust" | "kotlin" | "csharp" | "scala" => ImportBindings::Join,
-        "swift" => ImportBindings::Drop,
+        "rust" | "kotlin" | "csharp" | "scala" | "swift" => ImportBindings::Join,
         _ => ImportBindings::Keep,
     }
 }
@@ -226,12 +218,17 @@ fn resolve_with_engine(
     facts
 }
 
-/// Add the imports and exports of a Scala file, a language with no stack-graph rules whose `locals`
-/// facts carry none, so the import join has the names to bind.
+/// Add the imports, exports and import uses of a Scala or Swift file, languages with no stack-graph
+/// rules whose `locals` facts carry none, so the import join has the names to bind.
 #[cfg(feature = "code-intel-stack")]
 fn with_import_facts(mut facts: FileResolvedRefs, source: &[u8]) -> FileResolvedRefs {
-    if facts.language == "scala" {
-        crate::intel::stackgraph::populate_imports_exports("scala", source, &mut facts);
+    match facts.language.as_str() {
+        "scala" => {
+            crate::intel::stackgraph::populate_imports_exports("scala", source, &mut facts);
+            crate::intel::import_use_facts::populate_uses("scala", source, &mut facts);
+        }
+        "swift" => crate::intel::import_use_facts::populate_swift(source, &mut facts),
+        _ => {}
     }
     facts
 }

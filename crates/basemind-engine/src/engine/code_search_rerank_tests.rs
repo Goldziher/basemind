@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use super::tests::{UNFILTERED, keyword_seeds, read_only_workspace, scanned};
 use super::*;
-use crate::embeddings::{NoReranker, RerankControl, Reranker};
+use crate::rerank_seam::{NoReranker, RerankControl, Reranker};
 use crate::scan_retrieval::RetrievalError;
 
 const PRESET: &str = "bge-reranker-base";

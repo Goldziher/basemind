@@ -6,6 +6,12 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// How many live content hashes a code search asks for at a time when it filters chunk rows down to
+/// the ones the file map still names. A bound, not a cap on the answer: a longer list is read in
+/// more than one page.
+#[cfg(feature = "code-search")]
+pub const CODE_LIVE_PREFILTER: usize = 2_000;
+
 /// One row in the `memory` table. It carries the note's vector and tags, never its text: a row
 /// can outlive its note, and the text of a deleted note must not.
 #[derive(Debug, Clone)]
