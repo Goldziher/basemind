@@ -360,3 +360,75 @@ fn locating_chunks_past_the_time_budget_is_a_document_timeout() {
     let error = locate_chunks("alpha line\n", ["alpha line"], &spent).unwrap_err();
     assert!(matches!(error, super::super::ExtractError::DocTimeout(_)), "{error:?}");
 }
+
+/// A `semantic` component stand-in: it answers every text with a vector of `dim` ones and records
+/// the batches it was asked.
+struct FakeComponent {
+    dim: usize,
+    seen: std::sync::Mutex<Vec<(String, usize)>>,
+}
+
+impl crate::embed_seam::Embedder for FakeComponent {
+    fn embed_batch(&self, model: &str, texts: &[&str]) -> Result<Vec<Vec<f32>>, String> {
+        self.seen.lock().unwrap().push((model.to_string(), texts.len()));
+        Ok(texts.iter().map(|_| vec![1.0; self.dim]).collect())
+    }
+}
+
+#[test]
+fn a_component_embeds_a_document_batch_before_the_in_process_model() {
+    let preset = "fast";
+    let dim = usize::from(crate::embed_presets::preset_dimension(preset).expect("the fast preset exists"));
+    let component = std::sync::Arc::new(FakeComponent {
+        dim,
+        seen: std::sync::Mutex::new(Vec::new()),
+    });
+    let embedder: std::sync::Arc<dyn crate::embed_seam::Embedder> = component.clone();
+    let (answered, vectors) = embed_document_inputs(
+        preset,
+        1,
+        8,
+        crate::config::OnnxProvider::Cpu,
+        Some(&embedder),
+        &["one", "two"],
+    )
+    .expect("the component answers");
+    assert_eq!(usize::from(answered), dim);
+    assert_eq!(vectors.len(), 2);
+    assert!(vectors.iter().all(|vector| vector.len() == dim));
+    assert_eq!(*component.seen.lock().unwrap(), vec![(preset.to_string(), 2)]);
+}
+
+#[test]
+fn a_component_answer_outside_the_presets_shape_is_refused() {
+    let preset = "fast";
+    let dim = usize::from(crate::embed_presets::preset_dimension(preset).expect("the fast preset exists"));
+    // One text, two vectors: the batch's answer is not one per text.
+    assert!(checked_component_vectors(preset, 1, vec![vec![0.0; dim], vec![0.0; dim]]).is_none());
+    // Vectors of another model's width never reach a document blob.
+    assert!(checked_component_vectors(preset, 1, vec![vec![0.0; dim + 1]]).is_none());
+    // Vectors that disagree with each other are refused too.
+    assert!(checked_component_vectors(preset, 2, vec![vec![0.0; dim], vec![0.0; dim - 1]]).is_none());
+    let (answered, vectors) =
+        checked_component_vectors(preset, 1, vec![vec![0.5; dim]]).expect("a matching answer is kept");
+    assert_eq!(usize::from(answered), dim);
+    assert_eq!(vectors, vec![vec![0.5; dim]]);
+}
+#[test]
+fn a_component_answers_the_readiness_probe_without_a_model() {
+    let preset = "fast";
+    let dim = usize::from(crate::embed_presets::preset_dimension(preset).expect("the fast preset exists"));
+    let component = std::sync::Arc::new(FakeComponent {
+        dim,
+        seen: std::sync::Mutex::new(Vec::new()),
+    });
+    let embedder: std::sync::Arc<dyn crate::embed_seam::Embedder> = component.clone();
+    assert!(document_embedder_ready(
+        preset,
+        1,
+        8,
+        crate::config::OnnxProvider::Cpu,
+        Some(&embedder)
+    ));
+    assert_eq!(*component.seen.lock().unwrap(), vec![(preset.to_string(), 1)]);
+}

@@ -696,6 +696,7 @@ pub(crate) fn embed_document_inputs(
     max_threads: usize,
     batch_size: usize,
     provider: crate::config::OnnxProvider,
+    component: Option<&std::sync::Arc<dyn crate::embed_seam::Embedder>>,
     inputs: &[&str],
 ) -> Result<(u16, Vec<Vec<f32>>), String> {
     #[cfg(feature = "test-support")]
@@ -703,12 +704,85 @@ pub(crate) fn embed_document_inputs(
         let dim = crate::embeddings::preset_dimension(preset).map_err(|error| format!("{error:#}"))?;
         return embed(inputs, dim).map(|vectors| (dim, vectors));
     }
+    if let Some(component) = component {
+        match component.embed_batch(preset, inputs) {
+            Ok(vectors) => {
+                if let Some(checked) = checked_component_vectors(preset, inputs.len(), vectors) {
+                    return Ok(checked);
+                }
+            }
+            Err(reason) => tracing::info!(
+                %reason,
+                "the semantic component could not embed this document batch; embedding it in process"
+            ),
+        }
+    }
+    embed_document_inputs_in_core(preset, max_threads, batch_size, provider, inputs)
+}
+
+/// The vectors a component answered, when they are one per text, all of the preset's declared
+/// length. A wrong shape or a vector from another model must not reach a document's blob: the
+/// caller falls back to the in-process embedder instead.
+fn checked_component_vectors(preset: &str, expected: usize, vectors: Vec<Vec<f32>>) -> Option<(u16, Vec<Vec<f32>>)> {
+    let dim = vectors.first()?.len();
+    let declared = crate::embed_presets::preset_dimension(preset).ok().map(usize::from);
+    if vectors.len() != expected {
+        tracing::warn!(
+            preset,
+            expected,
+            answered = vectors.len(),
+            "the semantic component answered the wrong number of document vectors"
+        );
+        return None;
+    }
+    if vec_len_differs(&vectors, dim) || declared.is_some_and(|declared| declared != dim) {
+        tracing::warn!(
+            preset,
+            dim,
+            declared = ?declared,
+            "the semantic component answered document vectors outside the preset's dimension"
+        );
+        return None;
+    }
+    u16::try_from(dim).ok().map(|dim| (dim, vectors))
+}
+
+fn vec_len_differs(vectors: &[Vec<f32>], dim: usize) -> bool {
+    vectors.iter().any(|vector| vector.len() != dim)
+}
+
+/// The embedder compiled into the core: the model the preset table names, loaded here.
+#[cfg(feature = "intelligence")]
+fn embed_document_inputs_in_core(
+    preset: &str,
+    max_threads: usize,
+    batch_size: usize,
+    provider: crate::config::OnnxProvider,
+    inputs: &[&str],
+) -> Result<(u16, Vec<Vec<f32>>), String> {
     let embedder = crate::embeddings::SharedEmbedder::load_with_provider(preset, max_threads, batch_size, provider)
         .map_err(|error| format!("loading dense embedder: {error:#}"))?;
     let vectors = embedder
         .embed_batch(inputs)
         .map_err(|error| format!("embedding document chunks: {error:#}"))?;
     Ok((embedder.dim(), vectors))
+}
+
+/// A build without the in-process stack embeds documents only through the component, so a component
+/// that answered nothing has no fallback.
+#[cfg(not(feature = "intelligence"))]
+fn embed_document_inputs_in_core(
+    preset: &str,
+    max_threads: usize,
+    batch_size: usize,
+    provider: crate::config::OnnxProvider,
+    inputs: &[&str],
+) -> Result<(u16, Vec<Vec<f32>>), String> {
+    let _ = (max_threads, batch_size, provider, inputs);
+    Err(format!(
+        "no document embedder: this build has no in-process embedding stack and the `semantic` \
+         component answered no vectors for `{preset}`"
+    ))
 }
 
 /// Whether the document embedder of `preset` embeds now: one probe text through
@@ -719,8 +793,16 @@ pub(crate) fn document_embedder_ready(
     max_threads: usize,
     batch_size: usize,
     provider: crate::config::OnnxProvider,
+    component: Option<&std::sync::Arc<dyn crate::embed_seam::Embedder>>,
 ) -> bool {
-    match embed_document_inputs(preset, max_threads, batch_size, provider, &["embedder probe"]) {
+    match embed_document_inputs(
+        preset,
+        max_threads,
+        batch_size,
+        provider,
+        component,
+        &["embedder probe"],
+    ) {
         Ok(_) => true,
         Err(reason) => {
             tracing::info!(%reason, "document embedder unavailable; documents owing vectors wait for it");

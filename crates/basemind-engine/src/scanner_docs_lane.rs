@@ -20,7 +20,26 @@ use crate::scanner_filter::Filters;
 use crate::store::Store;
 
 /// The document tier as the scan sees it.
-pub struct DocumentLane;
+#[derive(Default, Clone)]
+pub struct DocumentLane {
+    /// The `semantic` component's embedder, when the store this lane serves resolved one: the
+    /// readiness probe asks it before this build's in-process model (ADR-0063, ADR-0064).
+    component: Option<std::sync::Arc<dyn crate::embed_seam::Embedder>>,
+}
+
+impl DocumentLane {
+    /// The lane with no component behind it.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The lane whose readiness probe asks `component` first.
+    #[must_use]
+    pub fn with_component(component: Option<std::sync::Arc<dyn crate::embed_seam::Embedder>>) -> Self {
+        Self { component }
+    }
+}
 
 impl DocumentSink for DocumentLane {
     fn warn_unavailable_settings(&self, cfg: &DocumentsConfig) {
@@ -48,6 +67,7 @@ impl DocumentSink for DocumentLane {
                 .effective_embed_threads(config.documents.embed_max_threads),
             config.resources.embed_batch_size,
             config.resources.onnx_provider,
+            self.component.as_ref(),
         )
     }
 
