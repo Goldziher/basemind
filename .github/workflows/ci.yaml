@@ -873,6 +873,39 @@ jobs:
           cargo run -q -p basemind-component-conformance --bin basemind-component-conformance -- \
             target/debug/basemind-component-fault fault 0.0.0
 
+  # ~keep `ruby-prism` vendors a C99 parser built with `cc`. The release legs compile it through `full`
+  # ~keep on darwin arm64, windows msvc and the manylinux gnu pair; this job checks the feature alone on
+  # ~keep each of those targets and on musl, where nothing else builds it (#989).
+  ruby-targets:
+    name: code-intel-ruby compiles / ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-26, target: aarch64-apple-darwin }
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
+          - { os: windows-2022, target: x86_64-pc-windows-msvc }
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-rust
+        with:
+          targets: ${{ matrix.target }}
+      - name: Install the musl C toolchain
+        if: endsWith(matrix.target, '-musl')
+        run: |
+          sudo apt-get update || true
+          sudo apt-get install -y musl-tools
+          echo "CC_x86_64_unknown_linux_musl=musl-gcc" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ruby-${{ matrix.target }}
+      - name: cargo check the Ruby engine
+        run: cargo check -p basemind-engine --lib --features code-intel-ruby --target ${{ matrix.target }}
+
   # ~keep The publish build (`full` on windows-2022 and in the manylinux containers) is compiled by
   # ~keep no test leg. Running the release build nightly, archives smoke-tested on clean runners,
   # ~keep breaks here rather than on tag day.
