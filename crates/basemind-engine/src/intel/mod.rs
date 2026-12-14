@@ -43,6 +43,10 @@ pub(crate) mod module_graphql;
 /// The pure core of the GraphQL join: one schema root's definitions and a file's references to them.
 #[cfg(feature = "code-intel-graphql")]
 pub(crate) mod module_graphql_analysis;
+/// The import join of Rust and Kotlin: an imported name bound to the export of that name in the file
+/// its module resolver mapped the import to.
+#[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
+pub(crate) mod module_import_join;
 /// Java file-level module resolution (`import` names, wildcards and the importer's package → `.java` files).
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 pub(crate) mod module_java;
