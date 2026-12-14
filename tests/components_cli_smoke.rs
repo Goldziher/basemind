@@ -40,9 +40,29 @@ fn should_list_the_data_components_under_an_empty_lock() {
     assert_eq!(value["schema_version"], 1, "{value}");
     let rows = value["components"].as_array().expect("components array");
     let names: Vec<&str> = rows.iter().filter_map(|row| row["name"].as_str()).collect();
-    assert_eq!(names, ["grammars", "models"], "{value}");
+    let mut expected = vec!["grammars".to_string(), "models".to_string()];
+    expected.extend(
+        basemind::models::tessdata_pins()
+            .into_iter()
+            .map(|pin| format!("tessdata-{}", pin.language)),
+    );
+    let expected_names: Vec<&str> = expected.iter().map(String::as_str).collect();
+    assert_eq!(names, expected_names, "{value}");
     assert_eq!(rows[0]["command"], "basemind lang list");
     assert_eq!(rows[1]["command"], "basemind models list");
+    for pin in basemind::models::tessdata_pins() {
+        let name = format!("tessdata-{}", pin.language);
+        let row = rows
+            .iter()
+            .find(|row| row["name"] == name.as_str())
+            .unwrap_or_else(|| panic!("no row for {name}: {value}"));
+        assert_eq!(row["kind"], "data");
+        assert_eq!(row["size_bytes"], pin.size);
+        assert_eq!(
+            row["command"],
+            format!("basemind models prefetch --ocr {}", pin.language)
+        );
+    }
 }
 
 #[test]
@@ -85,6 +105,14 @@ fn should_print_grammars_and_models_without_json() {
     assert!(stdout.contains("grammars"), "{stdout}");
     assert!(stdout.contains("basemind lang list"), "{stdout}");
     assert!(stdout.contains("models"), "{stdout}");
+    for pin in basemind::models::tessdata_pins() {
+        let name = format!("tessdata-{}", pin.language);
+        assert!(stdout.contains(&name), "{stdout}");
+        assert!(
+            stdout.contains(&format!("basemind models prefetch --ocr {}", pin.language)),
+            "{stdout}"
+        );
+    }
 }
 
 #[test]

@@ -21,8 +21,8 @@ use crate::components::{InstallPolicy, Installed, Registry, RegistryError, Regis
 /// The `basemind component` subcommands.
 #[derive(Subcommand, Debug)]
 pub enum ComponentCmd {
-    /// List every component the lock names, its state on this machine, and the grammars and models
-    /// that ship as data components.
+    /// List every component the lock names, its state on this machine, and the grammars, models
+    /// and Tesseract trained data that ship as data components.
     #[command(after_long_help = crate::cli::help::COMPONENT_LIST)]
     List,
     /// Download and verify one or more components into the cache. A name in the enabled set of
@@ -423,7 +423,7 @@ fn empty_lock() -> anyhow::Error {
     CliExit::usage("this build embeds an empty component lock (no components are published yet)")
 }
 
-/// A listing row: one component plus the data rows for grammars and models.
+/// A listing row: one component plus the data rows for grammars, models and trained data.
 #[derive(Debug, Serialize)]
 struct Row {
     name: String,
@@ -436,7 +436,7 @@ struct Row {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     provides: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    command: Option<&'static str>,
+    command: Option<String>,
 }
 
 /// The versioned JSON envelope `list` and `doctor` emit.
@@ -515,8 +515,15 @@ fn list(registry: Option<&Registry>) -> Result<Rows> {
             });
         }
     }
-    rows.push(data_row("grammars", "basemind lang list"));
-    rows.push(data_row("models", "basemind models list"));
+    rows.push(data_row("grammars", "basemind lang list", 0));
+    rows.push(data_row("models", "basemind models list", 0));
+    for pin in crate::models::tessdata_pins() {
+        rows.push(data_row(
+            format!("tessdata-{}", pin.language),
+            format!("basemind models prefetch --ocr {}", pin.language),
+            pin.size,
+        ));
+    }
     Ok(Rows::of(rows))
 }
 
@@ -524,16 +531,16 @@ fn kind_of(provides: &[String]) -> &'static str {
     if provides.is_empty() { "data" } else { "helper" }
 }
 
-fn data_row(name: &str, command: &'static str) -> Row {
+fn data_row(name: impl Into<String>, command: impl Into<String>, size_bytes: u64) -> Row {
     Row {
-        name: name.to_owned(),
+        name: name.into(),
         kind: "data",
         version: String::new(),
         state: "available",
         root: None,
-        size_bytes: 0,
+        size_bytes,
         provides: Vec::new(),
-        command: Some(command),
+        command: Some(command.into()),
     }
 }
 
@@ -725,7 +732,7 @@ fn render_rows(rows: &Rows, json: bool, out: &mut impl Write) -> Result<()> {
             row.state,
             row.root.unwrap_or("-"),
             row.size_bytes,
-            row.command.unwrap_or(&provides)
+            row.command.as_deref().unwrap_or(&provides)
         )
         .context("write the component list")?;
     }
@@ -803,10 +810,29 @@ mod tests {
 
     #[test]
     fn should_point_a_grammar_and_model_row_at_their_commands() {
-        let grammar = data_row("grammars", "basemind lang list");
+        let grammar = data_row("grammars", "basemind lang list", 0);
         assert_eq!(grammar.kind, "data");
-        assert_eq!(grammar.command, Some("basemind lang list"));
+        assert_eq!(grammar.command.as_deref(), Some("basemind lang list"));
         assert_eq!(grammar.version, "");
+    }
+
+    #[test]
+    fn should_list_each_pinned_tessdata_language_as_a_data_row() {
+        let rows = list(None).expect("the bootstrap lock lists no components");
+        for pin in crate::models::tessdata_pins() {
+            let name = format!("tessdata-{}", pin.language);
+            let row = rows
+                .components
+                .iter()
+                .find(|row| row.name == name)
+                .unwrap_or_else(|| panic!("no row for {name}"));
+            assert_eq!(row.kind, "data");
+            assert_eq!(row.size_bytes, pin.size);
+            assert_eq!(
+                row.command.as_deref(),
+                Some(format!("basemind models prefetch --ocr {}", pin.language).as_str())
+            );
+        }
     }
 
     #[test]
@@ -819,7 +845,13 @@ mod tests {
     fn should_list_the_data_rows_of_an_empty_lock() {
         let rows = list(None).expect("the bootstrap lock lists no components");
         let names: Vec<&str> = rows.components.iter().map(|row| row.name.as_str()).collect();
-        assert_eq!(names, ["grammars", "models"]);
+        let mut expected = vec!["grammars".to_string(), "models".to_string()];
+        expected.extend(
+            crate::models::tessdata_pins()
+                .into_iter()
+                .map(|pin| format!("tessdata-{}", pin.language)),
+        );
+        assert_eq!(names, expected);
         assert_eq!(rows.schema_version, 1);
     }
 

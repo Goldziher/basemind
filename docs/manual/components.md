@@ -57,7 +57,7 @@ writes its own LanceDB store, so the default path is unchanged.
 
 | Command | Job |
 |---|---|
-| `component list` | Every component the lock names for this machine, its state (`installed`, `available`, `missing`, `corrupt`, `incompatible`), root, size and contracts. Grammars and models appear as data rows pointing at `basemind lang` and `basemind models`. |
+| `component list` | Every component the lock names for this machine, its state (`installed`, `available`, `missing`, `corrupt`, `incompatible`), root, size and contracts. Grammars, models and each pinned Tesseract trained data set (`tessdata-<lang>`) appear as data rows pointing at `basemind lang`, `basemind models` and `basemind models prefetch --ocr <lang>`. |
 | `component install <name>…` | Download and verify one or more components. `--offline` accepts only a cached or store copy or a bundle; `--from <path>` reads a lock from a file, or a bundle from the `.tar` that `bundle` writes; `--all-for-repo` installs what this repository enables. |
 | `component update [<name>…]` | Re-download the locked artifact, replacing the cached copy. With no names, every installed component. |
 | `component remove <name>…` | Delete a copy from the writable cache. A read-only store is never touched. |
