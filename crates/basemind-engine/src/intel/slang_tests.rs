@@ -234,6 +234,20 @@ fn a_source_over_the_size_cap_is_left_to_tree_sitter() {
 }
 
 #[test]
+fn a_file_that_overruns_the_wall_clock_budget_degrades_with_a_timeout() {
+    assert_eq!(
+        resolve_within("solidity", VAULT.as_bytes(), Duration::ZERO).err(),
+        Some(DegradedReason::Timeout)
+    );
+}
+
+#[test]
+fn a_file_within_the_wall_clock_budget_resolves() {
+    let refs = resolve_within("solidity", VAULT.as_bytes(), Duration::from_secs(60)).expect("resolves in budget");
+    assert_eq!(refs.engine, Some(ResolveEngine::Slang));
+}
+
+#[test]
 fn the_dispatcher_resolves_solidity_with_slang_and_degrades_a_broken_file() {
     let _choice = ENGINE_CHOICE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let healthy = resolve_file("solidity", Path::new("Vault.sol"), VAULT.as_bytes(), true);

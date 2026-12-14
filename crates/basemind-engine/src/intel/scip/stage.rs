@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 use crate::config::{ExternalIndexFormat, ExternalIndexesConfig};
 use crate::index::IndexDb;
 use crate::index::writer::scip_edges::ScipEdgeRow;
+use crate::intel::external_index::record::{IngestRecord, IngestState, fingerprint_key};
 use crate::intel::external_index::staleness::{IndexStaleness, read_sidecar};
 use crate::intel::external_index::{self, ResolvedIndex};
 use crate::intel::model::RESOLVE_EPOCH;
@@ -36,6 +37,8 @@ use super::reader::ReadLimits;
 pub(super) const DOCS_PER_BATCH: usize = 256;
 /// Largest source file the ingest reads to verify a document.
 const MAX_SOURCE_BYTES: u64 = 64 * 1024 * 1024;
+/// Why an index that was not read was left alone.
+pub const UNCHANGED_REASON: &str = "unchanged since its last ingest";
 
 /// What happened to one index.
 #[derive(Debug)]
@@ -75,6 +78,9 @@ pub struct StageInputs<'a> {
     pub config: &'a ExternalIndexesConfig,
     /// How many commits `HEAD` is ahead of the given commit; `None` when unknown.
     pub commits_behind: &'a dyn Fn(&str) -> Option<u32>,
+    /// Leave an index alone when it is unchanged since its last ingest. Only right when the edges
+    /// that ingest staged are still in place: nothing resolved the files since.
+    pub reuse_unchanged: bool,
 }
 
 pub(super) struct StoreSources<'a> {
@@ -124,11 +130,18 @@ fn run_index(
 ) -> (IndexRun, Option<String>) {
     if let Some(warning) = index.status.warning(&index.rel) {
         tracing::warn!(index = %index.rel, "{warning}");
-        return (IndexRun::Skipped(warning), None);
+        let run = IndexRun::Skipped(warning);
+        remember(inputs.index_db, &index.rel, record_of(&run, None), true);
+        return (run, None);
     }
     let note = staleness_note(inputs, index);
     if let Some(note) = &note {
         tracing::warn!(index = %index.rel, "{note}");
+    }
+    let key = fingerprint_of(index);
+    if inputs.reuse_unchanged && is_unchanged(inputs, index, key.as_deref()) {
+        tracing::debug!(index = %index.rel, "{UNCHANGED_REASON}");
+        return (IndexRun::Skipped(UNCHANGED_REASON.to_string()), note);
     }
     let ingested = match index.format {
         ExternalIndexFormat::Scip => ingest_index(inputs, index, outcome).map_err(|error| error.to_string()),
@@ -143,7 +156,62 @@ fn run_index(
             IndexRun::Failed(error)
         }
     };
+    let record = IngestRecord {
+        fingerprint: key.unwrap_or_default(),
+        ..record_of(&run, note.as_deref())
+    };
+    remember(inputs.index_db, &index.rel, record, outcome.committed);
     (run, note)
+}
+
+/// The fingerprint key of `index` under the current resolver epoch; `None` when it cannot be read.
+fn fingerprint_of(index: &ResolvedIndex) -> Option<String> {
+    let identity = IndexFingerprint::of(&index.path, RESOLVE_EPOCH).ok()?.key();
+    Some(fingerprint_key(&identity, index))
+}
+
+/// Whether the record of the last ingest of `index` says it was read whole under `key`.
+fn is_unchanged(inputs: &StageInputs<'_>, index: &ResolvedIndex, key: Option<&str>) -> bool {
+    let Some(key) = key else {
+        return false;
+    };
+    IngestRecord::stored(inputs.index_db, &index.rel)
+        .is_some_and(|record| record.state == IngestState::Ingested && record.fingerprint == key)
+}
+
+fn record_of(run: &IndexRun, note: Option<&str>) -> IngestRecord {
+    let note = note.map(str::to_string);
+    match run {
+        IndexRun::Ingested(report) => IngestRecord {
+            note,
+            documents: report.documents,
+            edges: report.edges,
+            stale: report.stale_total(),
+            dropped: report.dropped_uses,
+            ..IngestRecord::empty(IngestState::Ingested)
+        },
+        IndexRun::Failed(reason) => IngestRecord {
+            note: Some(reason.clone()),
+            ..IngestRecord::empty(IngestState::Failed)
+        },
+        IndexRun::Skipped(reason) => IngestRecord {
+            note: Some(reason.clone()),
+            ..IngestRecord::empty(IngestState::Skipped)
+        },
+    }
+}
+
+/// Store `record` as the last ingest of the index at `rel`. An ingest whose edges were not all
+/// committed (`committed` false) leaves no record, so the next scan reads the index again.
+fn remember(index_db: &IndexDb, rel: &str, record: IngestRecord, committed: bool) {
+    let stored = if committed || record.state != IngestState::Ingested {
+        index_db.set_external_index_record(rel, &record.encode())
+    } else {
+        index_db.clear_external_index_record(rel)
+    };
+    if let Err(error) = stored {
+        tracing::warn!(%error, index = rel, "could not record the external index ingest");
+    }
 }
 
 fn staleness_note(inputs: &StageInputs<'_>, index: &ResolvedIndex) -> Option<String> {

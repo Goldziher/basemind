@@ -96,3 +96,45 @@ fn an_oversized_entry_is_skipped_with_a_warning() {
 fn a_usable_entry_has_no_warning() {
     assert_eq!(IndexStatus::Usable.warning("a.scip"), None);
 }
+
+fn enabled_with(entries: Vec<ExternalIndexEntry>) -> ExternalIndexesConfig {
+    ExternalIndexesConfig {
+        enabled: true,
+        index: entries,
+        ..ExternalIndexesConfig::default()
+    }
+}
+
+#[test]
+fn a_change_to_a_configured_index_file_touches_it() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("index.scip"), b"x").expect("write");
+    let config = enabled_with(vec![entry("index.scip", 8)]);
+    assert!(touches_configured_index(dir.path(), &config, &["index.scip".to_string()]));
+    assert!(!touches_configured_index(dir.path(), &config, &["src/main.go".to_string()]));
+    assert!(!touches_configured_index(dir.path(), &config, &["index.scip.bak".to_string()]));
+}
+
+#[test]
+fn a_change_inside_an_index_store_directory_touches_it() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::create_dir_all(dir.path().join("store/v5")).expect("mkdir");
+    let mut store = entry("store", 8);
+    store.format = ExternalIndexFormat::Indexstore;
+    let config = enabled_with(vec![store]);
+    assert!(touches_configured_index(
+        dir.path(),
+        &config,
+        &["store/v5/units/main.o".to_string()]
+    ));
+    assert!(!touches_configured_index(dir.path(), &config, &["storefront/a.swift".to_string()]));
+}
+
+#[test]
+fn a_disabled_configuration_touches_nothing() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("index.scip"), b"x").expect("write");
+    let mut config = enabled_with(vec![entry("index.scip", 8)]);
+    config.enabled = false;
+    assert!(!touches_configured_index(dir.path(), &config, &["index.scip".to_string()]));
+}

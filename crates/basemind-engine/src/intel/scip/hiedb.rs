@@ -5,14 +5,16 @@
 //!
 //! - `mods(hieFile, mod, unit, is_boot, hs_src, is_real, ...)`: the Haskell source of each module;
 //! - `defs(hieFile, occ, sl, sc, el, ec)`: where a name is defined in a module's source;
-//! - `refs(hieFile, occ, mod, unit, sl, sc, el, ec)`: a use of the name `occ` of module `mod` in
-//!   `unit`, at a source span of `hieFile`.
+//! - `refs(hieFile, occ, mod, unit, sl, sc, el, ec, is_generated)`: a use of the name `occ` of module
+//!   `mod` in `unit`, at a source span of `hieFile`; a generated use (compiler-derived code) has no
+//!   place in the source and is left out.
 //!
 //! A use is joined to the definition by the name and the module that defines it, in one query run by
 //! the `sqlite3` command-line tool in read-only mode, so no SQLite library is linked. GHC counts
 //! lines and columns from one, and columns in characters ([`PositionEncoding::Utf32`]).
 //! A use of a name defined outside the indexed modules (a package dependency) has no `defs` row and
-//! yields no edge. The tested `hiedb` is recorded in `docs/manual/code.md`.
+//! yields no edge. The tables are those `HieDb.Create` makes (`wz1000/HieDb`); the tested `hiedb` is
+//! recorded in `docs/manual/code.md`.
 
 use std::path::Path;
 use std::time::Duration;
@@ -33,7 +35,7 @@ pub const QUERY: &str = "SELECT use_mod.hs_src, r.sl, r.sc, def_mod.hs_src, d.sl
     JOIN mods use_mod ON use_mod.hieFile = r.hieFile \
     JOIN mods def_mod ON def_mod.\"mod\" = r.\"mod\" AND def_mod.unit = r.unit AND def_mod.is_boot = 0 \
     JOIN defs d ON d.hieFile = def_mod.hieFile AND d.occ = r.occ \
-    WHERE use_mod.is_real = 1 AND def_mod.is_real = 1 \
+    WHERE use_mod.is_real = 1 AND def_mod.is_real = 1 AND r.is_generated = 0 \
     ORDER BY use_mod.hs_src, r.sl, r.sc";
 
 /// Why a `hiedb` database could not be read.

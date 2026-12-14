@@ -208,3 +208,49 @@ fn a_go_qualified_call_binds_to_the_imported_package_and_not_to_another_of_the_s
         Some(("b/b.go".to_string(), offset(NEW_B, "func New", "New")))
     );
 }
+
+const GO_RUN_V2: &str = "package svc\n\nfunc Run() {\n\thelper()\n\tother()\n}\n";
+const HELPER_RENAMED: &str = "package svc\n\nfunc renamed() {}\n";
+const HELPER_MOVED: &str = "package svc\n\n\n\nfunc helper() {}\n";
+const HELPER_ELSEWHERE: &str = "package svc\n\nfunc helper() {}\nfunc other() {}\n";
+
+#[test]
+fn a_go_name_follows_an_edit_and_a_move_of_the_sibling_file_that_declares_it() {
+    let (dir, mut store) = scanned(&[("go.mod", GO_MOD), ("svc/run.go", RUN), ("svc/helper.go", HELPER)]);
+    let helper_use = offset(RUN, "\thelper()", "helper");
+    assert_eq!(
+        definition(&store, "svc/run.go", helper_use),
+        Some(("svc/helper.go".to_string(), offset(HELPER, "func helper", "helper"))),
+        "the first scan"
+    );
+
+    write(dir.path(), "svc/helper.go", HELPER_MOVED);
+    scan_repo(dir.path(), &mut store);
+    assert_eq!(
+        definition(&store, "svc/run.go", helper_use),
+        Some(("svc/helper.go".to_string(), offset(HELPER_MOVED, "func helper", "helper"))),
+        "the declaration moved within the sibling, and the unchanged importer is re-stitched"
+    );
+
+    write(dir.path(), "svc/helper.go", HELPER_RENAMED);
+    scan_repo(dir.path(), &mut store);
+    assert_eq!(
+        definition(&store, "svc/run.go", helper_use),
+        None,
+        "the sibling no longer declares `helper`"
+    );
+
+    std::fs::remove_file(dir.path().join("svc/helper.go")).expect("remove sibling");
+    write(dir.path(), "svc/util.go", HELPER_ELSEWHERE);
+    write(dir.path(), "svc/run.go", GO_RUN_V2);
+    scan_repo(dir.path(), &mut store);
+    assert_eq!(
+        definition(&store, "svc/run.go", helper_use),
+        Some(("svc/util.go".to_string(), offset(HELPER_ELSEWHERE, "func helper", "helper"))),
+        "the declaration moved to a new file of the package"
+    );
+    assert_eq!(
+        definition(&store, "svc/run.go", offset(GO_RUN_V2, "\tother()", "other")),
+        Some(("svc/util.go".to_string(), offset(HELPER_ELSEWHERE, "func other", "other")))
+    );
+}

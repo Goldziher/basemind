@@ -21,6 +21,7 @@ pub mod bm25_live;
 #[cfg(feature = "code-search")]
 pub(crate) mod bm25_pass;
 pub(crate) mod durability;
+pub(crate) mod external_index_stamp;
 pub mod fault;
 pub mod grep_bloom;
 pub mod group;
