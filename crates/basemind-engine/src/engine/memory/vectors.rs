@@ -28,6 +28,7 @@ use std::path::{Path, PathBuf};
 
 use crate::data_root::DataRoot;
 use crate::workspace_id::GroupId;
+#[cfg(feature = "intelligence")]
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -35,6 +36,7 @@ use ahash::{AHashMap, AHashSet};
 
 use super::lance_visibility;
 use super::ops::{MEMORY_PREVIEW_CHARS, WireMemoryEntry};
+#[cfg(feature = "intelligence")]
 use crate::engine::timing::elapsed_us;
 use crate::engine::types::memory::{
     MemoryPutParams, MemorySearchHit, MemorySearchParams, MemorySearchResponse, Visibility,
@@ -42,7 +44,11 @@ use crate::engine::types::memory::{
 use crate::engine::{EngineError, Workspace};
 #[cfg(feature = "intelligence")]
 use crate::lance::LanceStore;
-use crate::lance_rows::{MemoryHit, MemoryRow, MemoryStamps};
+use crate::lance_rows::MemoryHit;
+#[cfg(feature = "intelligence")]
+use crate::lance_rows::MemoryRow;
+#[cfg(feature = "intelligence")]
+use crate::lance_rows::MemoryStamps;
 
 /// Notes listed per page while looking for the ones without a current row.
 pub(crate) const BACKFILL_PAGE: usize = 500;
@@ -61,6 +67,7 @@ const LEVEL_TTL_MAX: Duration = Duration::from_secs(60 * 60);
 /// Rows fetched beyond twice the limit, and the most a search fetches while the join keeps
 /// dropping rows.
 pub(crate) const FETCH_SLACK: usize = 8;
+#[cfg(feature = "intelligence")]
 const FETCH_MAX: usize = 4096;
 
 /// What a search by meaning says while the rows are behind the notes.
@@ -427,6 +434,7 @@ pub(crate) fn forget_backfill_marks(ws: &Workspace) {
 
 /// The notes to embed, given the rows the table holds: those with no row, a row embedded from an
 /// earlier write, or more than one row. A note with no text cannot be embedded and is never behind.
+#[cfg(feature = "intelligence")]
 pub(crate) fn notes_behind(notes: Vec<WireMemoryEntry>, rows: &MemoryStamps) -> Vec<WireMemoryEntry> {
     notes
         .into_iter()
@@ -531,6 +539,10 @@ pub(crate) fn backfill_step(ws: &Workspace, visibility: Visibility, vis_byte: u8
 /// What one backfill pass did.
 pub(crate) struct Progress {
     pub(crate) embedded: usize,
+    #[cfg_attr(
+        not(feature = "intelligence"),
+        allow(dead_code, reason = "read by the local backfill, which this build does not carry")
+    )]
     pub(crate) pruned: u64,
     /// Every note has a current row: nothing was left for a later call and nothing failed.
     pub(crate) level: bool,
@@ -783,6 +795,7 @@ pub(crate) fn decidable(
 /// How many current keys to read next, having read `wanted` and served `served` of `limit`: at
 /// least twice as many, since a tag filter can refuse most of what is read and one more note per
 /// round would cost a round per note.
+#[cfg(feature = "intelligence")]
 fn read_further(wanted: usize, limit: usize, served: usize) -> usize {
     wanted.saturating_add(limit.saturating_sub(served).max(wanted))
 }

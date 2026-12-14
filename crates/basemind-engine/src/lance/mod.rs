@@ -164,24 +164,7 @@ pub const CODE_LIVE_PREFILTER: usize = 2_000;
 pub use crate::lance_rows::{CodeChunkHit, CodeRow};
 pub use crate::lance_rows::{MemoryHit, MemoryRow, now_micros};
 
-/// The directory of the retrieval store for `model` at `dim`, under `parent`. The name ends in a
-/// hash of the model's own name, so two models whose readable slug collides never share, and wipe,
-/// one directory.
-pub fn store_dir(parent: &Path, model: &str, dim: u16) -> PathBuf {
-    let model = crate::embeddings::model_key(model);
-    let slug: String = model
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '_' {
-                c.to_ascii_lowercase()
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    let hash = crate::hashing::hex(&crate::hashing::hash_bytes(model.as_bytes()));
-    parent.join(format!("{slug}-{dim}-{}", &hash[..8]))
-}
+pub use crate::lance_layout::store_dir;
 
 /// The directory holding the code-chunk vector stores of `root`'s repository group, one per
 /// embedding model: `cache/groups/<group>/code-lance/`.
