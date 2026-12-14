@@ -147,7 +147,9 @@ pub use crate::extract::SCHEMA_VER;
 /// - 55: Swift files record their `import struct Foo.Bar` names as imports and their top-level declarations as
 ///   exports, and keep the edges from a use to an import binding in `import_bound` for the import join; Scala files
 ///   bind the uses of an imported name too.
-pub const RESOLVE_EPOCH: u16 = 55;
+/// - 56: Starlark files record their calls (`helper()`, `paths.join()`), so a call of a `load()`ed name binds across
+///   files; a Go method call through a struct-field chain is no longer graded `name_unique` at query time.
+pub const RESOLVE_EPOCH: u16 = 56;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

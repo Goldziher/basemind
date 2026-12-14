@@ -338,7 +338,7 @@ pub(crate) fn run_find_callers(
         );
     }
     if route.is_none() {
-        grade_name_unique(idx, &params.name, &mut page.hits);
+        grade_name_unique(idx, &mut sources, &params.name, &mut page.hits, &page.hit_starts);
     }
     mark_shared_lines(idx, &mut page.hits, &page.hit_keys);
     // Rows left past the collection are not graded, so the answer says it is partial.

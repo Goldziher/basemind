@@ -164,11 +164,14 @@ pub(crate) fn confirm_elsewhere(
 /// Grade each `name_only` row of a pinned-definition page `name_unique` when the index holds
 /// exactly one definition of `name`: the site can only call that one, although nothing proves it
 /// does. Rows of any other grade are left alone, as are rows whose callee only contains `name`
-/// (a substring scan's `foobar` is not a call to `foo`).
+/// (a substring scan's `foobar` is not a call to `foo`) and Go method calls on a struct field
+/// (`x.y.name()`), whose receiver type the index does not know. `starts` is parallel to `hits`.
 pub(crate) fn grade_name_unique(
     idx: &dyn IndexView,
+    sources: &mut UseSources<'_>,
     name: &str,
     hits: &mut [crate::engine::types::refs::ReferenceHit],
+    starts: &[u32],
 ) {
     if !hits.iter().any(|hit| hit.resolution == Resolution::NameOnly) {
         return;
@@ -176,10 +179,17 @@ pub(crate) fn grade_name_unique(
     if idx.symbols_by_name_lookup(name, 2).len() != 1 {
         return;
     }
-    for hit in hits
-        .iter_mut()
-        .filter(|hit| hit.resolution == Resolution::NameOnly && Matching::Exact.accepts_callee(&hit.callee, name))
-    {
+    for (hit, start) in hits.iter_mut().zip(starts) {
+        if hit.resolution != Resolution::NameOnly || !Matching::Exact.accepts_callee(&hit.callee, name) {
+            continue;
+        }
+        if sources.language_of(&hit.path) == Some("go")
+            && sources
+                .source_text(&hit.path)
+                .is_some_and(|bytes| super::go_package::is_field_chain_call(bytes, *start, &hit.callee))
+        {
+            continue;
+        }
         hit.resolution = Resolution::NameUnique;
     }
 }

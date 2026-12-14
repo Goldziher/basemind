@@ -196,3 +196,15 @@ fn import_specs_parse_in_every_spelling() {
         [("raw".to_string(), "x/raw".to_string())]
     );
 }
+
+#[test]
+fn a_selector_chain_is_a_field_chain_call_and_a_single_selector_is_not() {
+    let source = b"x.y.Run()\nz.Run()\nRun()\n";
+    let at = |nth: usize| {
+        let found = source.windows(3).enumerate().filter(|(_, window)| *window == b"Run").nth(nth);
+        u32::try_from(found.expect("Run").0).expect("offset")
+    };
+    assert!(super::is_field_chain_call(source, at(0), "Run"));
+    assert!(!super::is_field_chain_call(source, at(1), "Run"));
+    assert!(!super::is_field_chain_call(source, at(2), "Run"));
+}

@@ -260,7 +260,9 @@ fn name_unique_skips_callees_that_only_contain_the_name() {
         hit.resolution = Resolution::NameOnly;
     }
 
-    grade_name_unique(&idx, "target", &mut scanned.hits);
+    let cache = crate::engine::MapCache::build(&store, 0);
+    let mut sources = UseSources::new(crate::engine::files::IndexedFiles::contained(root), &cache);
+    grade_name_unique(&idx, &mut sources, "target", &mut scanned.hits, &scanned.hit_starts);
 
     let mut graded: Vec<(bool, Resolution)> = scanned
         .hits
@@ -272,5 +274,73 @@ fn name_unique_skips_callees_that_only_contain_the_name() {
         graded,
         [(false, Resolution::NameUnique), (true, Resolution::NameOnly)],
         "`target_extra` is not a call to `target`"
+    );
+}
+
+/// A Go method called through a struct-field chain (`b.client.Orgs.Read()`) has a receiver of
+/// unknown type: a single definition of the name elsewhere is no evidence it is the one called.
+#[test]
+fn name_unique_skips_go_calls_through_a_field_chain() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    std::fs::write(
+        root.join("mock.go"),
+        b"package p
+
+type Mock struct{}
+
+func (m *Mock) ReadEntitlements() {}
+",
+    )
+    .expect("mock.go");
+    std::fs::write(
+        root.join("use.go"),
+        b"package p
+
+func run(b *B, m *Mock) {
+	b.client.Orgs.ReadEntitlements()
+	m.ReadEntitlements()
+}
+",
+    )
+    .expect("use.go");
+    let mut store = Store::open(root, VIEW_WORKING).expect("open");
+    scan(
+        root,
+        &mut store,
+        &ConfigV1::with_defaults(),
+        ScanSource::WorkingTree,
+        crate::scanner::EmbedMode::Inline,
+        crate::retrieval_wiring::backend(),
+    )
+    .expect("scan");
+    let idx = crate::index::view::StandaloneView(store.index_db.clone().expect("a writer store opens the index"));
+    let mut scanned = crate::engine::refs::calls_scan::scan_calls_by_name(
+        &idx,
+        "ReadEntitlements",
+        crate::engine::refs::matching::Matching::Exact,
+        100,
+        None,
+    )
+    .expect("scan");
+    for hit in &mut scanned.hits {
+        hit.resolution = Resolution::NameOnly;
+    }
+    let cache = crate::engine::MapCache::build(&store, 0);
+    let mut sources = UseSources::new(crate::engine::files::IndexedFiles::contained(root), &cache);
+
+    grade_name_unique(&idx, &mut sources, "ReadEntitlements", &mut scanned.hits, &scanned.hit_starts);
+
+    let mut graded: Vec<(u32, Resolution)> = scanned
+        .hits
+        .iter()
+        .filter(|hit| hit.path.as_str() == Some("use.go"))
+        .map(|hit| (hit.line, hit.resolution))
+        .collect();
+    graded.sort();
+    assert_eq!(
+        graded,
+        [(4, Resolution::NameOnly), (5, Resolution::NameUnique)],
+        "the field-chain call stays name_only; the direct receiver call is still name_unique"
     );
 }

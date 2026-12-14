@@ -123,4 +123,35 @@ mod scan {
         scan_repo(root, &mut store);
         assert_eq!(definition(&store, "b/BUILD", offset(BUILD_B, "my_macro", 1)), macro_def);
     }
+
+    const HELPERS: &str = "def helper(x):\n    return x\n";
+    const NEIGHBOUR: &str = "load(\":helpers.bzl\", \"helper\")\n\ndef run():\n    return helper(1)\n";
+    const ABSOLUTE: &str = "load(\"//lib:helpers.bzl\", \"helper\")\n\ndef run():\n    return helper(2)\n";
+
+    #[test]
+    fn a_bzl_file_binds_a_called_loaded_function_through_a_package_and_a_workspace_label() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        for (rel, text) in [
+            ("lib/helpers.bzl", HELPERS),
+            ("lib/neighbour.bzl", NEIGHBOUR),
+            ("pkg/absolute.bzl", ABSOLUTE),
+        ] {
+            write(root, rel, text);
+        }
+        let mut store = Store::open(root, VIEW_WORKING).expect("open store");
+        scan_repo(root, &mut store);
+
+        let helper_def = Some(("lib/helpers.bzl".to_string(), offset(HELPERS, "helper", 0)));
+        assert_eq!(
+            definition(&store, "lib/neighbour.bzl", offset(NEIGHBOUR, "helper", 1)),
+            helper_def,
+            "`:helpers.bzl` is a file of the importer's package"
+        );
+        assert_eq!(
+            definition(&store, "pkg/absolute.bzl", offset(ABSOLUTE, "helper", 1)),
+            helper_def,
+            "`//lib:helpers.bzl` is a file under the workspace root"
+        );
+    }
 }

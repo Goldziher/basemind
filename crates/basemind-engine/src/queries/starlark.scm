@@ -52,3 +52,14 @@
       function: (identifier) @_fn
       arguments: (argument_list . (string (string_content) @import.module))) @import.range
     (#eq? @_fn "load")))
+
+;; section: calls
+;;
+;; A call by name (`my_macro(...)`) or through a member (`paths.join(...)`), positioned at the
+;; callee. `load` is an import, not a call.
+
+(call
+  function: (identifier) @call.callee
+  (#not-eq? @call.callee "load")) @call.range
+
+(call function: (attribute attribute: (identifier) @call.callee)) @call.range
