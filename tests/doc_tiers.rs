@@ -1,3 +1,4 @@
+#![cfg(all(feature = "documents", feature = "intelligence"))]
 //! What a `documents` build reports for work that needs a tier it was not compiled with
 //! (`documents-ocr`, `documents-ner`), and for the capabilities that were removed outright.
 //! Nothing here downloads a model.

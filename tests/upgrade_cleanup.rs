@@ -8,6 +8,7 @@
 
 use std::fs;
 use std::path::Path;
+#[cfg(all(feature = "documents", feature = "intelligence"))]
 use std::time::{Duration, SystemTime};
 
 use basemind::config::ConfigV1;
@@ -51,12 +52,14 @@ fn full_scan(root: &Path, store: &mut Store, cfg: &ConfigV1) -> ScanReport {
     .expect("scan")
 }
 
+#[cfg(all(feature = "documents", feature = "intelligence"))]
 fn blob_exists(store: &Store, hash_hex: &str, suffix: &str) -> bool {
     let name = format!("{hash_hex}.{suffix}.msgpack");
     store.blobs_dir().join(&hash_hex[..2]).join(&name).exists() || store.blobs_dir().join(&name).exists()
 }
 
 /// Backdate a file's mtime past the sweep's young-blob grace window.
+#[cfg(all(feature = "documents", feature = "intelligence"))]
 fn age_past_grace(path: &Path) {
     let old = SystemTime::now() - Duration::from_secs(7 * 60 * 60);
     fs::File::options()
@@ -172,6 +175,7 @@ fn the_epoch_refresh_keeps_the_calls_tier_of_the_old_blob() {
     );
 }
 
+#[cfg(all(feature = "documents", feature = "intelligence"))]
 #[test]
 fn a_tier_migration_orphans_the_code_lane_blobs_and_the_cleanup_reclaims_only_those() {
     let (dir, cfg) = fixture("migrate");

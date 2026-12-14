@@ -1,3 +1,4 @@
+#![cfg(feature = "intelligence")]
 //! The Hugging Face model downloads under `HF_ENDPOINT` and `BASEMIND_OFFLINE` (#208).
 //!
 //! A local listener stands in for the hub, so the test never reaches the network: with

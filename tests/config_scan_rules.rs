@@ -357,7 +357,7 @@ mod code_chunks {
     }
 }
 
-#[cfg(feature = "documents")]
+#[cfg(all(feature = "documents", feature = "intelligence"))]
 mod documents {
     use super::*;
     use basemind::scanner::{CollectObserver, FileStatus, scan_with_observer};
@@ -473,6 +473,7 @@ mod documents {
         );
     }
 
+    #[cfg(all(feature = "documents", feature = "intelligence"))]
     #[test]
     fn changing_document_chunk_size_reextracts_unchanged_documents() {
         csv_is_a_document();

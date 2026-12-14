@@ -105,7 +105,7 @@ tokenizer = ["basemind-engine/tokenizer", "dep:xberg"]
 # `analysis` umbrellas are deliberately not used: they also pull in archives, sqlite, svg
 # rasterisation, wordperfect, hwp, iwork and diff, none of which basemind reaches. HEIC is the
 # `documents-heic` tier.
-documents = ["basemind-engine/documents", "intelligence", "tokenizer"]
+documents = ["basemind-engine/documents", "tokenizer"]
 
 # Tesseract OCR for images and PDFs with no text layer. Its own tier because it compiles leptonica
 # and tesseract from source through cmake.
@@ -212,6 +212,7 @@ full = [
   "documents-ocr",
   "documents-heic",
   "documents-ner",
+  "intelligence",
   "memory",
   "comms",
   "code-intel",
@@ -428,16 +429,16 @@ required-features = ["code-intel-ty"]
 
 [[example]]
 name = "doc_measure"
-required-features = ["documents"]
+required-features = ["documents", "intelligence"]
 
 [[example]]
 name = "doc_isolation_bench"
-required-features = ["documents"]
+required-features = ["documents", "intelligence"]
 
 [[example]]
 name = "retrieval_bench"
 path = "examples/retrieval_bench/main.rs"
-required-features = ["documents"]
+required-features = ["documents", "intelligence"]
 
 [[bench]]
 name = "extract"

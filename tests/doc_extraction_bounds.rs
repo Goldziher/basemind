@@ -1,3 +1,4 @@
+#![cfg(all(feature = "documents", feature = "intelligence"))]
 //! Bounds on document extraction that outlive one file (issue #72): timed-out documents are
 //! tombstoned by content hash and extraction limits, and the document phase of a scan has a total
 //! budget. The abandoned-thread cap has its own binary (`doc_abandoned_cap.rs`) because it counts a

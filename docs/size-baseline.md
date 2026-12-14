@@ -41,10 +41,11 @@ clean release build of `0.35` on `aarch64-apple-darwin`, measured 2026-12-10. Th
 all, and `slim`. Every other row is the `slim` core plus exactly one tier, so its difference from
 the `slim` row is what that tier costs a build that carries no other. A tier's own dependencies are
 included in its delta — `documents` pulls `intelligence` and `tokenizer` — which is the number a
-component has to beat to pay for itself. The `memory` and `code-search` rows were measured while both
-still implied `intelligence`; since ADR-0064's slices each carries only the preset metadata
-(`embed-presets`) and the `semantic` component answers the embeddings and the dataset, so those two
-rows are a one-off rather than a standing gate.
+component has to beat to pay for itself. The `documents`, `memory` and `code-search` rows were
+measured while each still implied `intelligence`; since ADR-0064's slices the three carry only the
+collection and the preset metadata (`embed-presets`), the extraction and embedding stacks are the
+`intelligence` tier, and a component answers them when it is installed, so those rows are a one-off
+rather than a standing gate.
 
 | Feature set | Stripped | `.text` | Over `slim` (file / text) |
 |---|---:|---:|---:|

@@ -43,7 +43,7 @@ impl Retrieval {
                 embedder: std::sync::Arc::new(Inert),
                 partition: None,
             })),
-            #[cfg(feature = "documents")]
+            #[cfg(all(feature = "documents", feature = "intelligence"))]
             documents_local: true,
             #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
             partition: None,

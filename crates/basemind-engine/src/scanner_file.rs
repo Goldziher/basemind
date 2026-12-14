@@ -290,7 +290,7 @@ fn process_file(
     // The engine's pools and probe are thread-local; a rayon worker starts outside the scope the
     // driving thread entered, so every file re-enters them (ADR-0050 decision 7). ~keep
     let _engine_pools = crate::engine::pools::enter(&filters.pools);
-    #[cfg(not(feature = "documents"))]
+    #[cfg(not(all(feature = "documents", feature = "intelligence")))]
     let _ = scope;
     #[cfg(not(any(feature = "documents", feature = "code-search")))]
     {
@@ -310,14 +310,14 @@ fn process_file(
     let lang = match detected {
         Some(l) => l,
         None => {
-            #[cfg(feature = "documents")]
+            #[cfg(all(feature = "documents", feature = "intelligence"))]
             if matches!(source, ScanSource::WorkingTree) {
                 return filters
                     .retrieval
                     .documents
                     .process(root, rel, filters, store, config, scope, embed);
             }
-            #[cfg(not(feature = "documents"))]
+            #[cfg(not(all(feature = "documents", feature = "intelligence")))]
             if matches!(source, ScanSource::WorkingTree) && crate::scanner_docs_component::lane_active(config, store) {
                 return crate::scanner_docs_component::process_doc(root, rel, filters, store, config, embed);
             }

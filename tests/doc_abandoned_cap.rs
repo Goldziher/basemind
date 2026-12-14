@@ -1,3 +1,4 @@
+#![cfg(all(feature = "documents", feature = "intelligence"))]
 //! The cap on abandoned (timed-out, still running) extraction threads (issue #72). Its own binary:
 //! the live count is process-wide, so it must not share a process with other timeouts.
 //!

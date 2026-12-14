@@ -1,3 +1,4 @@
+#![cfg(all(feature = "documents", feature = "intelligence"))]
 //! An unchanged document is not read again: the document lane skips it on its recorded size and
 //! mtime, as the code lane does, instead of reading and hashing every document on every scan.
 

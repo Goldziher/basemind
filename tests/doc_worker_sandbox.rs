@@ -1,3 +1,4 @@
+#![cfg(all(feature = "documents", feature = "intelligence"))]
 //! The extraction worker's sandbox (issue #722): a worker that is made to attempt a forbidden action
 //! is denied by the platform and goes on to extract, where the same worker without a sandbox
 //! succeeds in the forbidden action and aborts (`doc_worker_sandbox_off.rs`).

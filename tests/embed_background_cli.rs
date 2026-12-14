@@ -1,3 +1,4 @@
+#![cfg(feature = "intelligence")]
 //! A one-shot `basemind scan` of the working tree returns without embedding and reports what it
 //! left for the background pass (#454).
 //!

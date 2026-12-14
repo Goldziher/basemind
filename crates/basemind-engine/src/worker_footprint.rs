@@ -19,11 +19,19 @@ static WORKERS: RwLock<Vec<u32>> = RwLock::new(Vec::new());
 
 /// A registered worker's place in [`WORKERS`]; dropping it removes the pid. Held by the pool's
 /// `Worker` for the life of the process.
+#[cfg_attr(
+    not(all(feature = "documents", feature = "intelligence")),
+    allow(dead_code, reason = "only the in-core extraction pool registers workers")
+)]
 #[derive(Debug)]
 pub(crate) struct WorkerFootprint {
     pid: u32,
 }
 
+#[cfg_attr(
+    not(all(feature = "documents", feature = "intelligence")),
+    allow(dead_code, reason = "only the in-core extraction pool registers workers")
+)]
 impl WorkerFootprint {
     /// Start counting `pid`'s resident memory in the footprint reading.
     pub(crate) fn register(pid: u32) -> Self {

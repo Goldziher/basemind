@@ -310,7 +310,7 @@ pub struct Filters {
     /// drive. Shared with extraction through [`crate::extract::doc_record::DocConfig::phase`].
     pub(crate) doc_phase: std::sync::Arc<crate::backpressure::DocPhase>,
     /// Whether the document embedder works, probed on the first document that owes vectors.
-    #[cfg(feature = "documents")]
+    #[cfg(all(feature = "documents", feature = "intelligence"))]
     doc_embedder_ready: std::sync::OnceLock<bool>,
     /// The model identity code vectors are stamped with and reused under: the
     /// `[documents] embedding_preset`'s [`crate::embeddings::model_key`].
@@ -429,6 +429,7 @@ impl Filters {
             .model_id(&crate::scan_retrieval::EmbedderSpec::from_config(config));
         let doc_digest = crate::config::rules::doc_digest(&config.documents, &config.resources);
         #[cfg(feature = "documents")]
+        #[cfg(feature = "intelligence")]
         let doc_digest = crate::extract::doc_tessdata::mark_digest(doc_digest);
         let doc_guard_digest = crate::config::rules::doc_guard_digest(&config.documents, &doc_digest);
         Ok(Self {
@@ -444,7 +445,7 @@ impl Filters {
             doc_digest,
             doc_guard_digest,
             doc_phase: std::sync::Arc::default(),
-            #[cfg(feature = "documents")]
+            #[cfg(all(feature = "documents", feature = "intelligence"))]
             doc_embedder_ready: std::sync::OnceLock::new(),
             #[cfg(feature = "code-search")]
             model_key,
@@ -528,7 +529,7 @@ impl Filters {
     }
 
     /// Whether the document embedder embeds now; probed once per scan.
-    #[cfg(feature = "documents")]
+    #[cfg(all(feature = "documents", feature = "intelligence"))]
     pub(crate) fn doc_embedder_ready(&self, config: &crate::config::Config) -> bool {
         *self
             .doc_embedder_ready

@@ -1,3 +1,4 @@
+#![cfg(feature = "intelligence")]
 //! The background embedding pass a one-shot scan hands its vectors to (#454): the scan writes the
 //! documents' text without calling the embedder and records what it left owed, and the worker
 //! embeds only what is still owed, so one that was killed is resumed where it stopped. The

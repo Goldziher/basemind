@@ -153,7 +153,7 @@ async fn a_populated_index_carries_no_empty_index_notice() {
 }
 
 /// The `index_rebuilding` notice every verb tool attaches while the last scan is partial.
-#[cfg(any(feature = "code-search", feature = "documents"))]
+#[cfg(any(feature = "code-search", all(feature = "documents", feature = "intelligence")))]
 fn index_rebuilding_notice() -> Value {
     serde_json::json!({
         "state": "index_rebuilding",
@@ -165,7 +165,7 @@ fn index_rebuilding_notice() -> Value {
 }
 
 /// Record the workspace's last scan as stopped short, as an interrupted first build leaves it.
-#[cfg(any(feature = "code-search", feature = "documents"))]
+#[cfg(any(feature = "code-search", all(feature = "documents", feature = "intelligence")))]
 fn mark_scan_partial(root: &std::path::Path) {
     crate::store::write_status_sidecar(
         &crate::store::workspace_cache_dir(root),
@@ -201,7 +201,7 @@ async fn code_search_reports_a_partial_index_with_the_lifecycle_notice() {
 /// `docs_search` answers a complete index without a notice and a partial one with the same
 /// `index_rebuilding` notice as the other verb tools, even when the ranking is served from the
 /// one kept for the first call.
-#[cfg(feature = "documents")]
+#[cfg(all(feature = "documents", feature = "intelligence"))]
 #[tokio::test]
 async fn docs_search_reports_a_partial_index_with_the_lifecycle_notice() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -231,7 +231,7 @@ async fn docs_search_reports_a_partial_index_with_the_lifecycle_notice() {
 /// While documents still owe their vectors to the background embedding pass, `docs_search` serves
 /// the keyword lane and carries a notice saying so, even when the ranking is the one kept for the
 /// first call; the notice goes with the record once the pass finishes.
-#[cfg(feature = "documents")]
+#[cfg(all(feature = "documents", feature = "intelligence"))]
 #[tokio::test]
 async fn docs_search_says_embeddings_are_pending_until_the_background_pass_finishes() {
     let tmp = tempfile::tempdir().expect("tempdir");

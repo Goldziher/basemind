@@ -82,10 +82,7 @@ pub struct Workspace {
     pub index_generation: AtomicU32,
     /// Ranked lists of recent `code_search` / `docs_search` retrievals, keyed by query and
     /// `cache_generation`, so a later page does not rank the whole retrieval again.
-    #[cfg_attr(
-        not(any(feature = "code-search", feature = "documents")),
-        allow(dead_code, reason = "read only by the ranked tools, which this build lacks")
-    )]
+    #[cfg(any(feature = "code-search", all(feature = "documents", feature = "intelligence")))]
     pub(crate) ranked: crate::engine::ranked_cache::RankedCache,
     /// The file-level import graph of the live view, kept for one `cache_generation`
     /// ([`crate::engine::import_graph::import_graph`]).
@@ -118,7 +115,11 @@ pub struct Workspace {
     #[cfg(feature = "memory")]
     pub(crate) memory_rescoped: AtomicBool,
     /// Shared embedding engine. Lazy-init on first embed call ([`Workspace::embedder`]).
-    #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+    #[cfg(any(
+        feature = "memory",
+        feature = "code-search",
+        all(feature = "documents", feature = "intelligence")
+    ))]
     pub embedder: std::sync::OnceLock<Arc<crate::engine::workspace_embedder::WorkspaceEmbedder>>,
     /// The retrieval stack this workspace's scans and searches run with: its own engine's, else
     /// this build's ([`crate::retrieval_wiring::backend`]). A scan that finds a host-owned vector
@@ -127,11 +128,19 @@ pub struct Workspace {
     pub(crate) retrieval: arc_swap::ArcSwapOption<crate::scan_retrieval::Retrieval>,
     /// The vector store the searches and scan writes go through, resolved once from the retrieval
     /// stack and the workspace's repository group.
-    #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+    #[cfg(any(
+        feature = "memory",
+        feature = "code-search",
+        all(feature = "documents", feature = "intelligence")
+    ))]
     pub(crate) vector_backend: std::sync::OnceLock<Arc<dyn crate::vector_backend::VectorBackend>>,
     /// The host factory's answer for this workspace ([`crate::vector_seam`]), asked at most once:
     /// `Some` when the installed component owns its vector store, `None` when this build's does.
-    #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+    #[cfg(any(
+        feature = "memory",
+        feature = "code-search",
+        all(feature = "documents", feature = "intelligence")
+    ))]
     pub(crate) host_vector: std::sync::OnceLock<Option<Arc<dyn crate::vector_backend::VectorBackend>>>,
     /// The host's reranker, when it supplied one ([`Workspace::set_reranker`]); the searches run
     /// xberg's configured cross-encoder otherwise.
@@ -141,7 +150,11 @@ pub struct Workspace {
     /// estimate bytes / 4 otherwise.
     pub(crate) token_estimate: std::sync::OnceLock<Arc<dyn crate::engine::tokens::TokenEstimate>>,
     /// Held by the one embedder load running, so the calls that arrive during it wait for it.
-    #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+    #[cfg(any(
+        feature = "memory",
+        feature = "code-search",
+        all(feature = "documents", feature = "intelligence")
+    ))]
     pub(crate) embedder_loading: Mutex<()>,
     /// True while the boot-time initial scan (auto-scan of an empty index) is running. Lets a
     /// client polling `status` distinguish "index still building" from "index empty / no matches"
@@ -289,10 +302,7 @@ pub struct Workspace {
     pub(crate) index_generation: AtomicU32,
     /// Ranked lists of recent `code_search` / `docs_search` retrievals, keyed by query and
     /// `cache_generation`, so a later page does not rank the whole retrieval again.
-    #[cfg_attr(
-        not(any(feature = "code-search", feature = "documents")),
-        allow(dead_code, reason = "read only by the ranked tools, which this build lacks")
-    )]
+    #[cfg(any(feature = "code-search", all(feature = "documents", feature = "intelligence")))]
     pub(crate) ranked: crate::engine::ranked_cache::RankedCache,
     /// The file-level import graph of the live view, kept for one `cache_generation`
     /// ([`crate::engine::import_graph::import_graph`]).
@@ -325,7 +335,11 @@ pub struct Workspace {
     #[cfg(feature = "memory")]
     pub(crate) memory_rescoped: AtomicBool,
     /// Shared embedding engine. Lazy-init on first embed call ([`Workspace::embedder`]).
-    #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+    #[cfg(any(
+        feature = "memory",
+        feature = "code-search",
+        all(feature = "documents", feature = "intelligence")
+    ))]
     pub(crate) embedder: std::sync::OnceLock<Arc<crate::engine::workspace_embedder::WorkspaceEmbedder>>,
     /// The retrieval stack this workspace's scans and searches run with: its own engine's, else
     /// this build's ([`crate::retrieval_wiring::backend`]). A scan that finds a host-owned vector
@@ -334,11 +348,19 @@ pub struct Workspace {
     pub(crate) retrieval: arc_swap::ArcSwapOption<crate::scan_retrieval::Retrieval>,
     /// The vector store the searches and scan writes go through, resolved once from the retrieval
     /// stack and the workspace's repository group.
-    #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+    #[cfg(any(
+        feature = "memory",
+        feature = "code-search",
+        all(feature = "documents", feature = "intelligence")
+    ))]
     pub(crate) vector_backend: std::sync::OnceLock<Arc<dyn crate::vector_backend::VectorBackend>>,
     /// The host factory's answer for this workspace ([`crate::vector_seam`]), asked at most once:
     /// `Some` when the installed component owns its vector store, `None` when this build's does.
-    #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+    #[cfg(any(
+        feature = "memory",
+        feature = "code-search",
+        all(feature = "documents", feature = "intelligence")
+    ))]
     pub(crate) host_vector: std::sync::OnceLock<Option<Arc<dyn crate::vector_backend::VectorBackend>>>,
     /// The host's reranker, when it supplied one ([`Workspace::set_reranker`]); the searches run
     /// xberg's configured cross-encoder otherwise.
@@ -348,7 +370,11 @@ pub struct Workspace {
     /// estimate bytes / 4 otherwise.
     pub(crate) token_estimate: std::sync::OnceLock<Arc<dyn crate::engine::tokens::TokenEstimate>>,
     /// Held by the one embedder load running, so the calls that arrive during it wait for it.
-    #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+    #[cfg(any(
+        feature = "memory",
+        feature = "code-search",
+        all(feature = "documents", feature = "intelligence")
+    ))]
     pub(crate) embedder_loading: Mutex<()>,
     /// True while the boot-time initial scan (auto-scan of an empty index) is running. Lets a
     /// client polling `status` distinguish "index still building" from "index empty / no matches"

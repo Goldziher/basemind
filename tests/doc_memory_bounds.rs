@@ -1,3 +1,4 @@
+#![cfg(all(feature = "documents", feature = "intelligence"))]
 //! Document-tier memory bounds, end to end through `scan`.
 //!
 //! A scan over a document-heavy repository grew to 33 GB resident. These tests pin the two

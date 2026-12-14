@@ -51,6 +51,7 @@ pub(crate) mod pools;
 pub mod positions;
 pub mod ranges;
 pub mod ranked;
+#[cfg(any(feature = "code-search", all(feature = "documents", feature = "intelligence")))]
 pub mod ranked_cache;
 pub mod redaction;
 pub mod refs;
@@ -71,11 +72,21 @@ pub mod tokens;
 pub mod tool_args;
 pub mod tool_names;
 pub mod types;
-#[cfg(all(test, feature = "memory", feature = "documents", feature = "code-search"))]
+#[cfg(all(
+    test,
+    feature = "memory",
+    feature = "documents",
+    feature = "code-search",
+    feature = "intelligence"
+))]
 #[path = "vector_backend_tests.rs"]
 mod vector_backend_tests;
 pub mod workspace;
-#[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+#[cfg(any(
+    feature = "memory",
+    feature = "code-search",
+    all(feature = "documents", feature = "intelligence")
+))]
 pub mod workspace_embedder;
 mod workspace_open;
 #[cfg(test)]

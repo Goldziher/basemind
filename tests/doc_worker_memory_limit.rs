@@ -1,3 +1,4 @@
+#![cfg(all(feature = "documents", feature = "intelligence"))]
 //! Linux-only acceptance for issue #721: a document whose worker crosses its address-space ceiling
 //! is skipped as a typed failure and the scan finishes.
 //!

@@ -1,3 +1,4 @@
+#![cfg(all(feature = "documents", feature = "intelligence"))]
 //! A document whose embedding failed is indexed without vectors and owes them: while the embedder
 //! stays down it is not re-extracted on every scan, and once the embedder works the next scan
 //! embeds it without the document changing. The embedder is a stand-in, so no model is loaded.

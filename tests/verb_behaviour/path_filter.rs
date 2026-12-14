@@ -169,14 +169,15 @@ async fn find_files_path_is_a_prefix_or_a_glob_with_a_star() {
 }
 
 /// A markdown document about the harbour; `topic` keeps each one's content, and so its hit, apart.
-#[cfg(feature = "documents")]
+#[cfg(all(feature = "documents", feature = "intelligence"))]
 fn harbour_md(topic: &str) -> String {
     format!("# {topic}\n\nNotes about the harbour and how its {topic} is run, long enough to index.\n")
 }
 
 /// `docs_search` over three documents that all mention the harbour, through the lexical lane
-/// (embeddings off, so no model is needed).
-#[cfg(feature = "documents")]
+/// (embeddings off, so no model is needed). The scan needs the in-core extraction stack: a
+/// documents-only build indexes only what an installed `documents` helper extracts.
+#[cfg(all(feature = "documents", feature = "intelligence"))]
 #[test]
 fn docs_search_path_is_a_prefix_or_a_glob_with_a_star() {
     let (guide, ops, notes) = (harbour_md("guide"), harbour_md("quay"), harbour_md("ferry"));
