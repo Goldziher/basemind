@@ -62,12 +62,12 @@ fn an_import_binding_is_the_alias_or_the_first_segment() {
     let edges = pairs(&names(source));
     for (used, binding) in [("n", "as n"), ("y", "as y")] {
         assert!(
-            edges.contains(&(locate(source, "print(n, y, p)", used, 0), locate(source, binding, used, 0))),
+            edges.contains(&(locate(source, "(n, y, p)", used, 0), locate(source, binding, used, 0))),
             "{used}: {edges:?}"
         );
     }
     assert!(
-        edges.contains(&(locate(source, "print(n, y, p)", "p", 0), locate(source, "import p.q", "p", 0))),
+        edges.contains(&(locate(source, "(n, y, p)", "p", 0), locate(source, "import p.q", "p", 0))),
         "an `import p.q` binds `p`: {edges:?}"
     );
 }
