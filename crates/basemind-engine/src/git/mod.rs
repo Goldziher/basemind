@@ -13,6 +13,7 @@ pub use commit::TouchingSpan;
 #[cfg(test)]
 pub(crate) use commit::{FILE_LISTINGS, TOUCHING_TESTS};
 mod diff;
+mod distance;
 mod eol_config;
 mod export;
 mod git_form;

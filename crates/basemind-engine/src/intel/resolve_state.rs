@@ -594,7 +594,7 @@ pub(crate) fn resolve_for_scan(
     if mode == ResolveMode::Skipped {
         // Nothing changed under the recorded state, but an index rebuilt since the last scan still has to
         // be read, and the stage leaves the index as it is when the edges it computes are the ones there.
-        let applied = apply_external_indexes(root, store, precise, footprint, intel, events);
+        let applied = apply_external_indexes(root, store, precise, footprint, intel, events, true);
         return (applied, mode);
     }
     let recording = Recording::begin(root, {
@@ -617,7 +617,7 @@ pub(crate) fn resolve_for_scan(
         ),
         _ => resolve_pass(root, store, precise, footprint, intel, events),
     };
-    let complete = complete && apply_external_indexes(root, store, precise, footprint, intel, events);
+    let complete = complete && apply_external_indexes(root, store, precise, footprint, intel, events, false);
     let observed = recording.finish();
     if complete {
         let reads = match (mode, recorded) {

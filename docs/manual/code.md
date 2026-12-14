@@ -263,7 +263,7 @@ format = "indexstore"   # a directory, printed with `c-index-test core -print-re
 
 - Haskell: build with `-fwrite-ide-info -hiedir=.hie` (cabal or stack `--ghc-options`) and run
   `hiedb -D .hiedb index .hie`. A use is joined to its definition by the `refs`, `defs` and `mods`
-  tables; GHC columns are characters.
+  tables (those `hiedb` creates; a generated use is left out); GHC columns are characters.
 - Swift and Objective-C: build with `swift build -Xswiftc -index-store-path -Xswiftc
   .build/default/index/store`, or point `path` at Xcode's `DerivedData/.../Index.noindex/DataStore`.
   A reference binds to the definition occurrences of its USR (the declarations when none is indexed);
@@ -286,8 +286,19 @@ it was built from is recorded in `<path>.basemind.json`, which `max_commits_behi
 indexer is reported and does not stop the scan.
 
 The index stage runs at the end of every scan's resolve phase, including a scan that changed no file, so a
-rebuilt index is read; it leaves the index untouched when its edges are already there. The file watcher
-does not run it. `scripts/grade_external_index.py` runs an installed indexer over a corpus, ingests it and
+rebuilt index is read. Each ingest leaves a record (the index's size, mtime, edge digest, the entry's
+`languages` and the resolver epoch, with the counts it gave); a scan that changed no file and finds the
+same record leaves the index untouched, because its edges are still in place. A scan that resolved any
+file reads every index again. The file watcher reads an index again when a batch names its file (or a file
+inside a store directory), after re-resolving the batch's files. The commit distance behind
+`max_commits_behind` is counted from `HEAD` in the repository's history; a sha the clone does not have is
+an unknown distance, not a stale index.
+
+`index_status` lists each index in `external_indexes`: its `path` and `format`, `state` (`ingested`,
+`failed` or `skipped`; absent when it was never read), a `note` (why it was skipped or failed, or how far
+behind `HEAD` it is) and the `documents`, `edges`, `stale` and `dropped` counts of its last ingest.
+
+`scripts/grade_external_index.py` runs an installed indexer over a corpus, ingests it and
 samples 60 edges for manual precision grading.
 
 ## Failures name their fix

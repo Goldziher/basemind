@@ -6,8 +6,8 @@
 //! -print-record <store>`: a path line per source file, then one line per symbol occurrence
 //!
 //! ```text
-//! 3:7 | struct/Swift | Foo | s:4demo3FooV | <no-ir-name> | Def | rel: 0
-//! 9:5 | struct/Swift | Foo | s:4demo3FooV | <no-ir-name> | Ref | rel: 0
+//! 3:7 | struct/Swift | Foo | s:4demo3FooV | <no-cgname> | Def | rel: 0
+//! 9:5 | struct/Swift | Foo | s:4demo3FooV | <no-cgname> | Ref | rel: 0
 //! ```
 //!
 //! with a one-based line, a one-based byte column ([`PositionEncoding::Utf8`]), the symbol kind and
@@ -33,28 +33,31 @@ const MAX_SITES_PER_USR: usize = 16;
 /// The separator of an occurrence line's fields.
 const FIELD_SEPARATOR: &str = " | ";
 
-/// The role names a roles field is made of.
+/// The role names a roles field is made of, as clang's `printSymbolRoles` prints them
+/// (`clang/lib/Index/IndexSymbol.cpp`): the abbreviations `Writ`, `Dyn`, `Addr`, `Impl` and the
+/// `Rel*` names are the tool's, not the enumerators'.
 const ROLES: &[&str] = &[
     "Decl",
     "Def",
     "Ref",
     "Read",
-    "Write",
+    "Writ",
     "Call",
-    "Dynamic",
-    "AddressOf",
-    "Implicit",
-    "Cont",
+    "Dyn",
+    "Addr",
+    "Impl",
+    "Undef",
     "RelChild",
     "RelBase",
     "RelOver",
+    "RelRec",
     "RelCall",
-    "RelCalledBy",
-    "RelExtendedBy",
-    "RelAccessorOf",
-    "RelContainedBy",
-    "RelIBTypeOf",
-    "RelSpecializationOf",
+    "RelExt",
+    "RelAcc",
+    "RelCont",
+    "RelIBType",
+    "RelSpecialization",
+    "NameReference",
 ];
 
 /// Why a store could not be read.
@@ -103,6 +106,9 @@ pub fn parse_dump(text: &str) -> Dump {
     let mut occurrences = Vec::new();
     let mut file: Option<String> = None;
     for line in text.lines().map(str::trim_end) {
+        if is_relation_line(line) {
+            continue;
+        }
         if line.contains(FIELD_SEPARATOR) {
             let parsed = file.as_deref().and_then(|path| parse_occurrence(path, line));
             match parsed {
@@ -115,6 +121,14 @@ pub fn parse_dump(text: &str) -> Dump {
     }
     dump.edges = bind(&occurrences);
     dump
+}
+
+/// The line after an occurrence that names a related symbol (`RelCall,RelCont | goo | c:@F@goo`):
+/// it starts with roles, not a position, and adds no occurrence.
+fn is_relation_line(line: &str) -> bool {
+    line.split(FIELD_SEPARATOR)
+        .next()
+        .is_some_and(|first| line.contains(FIELD_SEPARATOR) && is_roles(first.trim()))
 }
 
 /// A line that names a source file: non-empty, ending in `:`, and not a separator or a role line.
@@ -145,7 +159,7 @@ fn is_roles(field: &str) -> bool {
 
 fn role_of(roles: &str) -> Role {
     let has = |name: &str| roles.split(',').any(|role| role == name);
-    if has("Implicit") {
+    if has("Impl") {
         Role::Other
     } else if has("Def") {
         Role::Definition
