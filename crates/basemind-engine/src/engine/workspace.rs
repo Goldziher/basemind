@@ -237,7 +237,7 @@ impl Workspace {
             token_estimate: std::sync::OnceLock::new(),
             #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
             embedder_loading: Mutex::new(()),
-            #[cfg(feature = "memory")]
+            #[cfg(all(feature = "memory", feature = "intelligence"))]
             memory_lance: Default::default(),
             #[cfg(feature = "memory")]
             memory_backfill: std::sync::Mutex::new(ahash::AHashMap::new()),
@@ -316,7 +316,7 @@ impl Workspace {
     /// engine calls this once at open; a later call changes nothing.
     pub(crate) fn set_pools(&self, pools: Arc<crate::engine::pools::EnginePools>) {
         if self.pools.set(Arc::clone(&pools)).is_ok() {
-            #[cfg(feature = "memory")]
+            #[cfg(all(feature = "memory", feature = "intelligence"))]
             self.memory_lance.set_pools(pools);
         }
     }

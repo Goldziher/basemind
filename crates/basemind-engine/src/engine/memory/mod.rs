@@ -375,7 +375,7 @@ impl Workspace {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "intelligence"))]
 #[path = "clear_tests.rs"]
 mod clear_tests;
 
