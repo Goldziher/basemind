@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 #[cfg(target_os = "linux")]
-use notify::{RecursiveMode, Watcher};
+use notify::RecursiveMode;
 #[cfg(target_os = "linux")]
 use notify_debouncer_full::NoCache;
 use tracing::{debug, warn};
