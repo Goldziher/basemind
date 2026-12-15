@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use basemind_engine::embeddings::{RerankControl, Reranker};
+use basemind_engine::rerank_seam::{RerankControl, Reranker};
 use basemind_engine::scan_retrieval::RetrievalError;
 use tokio::runtime::Handle;
 use tower::Service;
