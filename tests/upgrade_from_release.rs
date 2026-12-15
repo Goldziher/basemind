@@ -12,6 +12,9 @@
 //! under `CI` it fails, so a pipeline that stops supplying binaries cannot go green. A
 //! `BASEMIND_UPGRADE_FROM_BIN` entry that names no file fails it either way.
 //!
+//! It needs the in-core document tier (`documents` + `intelligence`): a `documents` build without it keeps
+//! prose, data and config files in the code map when no helper is installed, so it has no migration to assert.
+//!
 //! The index shape changed once inside the supported window: through 0.28 the code map held prose,
 //! data and config files; from 0.29 it holds code only and those files live in the document tier
 //! (measured against the published binaries: 0.27.0, 0.27.4 and 0.28.0 outline `README.md`, 0.29.0
@@ -36,7 +39,7 @@
 //! that bumps the tree to the next minor first) requires every release upgraded from to be of an
 //! older minor.
 
-#![cfg(all(feature = "documents", unix))]
+#![cfg(all(feature = "documents", feature = "intelligence", unix))]
 
 use std::fs;
 use std::io::Write;
