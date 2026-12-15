@@ -41,6 +41,9 @@ jobs:
     uses: xberg-io/actions/.github/workflows/reusable-validate.yml@v1
     with:
       setup-rust: true
+      # ~keep The tree is formatted by poly 0.35 (the Homebrew tap's release); the workflow's default
+      # ~keep v0.36.1 reformats 86 Rust files, so the formatter version is pinned until a reformat lands.
+      poly-version: v0.35.0
 
   fmt:
     name: cargo fmt
