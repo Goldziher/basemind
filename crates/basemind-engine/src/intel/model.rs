@@ -149,7 +149,9 @@ pub use crate::extract::SCHEMA_VER;
 ///   bind the uses of an imported name too.
 /// - 56: Starlark files record their calls (`helper()`, `paths.join()`), so a call of a `load()`ed name binds across
 ///   files; a Go method call through a struct-field chain is no longer graded `name_unique` at query time.
-pub const RESOLVE_EPOCH: u16 = 56;
+/// - 57: a Starlark call through a receiver (`result.update(d)`) is no longer graded `name_unique` against a lone
+///   top-level definition of the name at query time.
+pub const RESOLVE_EPOCH: u16 = 57;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
