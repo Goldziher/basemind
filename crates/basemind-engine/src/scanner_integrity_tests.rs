@@ -601,12 +601,24 @@ fn a_workspace_awaiting_verification_needs_a_full_scan() {
     init_isolated_cache();
     let dir = one_file_repo();
     let mut store = Store::open(dir.path(), VIEW_WORKING).expect("open");
+    assert!(
+        matches!(
+            store.full_scan_reason(),
+            Some(crate::store::FullScanReason::EmptyIndex | crate::store::FullScanReason::RebuildPending)
+        ),
+        "a store that was never scanned owes a full pass"
+    );
     full_scan(dir.path(), &mut store);
     assert!(!store.needs_full_scan());
+    assert_eq!(store.full_scan_reason(), None);
 
     std::mem::forget(crate::scan_evidence::ScanBreadcrumb::begin_in(&store.basemind_dir, dir.path()).expect("crumb"));
     crate::scan_evidence::clear(&store.basemind_dir);
     assert!(store.needs_full_scan(), "the marker asks for a full, verifying pass");
+    assert_eq!(
+        store.full_scan_reason(),
+        Some(crate::store::FullScanReason::BlobsUnverified)
+    );
 
     full_scan(dir.path(), &mut store);
     assert!(!store.needs_full_scan(), "the pass that verified withdraws the request");

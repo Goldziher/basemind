@@ -45,6 +45,7 @@ pub fn forwarded_json(report: &RescanReport, root: &Path) -> Result<serde_json::
         docs_text_fallback: report.docs_text_fallback,
         doc_timeouts: report.doc_timeouts,
         removed: report.removed,
+        escalated_to_full: report.escalated_to_full.clone(),
         ..RescanStats::default()
     };
     response_json(stats, u128::from(report.elapsed_ms), root)

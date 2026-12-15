@@ -270,6 +270,10 @@ pub enum CommsResponse {
         removed: usize,
         /// Wall-clock scan time in milliseconds.
         elapsed_ms: u64,
+        /// Why a rescan of named paths covered the whole tree, when it did. Additive with
+        /// `#[serde(default)]`; an older peer omits it and it decodes as `None`.
+        #[serde(default)]
+        escalated_to_full: Option<String>,
     },
     /// Reply to [`CommsRequest::GitHistory`]: the sync outcome, the indexed HEAD, or a page of
     /// commits, per the op.
@@ -576,6 +580,7 @@ mod tests {
                 docs_degraded: 0,
                 docs_text_fallback: 0,
                 doc_timeouts: 0,
+                escalated_to_full: None,
                 ..
             }
         ));
@@ -588,6 +593,7 @@ mod tests {
             doc_timeouts: 5,
             removed: 0,
             elapsed_ms: 7,
+            escalated_to_full: Some("the index is empty".to_owned()),
         };
         let bytes = rmp_serde::to_vec_named(&new).expect("encode");
         assert_eq!(rmp_serde::from_slice::<CommsResponse>(&bytes).expect("decode"), new);

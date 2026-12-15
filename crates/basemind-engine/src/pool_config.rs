@@ -37,6 +37,10 @@ pub const DEFAULT_READ_STACK_IDLE_TTL: Duration = Duration::from_secs(10 * 60);
 /// thread of the daemon's blocking pool and queued every read behind the scans.
 pub const DEFAULT_SCAN_SLOTS: usize = 4;
 
+/// How long a scan waits for the blob sweep or for another scan of its workspace before it gives up
+/// with a busy error instead of holding its caller indefinitely.
+pub const DEFAULT_SCAN_WAIT: Duration = Duration::from_secs(60);
+
 /// Cores per read-stack build that may run at once.
 const CORES_PER_BUILD: usize = 4;
 
@@ -70,6 +74,8 @@ pub struct PoolConfig {
     pub scan_slots: usize,
     /// Read-stack builds that may run at once; at least one.
     pub build_slots: usize,
+    /// How long a scan waits for the blob sweep or another scan of its workspace.
+    pub scan_wait: Duration,
 }
 
 impl Default for PoolConfig {
@@ -80,6 +86,7 @@ impl Default for PoolConfig {
             read_stack_idle_ttl: DEFAULT_READ_STACK_IDLE_TTL,
             scan_slots: DEFAULT_SCAN_SLOTS,
             build_slots: default_build_slots(),
+            scan_wait: DEFAULT_SCAN_WAIT,
         }
     }
 }
@@ -113,6 +120,13 @@ impl PoolConfig {
         self
     }
 
+    /// How long a scan waits before it reports the workspace busy.
+    #[must_use]
+    pub fn with_scan_wait(mut self, scan_wait: Duration) -> Self {
+        self.scan_wait = scan_wait;
+        self
+    }
+
     /// A gate of [`Self::scan_slots`] permits for the scans of a synchronous host.
     pub fn scan_gate(&self) -> PermitGate {
         PermitGate::new(self.scan_slots)
@@ -137,6 +151,14 @@ pub fn warm_read_stack_cap_from(raw: Option<&str>) -> usize {
     raw.and_then(|raw| raw.trim().parse::<usize>().ok())
         .filter(|cap| *cap > 0)
         .unwrap_or(DEFAULT_WARM_READ_STACK_CAP)
+}
+
+/// A scan wait from an override's text in whole seconds: [`DEFAULT_SCAN_WAIT`] when there is no
+/// override, or it is zero or not a number.
+pub fn scan_wait_from(raw: Option<&str>) -> Duration {
+    raw.and_then(|raw| raw.trim().parse::<u64>().ok())
+        .filter(|secs| *secs > 0)
+        .map_or(DEFAULT_SCAN_WAIT, Duration::from_secs)
 }
 
 #[cfg(test)]

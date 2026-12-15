@@ -67,3 +67,34 @@ fn a_sweep_bound_too_long_to_represent_as_a_deadline_still_waits_for_the_scans()
     assert!(gate.try_sweep(Duration::MAX).is_some(), "the sweep waits out the scan");
     scan.join().expect("scan");
 }
+
+#[test]
+fn a_scan_gives_up_on_a_running_sweep_at_its_bound() {
+    let gate = BlobGcGate::default();
+    let sweeping = gate.try_sweep(Duration::ZERO).expect("nothing is scanning");
+
+    let started = Instant::now();
+    let outcome = gate.scanning_within(Duration::from_millis(40), || false);
+    assert_eq!(outcome.err(), Some(WaitEnd::TimedOut));
+    assert!(started.elapsed() >= Duration::from_millis(40), "it waited out the bound");
+
+    drop(sweeping);
+    assert!(gate.scanning_within(Duration::ZERO, || false).is_ok(), "the sweep is over");
+}
+
+#[test]
+fn a_scan_waiting_on_a_sweep_stops_when_cancelled() {
+    let gate = BlobGcGate::default();
+    let _sweeping = gate.try_sweep(Duration::ZERO).expect("nothing is scanning");
+
+    let outcome = gate.scanning_within(Duration::from_secs(30), || true);
+
+    assert_eq!(outcome.err(), Some(WaitEnd::Cancelled));
+}
+
+#[test]
+fn polling_takes_a_free_resource_before_looking_at_the_bound_or_the_flag() {
+    let taken = poll_acquire(Duration::ZERO, || true, || Some(7));
+
+    assert_eq!(taken, Ok(7));
+}

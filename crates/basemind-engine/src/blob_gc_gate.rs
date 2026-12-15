@@ -21,6 +21,37 @@ use std::time::{Duration, Instant};
 /// How often a waiting sweep looks again.
 const SWEEP_POLL: Duration = Duration::from_millis(10);
 
+/// Why a bounded wait ended without what it waited for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WaitEnd {
+    /// The bound passed.
+    TimedOut,
+    /// The caller's cancel flag tripped first.
+    Cancelled,
+}
+
+/// Run `attempt` every [`SWEEP_POLL`] until it yields a value, `bound` passes or `cancelled` says
+/// stop. `attempt` runs once before either is looked at, so a free resource is taken at once.
+pub(crate) fn poll_acquire<T>(
+    bound: Duration,
+    cancelled: impl Fn() -> bool,
+    mut attempt: impl FnMut() -> Option<T>,
+) -> Result<T, WaitEnd> {
+    let deadline = Instant::now().checked_add(bound);
+    loop {
+        if let Some(value) = attempt() {
+            return Ok(value);
+        }
+        if cancelled() {
+            return Err(WaitEnd::Cancelled);
+        }
+        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            return Err(WaitEnd::TimedOut);
+        }
+        std::thread::sleep(SWEEP_POLL);
+    }
+}
+
 /// The reader/writer permit that serialises the blob sweep against scans.
 #[derive(Debug, Default)]
 pub struct BlobGcGate {
@@ -54,6 +85,25 @@ impl BlobGcGate {
                 guard
             }
         }
+    }
+
+    /// [`scanning`](Self::scanning), giving up after `bound` while a sweep runs, or as soon as
+    /// `cancelled` says stop.
+    pub fn scanning_within(
+        &self,
+        bound: Duration,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<RwLockReadGuard<'_, ()>, WaitEnd> {
+        let started = Instant::now();
+        let guard = poll_acquire(bound, cancelled, || match self.lock.try_read() {
+            Ok(guard) => Some(guard),
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
+            Err(std::sync::TryLockError::WouldBlock) => None,
+        })?;
+        if started.elapsed() >= SWEEP_POLL {
+            crate::spans::record_wait(started.elapsed());
+        }
+        Ok(guard)
     }
 
     /// The right to sweep, once no scan is running, or `None` when scans kept it for all of

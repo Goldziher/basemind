@@ -9,6 +9,19 @@ fn the_defaults_are_the_daemons_bounds() {
     assert_eq!(config.read_stack_idle_ttl, Duration::from_secs(600));
     assert_eq!(config.scan_slots, 4);
     assert_eq!(config.build_slots, default_build_slots());
+    assert_eq!(config.scan_wait, Duration::from_secs(60));
+}
+
+#[test]
+fn a_scan_wait_override_is_whole_seconds_or_the_default() {
+    assert_eq!(scan_wait_from(Some(" 7 ")), Duration::from_secs(7));
+    for fallback in [None, Some("0"), Some("x"), Some("")] {
+        assert_eq!(scan_wait_from(fallback), DEFAULT_SCAN_WAIT);
+    }
+    assert_eq!(
+        PoolConfig::default().with_scan_wait(Duration::from_millis(50)).scan_wait,
+        Duration::from_millis(50)
+    );
 }
 
 #[test]

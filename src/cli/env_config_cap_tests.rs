@@ -2,7 +2,7 @@
 
 use crate::config::user_settings::UserSettings;
 
-use super::{WARM_READ_STACKS_ENV, WORKSPACE_MAX_INDEX_ENV, engine_config_from};
+use super::{SCAN_WAIT_ENV, WARM_READ_STACKS_ENV, WORKSPACE_MAX_INDEX_ENV, engine_config_from};
 
 fn config_with(vars: &[(&str, &str)], settings: &UserSettings) -> crate::config::engine::EngineConfig {
     let vars: ahash::AHashMap<&str, std::ffi::OsString> =
@@ -66,6 +66,23 @@ fn the_pool_bounds_come_from_the_config_and_the_warm_cap_from_the_variable() {
         assert_eq!(
             pool(&[(WARM_READ_STACKS_ENV, fallback)]).warm_read_stack_cap,
             DEFAULT_WARM_READ_STACK_CAP,
+            "{fallback:?} falls back to the default"
+        );
+    }
+}
+
+#[test]
+fn the_scan_wait_comes_from_the_variable_and_falls_back_to_the_default() {
+    use crate::pool_config::DEFAULT_SCAN_WAIT;
+    use std::time::Duration;
+
+    let wait = |vars: &[(&str, &str)]| config_with(vars, &UserSettings::default()).pool.scan_wait;
+    assert_eq!(wait(&[]), DEFAULT_SCAN_WAIT);
+    assert_eq!(wait(&[(SCAN_WAIT_ENV, "5")]), Duration::from_secs(5));
+    for fallback in ["0", "nope", " "] {
+        assert_eq!(
+            wait(&[(SCAN_WAIT_ENV, fallback)]),
+            DEFAULT_SCAN_WAIT,
             "{fallback:?} falls back to the default"
         );
     }

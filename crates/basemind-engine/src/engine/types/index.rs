@@ -449,4 +449,9 @@ pub struct RescanResponse {
     /// `"<path>: <the rule that skips it>"`. A rescan cannot change these; change the rule.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub not_indexed: Vec<String>,
+    /// Why the rescan covered the whole tree although `paths` named some: the index was owed a
+    /// rebuild, was empty, or an earlier scan never finished so its blobs are to be verified.
+    /// Absent when the named paths were all that was scanned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub escalated_to_full: Option<String>,
 }
