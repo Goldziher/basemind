@@ -9,7 +9,9 @@ use crate::intel::resolve::resolve_file;
 
 /// The byte offset of `marker`'s first occurrence in `source`, plus `into` bytes.
 fn at(source: &str, marker: &str, into: usize) -> u32 {
-    let start = source.find(marker).unwrap_or_else(|| panic!("`{marker}` is in the source"));
+    let start = source
+        .find(marker)
+        .unwrap_or_else(|| panic!("`{marker}` is in the source"));
     u32::try_from(start + into).expect("offset fits u32")
 }
 

@@ -15,7 +15,11 @@ use super::*;
 use crate::intel::proto_facts;
 
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/intel/proto_agree");
-const FILES: [&str; 3] = ["agree/base/types.proto", "agree/v1/shared.proto", "agree/v1/service.proto"];
+const FILES: [&str; 3] = [
+    "agree/base/types.proto",
+    "agree/v1/shared.proto",
+    "agree/v1/service.proto",
+];
 
 fn names(set: &[&str]) -> BTreeSet<String> {
     set.iter().map(|name| (*name).to_string()).collect()
@@ -23,7 +27,12 @@ fn names(set: &[&str]) -> BTreeSet<String> {
 
 fn message_names(message: &DescriptorProto, out: &mut BTreeSet<String>) {
     for field in message.field.iter().chain(&message.extension) {
-        out.extend([field.type_name(), field.extendee()].into_iter().filter(|name| !name.is_empty()).map(trim_dot));
+        out.extend(
+            [field.type_name(), field.extendee()]
+                .into_iter()
+                .filter(|name| !name.is_empty())
+                .map(trim_dot),
+        );
     }
     for nested in &message.nested_type {
         message_names(nested, out);
@@ -41,7 +50,12 @@ fn strict_names(file: &FileDescriptorProto) -> BTreeSet<String> {
         message_names(message, &mut out);
     }
     for field in &file.extension {
-        out.extend([field.type_name(), field.extendee()].into_iter().filter(|name| !name.is_empty()).map(trim_dot));
+        out.extend(
+            [field.type_name(), field.extendee()]
+                .into_iter()
+                .filter(|name| !name.is_empty())
+                .map(trim_dot),
+        );
     }
     for method in file.service.iter().flat_map(|service| &service.method) {
         out.extend([method.input_type(), method.output_type()].map(trim_dot));
@@ -61,7 +75,12 @@ fn strict() -> BTreeMap<String, BTreeSet<String>> {
 fn every_reference_resolves_to_the_name_strict_protox_resolves_it_to() {
     let sources: Vec<(&str, String)> = FILES
         .iter()
-        .map(|rel| (*rel, std::fs::read_to_string(Path::new(ROOT).join(rel)).expect("fixture")))
+        .map(|rel| {
+            (
+                *rel,
+                std::fs::read_to_string(Path::new(ROOT).join(rel)).expect("fixture"),
+            )
+        })
         .collect();
     let facts: Vec<(&str, FileResolvedRefs)> = sources
         .iter()

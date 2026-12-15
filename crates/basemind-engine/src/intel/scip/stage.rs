@@ -145,9 +145,7 @@ fn run_index(
     }
     let ingested = match index.format {
         ExternalIndexFormat::Scip => ingest_index(inputs, index, outcome).map_err(|error| error.to_string()),
-        ExternalIndexFormat::Hiedb | ExternalIndexFormat::Indexstore => {
-            super::compiler::ingest(inputs, index, outcome)
-        }
+        ExternalIndexFormat::Hiedb | ExternalIndexFormat::Indexstore => super::compiler::ingest(inputs, index, outcome),
     };
     let run = match ingested {
         Ok(report) => IndexRun::Ingested(Box::new(report)),

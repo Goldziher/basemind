@@ -242,7 +242,11 @@ mod scanned {
         // `use crate::a::ay` joins to the item `ay` of `src/a.rs`, so both direct callers are proven and
         // the one in `src/c.rs` is followed to the next depth.
         assert!(
-            impact.callers.iter().filter(|caller| caller.depth == 1).all(|caller| caller.proven),
+            impact
+                .callers
+                .iter()
+                .filter(|caller| caller.depth == 1)
+                .all(|caller| caller.proven),
             "{:?}",
             impact.callers
         );

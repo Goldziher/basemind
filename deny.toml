@@ -25,6 +25,11 @@ ignore = [
   "RUSTSEC-2026-0542",
   "RUSTSEC-2026-0543",
   "RUSTSEC-2026-0555",
+  # atomic-polyfill (2023-0089, via heapless -> postcard -> pagable) and derivative (2024-0388) are
+  # unmaintained, with no safe upgrade; both come in only through starlark_syntax, which is pinned
+  # exactly (feature `code-intel-starlark`). Drop them once a starlark_syntax release moves off them.
+  "RUSTSEC-2023-0089",
+  "RUSTSEC-2024-0388",
 ]
 
 [licenses]

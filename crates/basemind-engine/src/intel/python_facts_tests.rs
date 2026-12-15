@@ -218,7 +218,13 @@ fn resolve_reports_the_ruff_engine_with_edges_and_facts() {
         }]
     );
     assert_eq!(refs.imports.len(), 1);
-    assert_eq!(refs.exports.iter().map(|export| export.name.as_str()).collect::<Vec<_>>(), ["f"]);
+    assert_eq!(
+        refs.exports
+            .iter()
+            .map(|export| export.name.as_str())
+            .collect::<Vec<_>>(),
+        ["f"]
+    );
 }
 
 #[test]

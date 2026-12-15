@@ -89,7 +89,54 @@ fn named_paths_on_a_healthy_index_scan_only_those_paths_and_report_no_escalation
 
     assert!(!cancelled);
     assert_eq!(stats.escalated_to_full, None);
-    assert!(stats.scanned <= 1, "only the named path was looked at: {}", stats.scanned);
+    assert!(
+        stats.scanned <= 1,
+        "only the named path was looked at: {}",
+        stats.scanned
+    );
+}
+
+/// Blobs owed a verification (a scan that never finished, or one its client's timeout cancelled)
+/// do not widen named paths into a whole-tree pass: that pass was cancelled in its turn, the request
+/// stayed, and every later named rescan of a large tree ran full again. The named path is scanned
+/// alone, and the request waits for the next whole-tree pass, which withdraws it.
+#[test]
+fn named_paths_over_unverified_blobs_scan_only_those_paths_and_keep_the_request() {
+    store::init_isolated_cache();
+    let ws = super::tests::workspace_with_sources();
+    let pool = WorkspacePool::new(DEFAULT_HOT_CAP);
+    pool.rescan(ws.path(), None, false, false, &ScanCancel::default())
+        .expect("initial scan");
+    let basemind_dir = pool
+        .with_workspace(ws.path(), |s| s.basemind_dir.clone())
+        .expect("workspace");
+    std::fs::write(basemind_dir.join(crate::scan_evidence::VERIFY_BLOBS_FILE), b"").expect("request a verify");
+
+    let (stats, cancelled) = pool
+        .rescan(
+            ws.path(),
+            Some(vec![PathBuf::from("alpha.rs")]),
+            false,
+            false,
+            &ScanCancel::default(),
+        )
+        .expect("rescan");
+
+    assert!(!cancelled);
+    assert_eq!(stats.escalated_to_full, None, "the named path was not widened");
+    assert!(
+        stats.scanned <= 1,
+        "only the named path was looked at: {}",
+        stats.scanned
+    );
+    assert!(
+        crate::scan_evidence::blobs_need_verifying(&basemind_dir),
+        "a scan of named paths does not withdraw a request only a whole-tree pass answers"
+    );
+
+    pool.rescan(ws.path(), None, false, false, &ScanCancel::default())
+        .expect("whole-tree rescan");
+    assert!(!crate::scan_evidence::blobs_need_verifying(&basemind_dir));
 }
 
 #[test]

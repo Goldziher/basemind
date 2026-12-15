@@ -73,7 +73,10 @@ done
 field() { awk -F'\t' -v col="$2" '{print $col}' "$out/$1.run"; }
 verdict=0
 check() {
-  if [[ "$2" == 1 ]]; then echo "PASS  $1"; else echo "FAIL  $1"; verdict=1; fi
+  if [[ "$2" == 1 ]]; then echo "PASS  $1"; else
+    echo "FAIL  $1"
+    verdict=1
+  fi
 }
 sg_wall="$(field stackgraph 2)"
 sg_rss="$(field stackgraph 3)"

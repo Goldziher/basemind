@@ -14,7 +14,10 @@ fn directives_and_branches_after_the_first_become_blank_with_the_same_offsets() 
     let src = "a\n#if X\nb\n#elif Y\nc\n#else\nd\n#endif\ne\n";
     let neutral = neutralize_conditionals(src).expect("conditionals present");
     assert_eq!(neutral.len(), src.len());
-    assert_eq!(neutral.lines().map(str::trim).collect::<Vec<_>>(), ["a", "", "b", "", "", "", "", "", "e"]);
+    assert_eq!(
+        neutral.lines().map(str::trim).collect::<Vec<_>>(),
+        ["a", "", "b", "", "", "", "", "", "e"]
+    );
 }
 
 #[test]
@@ -61,19 +64,27 @@ fn a_conditional_switch_section_still_builds() {
     assert!(!refs.intra.is_empty());
 }
 
-fn failure(
-    reason: DegradedReason,
-    cause: crate::intel::stackgraph::FailureCause,
-    detail: &str,
-) -> StackgraphFailure {
-    StackgraphFailure { reason, cause, detail: detail.to_owned() }
+fn failure(reason: DegradedReason, cause: crate::intel::stackgraph::FailureCause, detail: &str) -> StackgraphFailure {
+    StackgraphFailure {
+        reason,
+        cause,
+        detail: detail.to_owned(),
+    }
 }
 
 #[test]
 fn a_retry_that_parsed_and_spent_a_budget_is_the_failure_reported() {
     use crate::intel::stackgraph::FailureCause;
-    let first = failure(DegradedReason::Error, FailureCause::Other, "build_stack_graph_into: Error parsing source");
-    let retry = failure(DegradedReason::NodeCap, FailureCause::StitchCap, "find_all_complete_partial_paths cancelled");
+    let first = failure(
+        DegradedReason::Error,
+        FailureCause::Other,
+        "build_stack_graph_into: Error parsing source",
+    );
+    let retry = failure(
+        DegradedReason::NodeCap,
+        FailureCause::StitchCap,
+        "find_all_complete_partial_paths cancelled",
+    );
     let reported = failure_to_report(first, retry);
     assert_eq!(reported.cause, FailureCause::StitchCap);
     assert_eq!(reported.reason, DegradedReason::NodeCap);
@@ -82,15 +93,31 @@ fn a_retry_that_parsed_and_spent_a_budget_is_the_failure_reported() {
 #[test]
 fn a_retry_that_still_fails_to_parse_reports_the_first_failure() {
     use crate::intel::stackgraph::FailureCause;
-    let first = failure(DegradedReason::Error, FailureCause::Other, "build_stack_graph_into: Error parsing source (first)");
-    let retry = failure(DegradedReason::Error, FailureCause::Other, "build_stack_graph_into: Error parsing source (retry)");
+    let first = failure(
+        DegradedReason::Error,
+        FailureCause::Other,
+        "build_stack_graph_into: Error parsing source (first)",
+    );
+    let retry = failure(
+        DegradedReason::Error,
+        FailureCause::Other,
+        "build_stack_graph_into: Error parsing source (retry)",
+    );
     assert!(failure_to_report(first, retry).detail.ends_with("(first)"));
 }
 
 #[test]
 fn a_retry_that_hits_an_engine_error_is_reported_as_that_error() {
     use crate::intel::stackgraph::FailureCause;
-    let first = failure(DegradedReason::Error, FailureCause::Other, "build_stack_graph_into: Error parsing source");
-    let retry = failure(DegradedReason::Error, FailureCause::Other, "build_stack_graph_into: Error executing edge");
+    let first = failure(
+        DegradedReason::Error,
+        FailureCause::Other,
+        "build_stack_graph_into: Error parsing source",
+    );
+    let retry = failure(
+        DegradedReason::Error,
+        FailureCause::Other,
+        "build_stack_graph_into: Error executing edge",
+    );
     assert!(failure_to_report(first, retry).detail.contains("Error executing edge"));
 }

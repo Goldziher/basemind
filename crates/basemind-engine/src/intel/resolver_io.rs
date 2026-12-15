@@ -40,7 +40,12 @@ use ahash::AHashMap;
 use rayon::prelude::*;
 
 /// Most recorded observations that carry a hash: files read, directory listings, links.
-pub(crate) const MAX_RECORDED_READS: usize = 20_000;
+///
+/// Sized for a monorepo: a tree of some 22 000 directories and 40 000 Python files outgrew a bound
+/// of 20 000, and every whole-tree scan of it then re-resolved every file (`inputs_unbounded`),
+/// minutes a scan of an unchanged tree spent holding the workspace's writer. A recorded read costs
+/// about a hundred bytes in the record and one re-observation per scan, run in parallel.
+pub(crate) const MAX_RECORDED_READS: usize = 200_000;
 
 /// Most recorded existence probes of files that are not indexed.
 pub(crate) const MAX_RECORDED_PROBES: usize = 200_000;
@@ -214,12 +219,19 @@ impl ReadSet {
             known.fold(observation);
             return;
         }
-        let (count, cap) = if counts_as_probe(class, seen) {
+        let probe = counts_as_probe(class, seen);
+        let (count, cap) = if probe {
             (&mut collected.probes, MAX_RECORDED_PROBES)
         } else {
             (&mut collected.reads, MAX_RECORDED_READS)
         };
         if *count >= cap {
+            tracing::info!(
+                bound = if probe { "probes" } else { "reads" },
+                cap,
+                "resolve pass: the resolver inputs outgrew the record; every whole-tree scan re-resolves every file \
+                 (inputs_unbounded)"
+            );
             collected.overflow = true;
             collected.entries.clear();
             return;

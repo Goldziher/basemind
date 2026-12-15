@@ -295,22 +295,41 @@ mod tests {
             indexed: &lookup,
             probes: &mut probes,
         };
-        StarlarkLoads::default().resolve(&mut probe, importer, &imports).remove(0).target
+        StarlarkLoads::default()
+            .resolve(&mut probe, importer, &imports)
+            .remove(0)
+            .target
     }
 
     #[test]
     fn a_repository_loads_its_own_files_through_its_own_name() {
         let declarations = [
             ("WORKSPACE", "workspace(name = \"bazel_skylib\")\n"),
-            ("MODULE.bazel", "module(\n    name = \"bazel_skylib\",\n    version = \"1\",\n)\n"),
-            ("MODULE.bazel", "module(name = \"skylib\", repo_name = 'bazel_skylib')\n"),
+            (
+                "MODULE.bazel",
+                "module(\n    name = \"bazel_skylib\",\n    version = \"1\",\n)\n",
+            ),
+            (
+                "MODULE.bazel",
+                "module(name = \"skylib\", repo_name = 'bazel_skylib')\n",
+            ),
         ];
         for (file, text) in declarations {
             let dir = tempfile::tempdir().expect("tempdir");
             std::fs::write(dir.path().join(file), text).expect("write");
-            let target = resolve_in(dir.path(), &["lib/paths.bzl"], "rules/BUILD", "@bazel_skylib//lib:paths.bzl");
+            let target = resolve_in(
+                dir.path(),
+                &["lib/paths.bzl"],
+                "rules/BUILD",
+                "@bazel_skylib//lib:paths.bzl",
+            );
             assert_eq!(target, files("lib/paths.bzl"), "{text}");
-            let other = resolve_in(dir.path(), &["lib/paths.bzl"], "rules/BUILD", "@rules_cc//lib:paths.bzl");
+            let other = resolve_in(
+                dir.path(),
+                &["lib/paths.bzl"],
+                "rules/BUILD",
+                "@rules_cc//lib:paths.bzl",
+            );
             assert_eq!(other, ModuleTarget::External, "{text}");
         }
     }
@@ -335,7 +354,11 @@ mod tests {
     #[test]
     fn declared_names_are_read_from_the_call_and_not_from_look_alike_keys() {
         assert_eq!(
-            declared_string("x = my_workspace(name = \"a\")\nworkspace(name = \"b\")", "workspace", "name"),
+            declared_string(
+                "x = my_workspace(name = \"a\")\nworkspace(name = \"b\")",
+                "workspace",
+                "name"
+            ),
             Some("b".to_string())
         );
         assert_eq!(

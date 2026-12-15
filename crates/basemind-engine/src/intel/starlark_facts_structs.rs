@@ -74,7 +74,9 @@ fn struct_members(expr: &AstExpr) -> Option<Vec<(String, String)>> {
 pub(super) fn member_exports(structs: &AHashMap<String, StructValue>, scope: &Scope) -> Vec<ExportEdge> {
     structs
         .iter()
-        .filter(|(name, value)| !name.starts_with('_') && scope.get(*name).is_some_and(|def| def.start == value.def_start))
+        .filter(|(name, value)| {
+            !name.starts_with('_') && scope.get(*name).is_some_and(|def| def.start == value.def_start)
+        })
         .flat_map(|(name, value)| {
             value.members.iter().filter_map(move |(member, target)| {
                 (!member.starts_with('_')).then_some(())?;
@@ -132,7 +134,10 @@ impl Walker {
 
     /// The definition of the value of member `member` of the struct `name` bound at `base_def`.
     fn struct_member(&self, name: &str, base_def: Def, member: &str) -> Option<Def> {
-        let value = self.structs.get(name).filter(|value| value.def_start == base_def.start)?;
+        let value = self
+            .structs
+            .get(name)
+            .filter(|value| value.def_start == base_def.start)?;
         let (_, target) = value.members.iter().find(|(key, _)| key == member)?;
         let def = *self.scopes.first()?.get(target)?;
         (!self.loads.values().any(|loaded| loaded.def.start == def.start)).then_some(def)

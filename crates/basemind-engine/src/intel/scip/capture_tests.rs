@@ -11,7 +11,10 @@ mod unix {
     #[test]
     fn standard_output_is_returned_whole() {
         let (program, args) = sh("printf 'a\\tb\\n'");
-        assert_eq!(capture(&program, &args, Duration::from_secs(10), 1024).expect("run"), "a\tb\n");
+        assert_eq!(
+            capture(&program, &args, Duration::from_secs(10), 1024).expect("run"),
+            "a\tb\n"
+        );
     }
 
     #[test]
@@ -31,7 +34,10 @@ mod unix {
     #[test]
     fn output_exactly_at_the_cap_is_accepted() {
         let (program, args) = sh("printf 0123");
-        assert_eq!(capture(&program, &args, Duration::from_secs(10), 4).expect("run"), "0123");
+        assert_eq!(
+            capture(&program, &args, Duration::from_secs(10), 4).expect("run"),
+            "0123"
+        );
     }
 
     /// The shell's `sleep` is a child of its own that keeps the output pipe open (dash, Ubuntu's

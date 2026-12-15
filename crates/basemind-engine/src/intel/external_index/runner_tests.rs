@@ -122,9 +122,21 @@ mod unix {
         let plans = plan(dir.path(), &config(vec![shell]));
         let reports = run_all(dir.path(), plans, Some("abc123"));
         let ran = reports[0].outcome.as_ref().expect("ran");
-        assert_eq!(ran, &Ran { program: "sh".to_string(), bytes: 4 });
+        assert_eq!(
+            ran,
+            &Ran {
+                program: "sh".to_string(),
+                bytes: 4
+            }
+        );
         let sidecar = read_sidecar(&dir.path().join("index.scip")).expect("sidecar");
-        assert_eq!(sidecar, Sidecar { head: "abc123".to_string(), tool: "sh".to_string() });
+        assert_eq!(
+            sidecar,
+            Sidecar {
+                head: "abc123".to_string(),
+                tool: "sh".to_string()
+            }
+        );
     }
 
     #[test]
@@ -140,7 +152,10 @@ mod unix {
         working.args = vec!["-c".to_string(), "printf x > c.scip".to_string()];
         let plans = plan(dir.path(), &config(vec![failing, unknown, working]));
         let reports = run_all(dir.path(), plans, None);
-        assert!(matches!(reports[0].outcome, Err(RunFailure::Failed(RunError::Failed { .. }))));
+        assert!(matches!(
+            reports[0].outcome,
+            Err(RunFailure::Failed(RunError::Failed { .. }))
+        ));
         assert!(matches!(reports[1].outcome, Err(RunFailure::Skipped(_))));
         assert!(reports[2].outcome.is_ok());
         assert_eq!(read_sidecar(&dir.path().join("c.scip")), None);

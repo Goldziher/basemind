@@ -56,7 +56,11 @@ fn a_php_instantiation_binds_to_its_psr4_class_and_follows_an_edit_of_the_file_t
 
     let use_site = offset(SERVICE, "new User()", "User");
     let class = |text: &str| Some(("src/Models/User.php".to_string(), offset(text, "class User", "User")));
-    assert_eq!(definition(&store, "src/Service.php", use_site), class(USER), "the instantiation");
+    assert_eq!(
+        definition(&store, "src/Service.php", use_site),
+        class(USER),
+        "the instantiation"
+    );
 
     write(dir.path(), "src/Models/User.php", USER_MOVED);
     scan_repo(dir.path(), &mut store);

@@ -18,18 +18,12 @@ pub mod edge_diff;
 /// Opt-in use of indexes built by a language's own indexer: discovery, toolchain detection, the runner and staleness.
 pub mod external_index;
 pub mod file_resolver;
+/// Imports, exports and name-based import uses of the languages whose `locals` query binds no import (Swift, Scala).
+#[cfg(feature = "code-intel-stack")]
+pub(crate) mod import_use_facts;
 #[cfg(feature = "code-intel-js")]
 pub mod js;
 pub mod model;
-/// PHP method calls bound to the methods of statically known classes (`php_resolver = "mago-typed"`).
-#[cfg(feature = "code-intel-php")]
-mod php_mago_members;
-/// Ruby references resolved by a basemind-owned resolver on the `ruby-prism` parser.
-#[cfg(feature = "code-intel-ruby")]
-pub(crate) mod ruby_prism;
-/// The syntax walk of the Ruby engine: locals, constants, definitions, ancestors and calls.
-#[cfg(feature = "code-intel-ruby")]
-mod ruby_prism_walk;
 /// Directory listings, source reads and declaration scans shared by the file-level resolvers.
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 pub(crate) mod module_decl;
@@ -69,9 +63,6 @@ pub(crate) mod module_resolver;
 /// Ruby `require_relative` and `require` resolution.
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 pub(crate) mod module_ruby;
-/// Solidity reference resolution with Slang's binding graph (feature `code-intel-solidity`).
-#[cfg(feature = "code-intel-solidity")]
-pub(crate) mod slang;
 /// Rust file-level module resolution (`mod` and `use` paths → module files), for the import graph.
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 pub(crate) mod module_rust;
@@ -91,9 +82,6 @@ pub(crate) mod module_solidity;
 /// Starlark `load()` label resolution (`//pkg:file.bzl` → the file).
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 pub(crate) mod module_starlark;
-/// Imports, exports and name-based import uses of the languages whose `locals` query binds no import (Swift, Scala).
-#[cfg(feature = "code-intel-stack")]
-pub(crate) mod import_use_facts;
 /// Swift `import Foo` resolution to the files of the SwiftPM target `Foo`.
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 pub(crate) mod module_swift;
@@ -104,6 +92,9 @@ pub(crate) mod module_terraform;
 /// PHP names resolved by mago's names tier.
 #[cfg(feature = "code-intel-php")]
 pub(crate) mod php_mago;
+/// PHP method calls bound to the methods of statically known classes (`php_resolver = "mago-typed"`).
+#[cfg(feature = "code-intel-php")]
+mod php_mago_members;
 /// Protocol Buffers resolution facts: declarations and references read from a `protox-parse` descriptor.
 #[cfg(feature = "code-intel-proto")]
 pub(crate) mod proto_facts;
@@ -117,20 +108,17 @@ pub(crate) mod python_facts;
 /// policy and the per-worker memory budget.
 #[cfg(feature = "code-intel-ty")]
 pub mod python_hybrid;
-/// The ty database one resolve worker reuses across Python files (feature `code-intel-ty`).
-#[cfg(feature = "code-intel-ty")]
-mod ty_db;
-/// The ty-backed Python name and attribute engine (feature `code-intel-ty`).
-#[cfg(feature = "code-intel-ty")]
-pub mod ty_engine;
 /// The process-wide `[code_intel] python_resolver` mode of a scan.
 pub mod python_resolver;
+/// Python scopes, bindings and name resolution from ruff's semantic model (feature `code-intel-python`).
+#[cfg(feature = "code-intel-python")]
+pub(crate) mod python_semantic;
 pub mod resolve;
+/// The persisted per-file resolution cache: key, validity check and the read-or-compute entry point.
+pub(crate) mod resolve_cache;
 /// Lua name uses bound to their declarations by the EmmyLua analyzer (feature `code-intel-lua`).
 #[cfg(feature = "code-intel-lua")]
 pub mod resolve_lua;
-/// The persisted per-file resolution cache: key, validity check and the read-or-compute entry point.
-pub(crate) mod resolve_cache;
 pub(crate) mod resolve_pass;
 /// Chunk layout for the resolve pass: same-content files share one resolution, heaviest first.
 pub(crate) mod resolve_schedule;
@@ -140,9 +128,6 @@ pub mod resolve_state;
 pub(crate) mod resolve_stream;
 /// The byte bounds of the warm-up: queued source, the largest file, source resolving at once.
 pub(crate) mod resolve_stream_budget;
-/// Python scopes, bindings and name resolution from ruff's semantic model (feature `code-intel-python`).
-#[cfg(feature = "code-intel-python")]
-pub(crate) mod python_semantic;
 /// Per-language module-specifier resolution (importer specifier → repo-relative target file),
 /// shared by the cross-file stitch and its incremental re-stitch. JS/TS via oxc; Python/Java via
 /// path arithmetic over conventional package/source-root layouts.
@@ -151,9 +136,18 @@ pub(crate) mod resolver;
 /// see different input.
 #[cfg_attr(not(any(feature = "code-intel-js", feature = "code-intel-stack")), allow(dead_code))]
 pub(crate) mod resolver_io;
+/// Ruby references resolved by a basemind-owned resolver on the `ruby-prism` parser.
+#[cfg(feature = "code-intel-ruby")]
+pub(crate) mod ruby_prism;
+/// The syntax walk of the Ruby engine: locals, constants, definitions, ancestors and calls.
+#[cfg(feature = "code-intel-ruby")]
+mod ruby_prism_walk;
 /// SCIP index ingestion (feature `code-intel-scip`): definition and reference edges from a language's own indexer.
 #[cfg(feature = "code-intel-scip")]
 pub mod scip;
+/// Solidity reference resolution with Slang's binding graph (feature `code-intel-solidity`).
+#[cfg(feature = "code-intel-solidity")]
+pub(crate) mod slang;
 /// Stack-graph resolution engine (feature `code-intel-stack`): runs `.tsg` name-binding rules to
 /// produce precise intra-file resolution for Python and Java, plus the import/export facts the
 /// cross-file join consumes.
@@ -168,6 +162,12 @@ pub(crate) mod stage_memory;
 /// stack-graph rules stay the fallback.
 #[cfg(feature = "code-intel-starlark")]
 pub(crate) mod starlark_facts;
+/// The ty database one resolve worker reuses across Python files (feature `code-intel-ty`).
+#[cfg(feature = "code-intel-ty")]
+mod ty_db;
+/// The ty-backed Python name and attribute engine (feature `code-intel-ty`).
+#[cfg(feature = "code-intel-ty")]
+pub mod ty_engine;
 /// Cross-file resolution stitch (importer binding → resolved target export), run once at the end
 /// of the scanner's resolve pass. Resolves each importer's specifiers via the per-language
 /// [`resolver::SpecifierResolver`], so it covers any language with a compiled-in resolver (JS/TS

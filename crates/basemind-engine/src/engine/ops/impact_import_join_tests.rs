@@ -55,7 +55,11 @@ fn a_rust_use_binds_to_the_item_its_use_path_names() {
             ("src/user.rs".to_string(), 4, "imported".to_string())
         ]
     );
-    assert!(impact.callers.iter().all(|caller| caller.proven), "{:?}", impact.callers);
+    assert!(
+        impact.callers.iter().all(|caller| caller.proven),
+        "{:?}",
+        impact.callers
+    );
 }
 
 #[test]
@@ -84,7 +88,10 @@ fn a_rust_name_imported_through_a_re_export_binds_to_the_item_behind_it() {
         ("src/lib.rs", "mod inner;\nmod facade;\nmod user;\n"),
         ("src/inner.rs", "pub fn thing() {}\n"),
         ("src/facade.rs", "pub use crate::inner::thing;\n"),
-        ("src/user.rs", "use crate::facade::thing;\npub fn go() {\n    thing();\n}\n"),
+        (
+            "src/user.rs",
+            "use crate::facade::thing;\npub fn go() {\n    thing();\n}\n",
+        ),
     ]);
     let impact = symbol_impact(&ws, "thing");
     assert_eq!(

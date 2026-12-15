@@ -256,10 +256,20 @@ impl<'a> Checker<'a> {
         match name.ctx {
             ExprContext::Load => self.load(name),
             ExprContext::Store => {
-                self.bind(name.id.as_str(), name.range, BindingKind::Assignment, BindingFlags::empty());
+                self.bind(
+                    name.id.as_str(),
+                    name.range,
+                    BindingKind::Assignment,
+                    BindingFlags::empty(),
+                );
             }
             ExprContext::Del => {
-                self.bind(name.id.as_str(), name.range, BindingKind::Deletion, BindingFlags::empty());
+                self.bind(
+                    name.id.as_str(),
+                    name.range,
+                    BindingKind::Deletion,
+                    BindingFlags::empty(),
+                );
             }
             ExprContext::Invalid => {}
         }
@@ -289,12 +299,7 @@ impl<'a> Checker<'a> {
 
     /// Walk a comprehension: the first iterable is evaluated in the enclosing scope, the rest in a
     /// scope of their own that `element` also sees.
-    fn comprehension(
-        &mut self,
-        kind: GeneratorKind,
-        generators: &'a [Comprehension],
-        element: impl FnOnce(&mut Self),
-    ) {
+    fn comprehension(&mut self, kind: GeneratorKind, generators: &'a [Comprehension], element: impl FnOnce(&mut Self)) {
         let Some((first, rest)) = generators.split_first() else {
             return element(self);
         };
@@ -415,7 +420,12 @@ impl<'a> Checker<'a> {
             Expr::Name(name) => {
                 self.load(name);
                 self.visit_expr(&assign.value);
-                self.bind(name.id.as_str(), name.range, BindingKind::Assignment, BindingFlags::empty());
+                self.bind(
+                    name.id.as_str(),
+                    name.range,
+                    BindingKind::Assignment,
+                    BindingFlags::empty(),
+                );
             }
             target => {
                 self.visit_expr(&assign.value);

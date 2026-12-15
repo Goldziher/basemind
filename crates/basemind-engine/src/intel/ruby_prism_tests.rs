@@ -4,7 +4,12 @@ use super::*;
 use crate::intel::resolve::resolve_file;
 
 fn offset(source: &str, needle: &str) -> u32 {
-    u32::try_from(source.find(needle).unwrap_or_else(|| panic!("{needle:?} is not in the source"))).unwrap()
+    u32::try_from(
+        source
+            .find(needle)
+            .unwrap_or_else(|| panic!("{needle:?} is not in the source")),
+    )
+    .unwrap()
 }
 
 fn export_names(refs: &FileResolvedRefs) -> Vec<&str> {
@@ -73,7 +78,10 @@ fn a_class_reopened_in_the_file_is_exported_once_and_binds_to_its_first_definiti
 fn a_class_definition_is_also_an_import_of_its_own_name_for_the_join_across_files() {
     let source = "module App\n  class Job\n  end\nend\n";
     let refs = resolve(source.as_bytes()).unwrap();
-    assert_eq!(imports_at(&refs, offset(source, "Job")), [("App::Job", Some("App::Job"))]);
+    assert_eq!(
+        imports_at(&refs, offset(source, "Job")),
+        [("App::Job", Some("App::Job"))]
+    );
 }
 
 #[test]
@@ -91,7 +99,10 @@ fn an_unknown_constant_imports_each_lexical_candidate_innermost_first() {
 fn a_scoped_constant_imports_its_prefix_and_its_full_path() {
     let source = "x = Billing::Invoice\n";
     let refs = resolve(source.as_bytes()).unwrap();
-    assert_eq!(imports_at(&refs, offset(source, "Billing")), [("Billing", Some("Billing"))]);
+    assert_eq!(
+        imports_at(&refs, offset(source, "Billing")),
+        [("Billing", Some("Billing"))]
+    );
     assert_eq!(
         imports_at(&refs, offset(source, "Invoice")),
         [("Billing::Invoice", Some("Billing::Invoice"))]
@@ -110,7 +121,11 @@ fn a_core_constant_the_file_defines_binds_to_the_definition() {
     let source = "class Hash\nend\nHash.new\n";
     let refs = resolve(source.as_bytes()).unwrap();
     let used = u32::try_from(source.rfind("Hash").unwrap()).unwrap();
-    assert!(refs.intra.iter().any(|edge| edge.use_start == used && edge.def_start == 6));
+    assert!(
+        refs.intra
+            .iter()
+            .any(|edge| edge.use_start == used && edge.def_start == 6)
+    );
 }
 
 #[test]
@@ -173,7 +188,10 @@ fn a_non_utf8_file_is_reported_as_such() {
 fn resolve_file_uses_prism_only_when_precise_resolution_is_on() {
     let source = b"class A\nend\nA.new\n";
     let precise = resolve_file("ruby", Path::new("a.rb"), source, true);
-    assert_eq!((precise.engine, precise.degraded_reason), (Some(ResolveEngine::Prism), None));
+    assert_eq!(
+        (precise.engine, precise.degraded_reason),
+        (Some(ResolveEngine::Prism), None)
+    );
     let coarse = resolve_file("ruby", Path::new("a.rb"), source, false);
     assert_ne!(coarse.engine, Some(ResolveEngine::Prism));
 }

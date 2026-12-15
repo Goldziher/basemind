@@ -11,8 +11,12 @@ static ENGINE_CHOICE: Mutex<()> = Mutex::new(());
 
 /// The byte offset of `name` within the first occurrence of `context` in `src`.
 fn at(src: &str, context: &str, name: &str) -> u32 {
-    let start = src.find(context).unwrap_or_else(|| panic!("{context:?} is not in the source"));
-    let inner = context.find(name).unwrap_or_else(|| panic!("{name:?} is not in {context:?}"));
+    let start = src
+        .find(context)
+        .unwrap_or_else(|| panic!("{context:?} is not in the source"));
+    let inner = context
+        .find(name)
+        .unwrap_or_else(|| panic!("{name:?} is not in {context:?}"));
     u32::try_from(start + inner).expect("offset fits")
 }
 
@@ -88,7 +92,10 @@ fn a_base_contract_in_the_inheritance_list_binds_to_the_contract() {
 fn a_library_call_binds_the_library_and_its_function() {
     let refs = vault();
     let add = at(VAULT, "function add(uint256 a", "add");
-    assert_eq!(bound(&refs, "Safe.add(total, amount)", "Safe"), [at(VAULT, "library Safe", "Safe")]);
+    assert_eq!(
+        bound(&refs, "Safe.add(total, amount)", "Safe"),
+        [at(VAULT, "library Safe", "Safe")]
+    );
     assert_eq!(bound(&refs, "Safe.add(total, amount)", "add"), [add]);
 }
 
@@ -251,7 +258,10 @@ fn a_file_within_the_wall_clock_budget_resolves() {
 fn the_dispatcher_resolves_solidity_with_slang_and_degrades_a_broken_file() {
     let _choice = ENGINE_CHOICE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let healthy = resolve_file("solidity", Path::new("Vault.sol"), VAULT.as_bytes(), true);
-    assert_eq!((healthy.engine, healthy.degraded_reason), (Some(ResolveEngine::Slang), None));
+    assert_eq!(
+        (healthy.engine, healthy.degraded_reason),
+        (Some(ResolveEngine::Slang), None)
+    );
     let broken = resolve_file("solidity", Path::new("Broken.sol"), b"contract A {", true);
     assert_eq!(broken.degraded_reason, Some(DegradedReason::Error));
     assert_ne!(broken.engine, Some(ResolveEngine::Slang));

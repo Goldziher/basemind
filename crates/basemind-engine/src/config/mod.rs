@@ -45,8 +45,8 @@ pub use rust_analyzer::RustAnalyzerConfig;
 pub use secrets::{ApiKey, SecretString};
 pub use source::{ConfigSource, ProvenanceMap};
 pub use v1::{
-    CodeIntelConfig, ConfigV1, DeprecatedSection, GraphqlConfig, LanguageConfig, LuaResolver, PhpResolver, ProtoResolver, PythonResolver,
-    RubyResolver, SolidityResolver, StarlarkResolver, Visibility,
+    CodeIntelConfig, ConfigV1, DeprecatedSection, GraphqlConfig, LanguageConfig, LuaResolver, PhpResolver,
+    ProtoResolver, PythonResolver, RubyResolver, SolidityResolver, StarlarkResolver, Visibility,
 };
 
 pub type Config = ConfigV1;
@@ -462,7 +462,12 @@ pub mod tests {
     #[test]
     fn code_intel_ruby_autoload_paths_default_to_the_rails_roots_and_can_be_replaced() {
         let default_cfg = parse_str("\"$schema\" = \"v1\"\n").unwrap();
-        assert!(default_cfg.code_intel.ruby_autoload_paths.contains(&"app/models".to_string()));
+        assert!(
+            default_cfg
+                .code_intel
+                .ruby_autoload_paths
+                .contains(&"app/models".to_string())
+        );
         assert!(default_cfg.code_intel.ruby_autoload_paths.contains(&"lib".to_string()));
         let custom = parse_str("\"$schema\" = \"v1\"\n[code_intel]\nruby_autoload_paths = [\"src\"]\n")
             .expect("[code_intel] ruby_autoload_paths is schema-accepted");

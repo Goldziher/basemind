@@ -464,7 +464,10 @@ fn a_use_an_indexer_anchors_on_text_that_does_not_spell_the_name_still_binds() {
         let (use_line, use_start, use_end) = case.usage;
         let doc = Doc::new(
             case.path,
-            vec![def(line, start, end, case.symbol), reference(use_line, use_start, use_end, case.symbol)],
+            vec![
+                def(line, start, end, case.symbol),
+                reference(use_line, use_start, use_end, case.symbol),
+            ],
         )
         .with_language(case.language);
         let (report, emitted) = run(&repo, repo.index_by(case.tool, &[doc]));

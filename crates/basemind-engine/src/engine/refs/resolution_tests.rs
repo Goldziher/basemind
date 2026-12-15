@@ -329,7 +329,13 @@ func run(b *B, m *Mock) {
     let cache = crate::engine::MapCache::build(&store, 0);
     let mut sources = UseSources::new(crate::engine::files::IndexedFiles::contained(root), &cache);
 
-    grade_name_unique(&idx, &mut sources, "ReadEntitlements", &mut scanned.hits, &scanned.hit_starts);
+    grade_name_unique(
+        &idx,
+        &mut sources,
+        "ReadEntitlements",
+        &mut scanned.hits,
+        &scanned.hit_starts,
+    );
 
     let mut graded: Vec<(u32, Resolution)> = scanned
         .hits

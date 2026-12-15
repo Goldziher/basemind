@@ -512,26 +512,32 @@ impl WorkspacePool {
         let retrieval = crate::retrieval_wiring::backend_for(&entry.root, &entry.identity.group);
         #[cfg(not(any(feature = "memory", feature = "documents", feature = "code-search")))]
         let retrieval = crate::retrieval_wiring::backend();
-        let mut store = match poll_acquire(self.config.scan_wait, || cancel.is_cancelled(), || {
-            match entry.store.try_lock() {
+        let mut store = match poll_acquire(
+            self.config.scan_wait,
+            || cancel.is_cancelled(),
+            || match entry.store.try_lock() {
                 Ok(guard) => Some(guard),
                 Err(std::sync::TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
                 Err(std::sync::TryLockError::WouldBlock) => None,
-            }
-        }) {
+            },
+        ) {
             Ok(guard) => guard,
             Err(end) => return self.wait_ended(end, WAIT_SCAN),
         };
         // Read under the lock: a full pass that finished while this scan waited has paid what the
-        // index owed, and must not be paid for again.
+        // index owed, and must not be paid for again. Named paths over blobs owed a verification
+        // stay a scan of those paths, verifying theirs (`FullScanReason::widens_named_paths`). ~keep
         let named = matches!(&paths, Some(p) if !p.is_empty());
         let escalation = if full {
             None
         } else if entry.rebuild_pending() {
             Some(store::FullScanReason::RebuildPending)
+        } else if named {
+            store.named_paths_full_scan_reason()
         } else {
             store.full_scan_reason()
         };
+        let verify = verify || (named && escalation.is_none() && store.needs_full_scan());
         let escalated = escalation.filter(|_| named);
         let full = full || escalation.is_some();
         let incremental = matches!(paths, Some(ref p) if !full && !p.is_empty());
@@ -541,7 +547,13 @@ impl WorkspacePool {
                 && generation > gen_before
                 && (last_mode == EmbedMode::Inline || mode == EmbedMode::Deferred)
             {
-                return Ok((ScanStats { escalated_to_full: escalated, ..stats }, false));
+                return Ok((
+                    ScanStats {
+                        escalated_to_full: escalated,
+                        ..stats
+                    },
+                    false,
+                ));
             }
         }
         if cancel.is_cancelled() {

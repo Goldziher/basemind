@@ -103,6 +103,9 @@ x = paths.join(\"a\", \"b\")
     let mut names: Vec<&str> = calls.iter().map(|call| call.callee.as_str()).collect();
     names.sort_unstable();
     assert_eq!(names, ["join", "my_macro"]);
-    assert_eq!(position("starlark", src, "my_macro"), ((1, 0), "my_macro(name = \"a\")"));
+    assert_eq!(
+        position("starlark", src, "my_macro"),
+        ((1, 0), "my_macro(name = \"a\")")
+    );
     assert_eq!(position("starlark", src, "join").0, (2, 10));
 }

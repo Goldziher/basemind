@@ -153,7 +153,14 @@ pub const FAMILIES: &[Family] = &[
         build_inputs: &["Package.swift", "*.xcodeproj"],
         index_command: "swift build -Xswiftc -index-store-path -Xswiftc .build/default/index/store",
         prerequisites: &[],
-        invocation: &["swift", "build", "-Xswiftc", "-index-store-path", "-Xswiftc", ".build/default/index/store"],
+        invocation: &[
+            "swift",
+            "build",
+            "-Xswiftc",
+            "-index-store-path",
+            "-Xswiftc",
+            ".build/default/index/store",
+        ],
         output: ".build/default/index/store",
     },
 ];

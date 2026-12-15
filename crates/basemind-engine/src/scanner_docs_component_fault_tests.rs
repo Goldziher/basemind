@@ -84,7 +84,10 @@ fn a_failed_document_does_not_stop_the_scan_or_its_siblings() {
         retrieval(),
     )
     .expect("a failing document must not fail the scan");
-    assert!(store.lookup_doc("good.txt").is_some(), "the sibling document is indexed");
+    assert!(
+        store.lookup_doc("good.txt").is_some(),
+        "the sibling document is indexed"
+    );
     #[cfg(not(all(feature = "documents", feature = "intelligence")))]
     {
         assert!(

@@ -260,7 +260,11 @@ fn a_struct_member_use_binds_to_the_function_the_member_names() {
 fn a_struct_member_of_a_shadowing_local_binds_nothing() {
     let src = "def helper(x):\n    return x\n\nutil = struct(run = helper)\n\ndef f(util):\n    util.run(1)\n";
     let refs = facts(src);
-    assert!(refs.intra.iter().all(|edge| edge.use_start != at(src, "run", 1)), "{:?}", refs.intra);
+    assert!(
+        refs.intra.iter().all(|edge| edge.use_start != at(src, "run", 1)),
+        "{:?}",
+        refs.intra
+    );
 }
 
 #[test]
@@ -281,7 +285,8 @@ fn a_public_struct_exports_its_members_at_the_functions_they_name() {
 
 #[test]
 fn a_member_use_of_a_loaded_name_is_an_import_that_joins_the_members_export() {
-    let src = "load(\"//lib:paths.bzl\", \"paths\", alias = \"other\")\nx = paths.join(1)\ny = alias.f()\nz = local.g()\n";
+    let src =
+        "load(\"//lib:paths.bzl\", \"paths\", alias = \"other\")\nx = paths.join(1)\ny = alias.f()\nz = local.g()\n";
     let refs = facts(src);
     let imports: Vec<(String, Option<String>, u32)> = refs
         .imports
@@ -292,10 +297,18 @@ fn a_member_use_of_a_loaded_name_is_an_import_that_joins_the_members_export() {
     assert_eq!(
         imports,
         vec![
-            ("paths.join".to_string(), Some("paths.join".to_string()), at(src, "join", 0)),
+            (
+                "paths.join".to_string(),
+                Some("paths.join".to_string()),
+                at(src, "join", 0)
+            ),
             ("alias.f".to_string(), Some("other.f".to_string()), at(src, "f()", 0)),
         ]
     );
     let join = at(src, "join", 0);
-    assert!(refs.intra.iter().any(|edge| edge.use_start == join && edge.def_start == join));
+    assert!(
+        refs.intra
+            .iter()
+            .any(|edge| edge.use_start == join && edge.def_start == join)
+    );
 }

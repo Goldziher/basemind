@@ -87,7 +87,12 @@ fn every_family_invocation_starts_with_the_indexer_or_its_runtime_and_matches_th
         let (program, args) = family.command("demo");
         assert!(!program.is_empty(), "{}", family.name);
         let joined = std::iter::once(program).chain(args).collect::<Vec<_>>().join(" ");
-        assert_eq!(joined, family.index_command.replace("<name>", "demo"), "{}", family.name);
+        assert_eq!(
+            joined,
+            family.index_command.replace("<name>", "demo"),
+            "{}",
+            family.name
+        );
     }
 }
 

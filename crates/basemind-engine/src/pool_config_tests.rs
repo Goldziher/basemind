@@ -19,7 +19,9 @@ fn a_scan_wait_override_is_whole_seconds_or_the_default() {
         assert_eq!(scan_wait_from(fallback), DEFAULT_SCAN_WAIT);
     }
     assert_eq!(
-        PoolConfig::default().with_scan_wait(Duration::from_millis(50)).scan_wait,
+        PoolConfig::default()
+            .with_scan_wait(Duration::from_millis(50))
+            .scan_wait,
         Duration::from_millis(50)
     );
 }

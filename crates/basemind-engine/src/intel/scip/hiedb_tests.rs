@@ -38,7 +38,14 @@ fn rows_that_are_not_six_columns_of_path_and_numbers_are_counted_not_guessed() {
 
 #[test]
 fn the_query_reads_only_and_joins_the_three_hiedb_tables() {
-    for fragment in ["FROM refs", "JOIN mods", "JOIN defs", "d.occ = r.occ", "is_real = 1", "r.is_generated = 0"] {
+    for fragment in [
+        "FROM refs",
+        "JOIN mods",
+        "JOIN defs",
+        "d.occ = r.occ",
+        "is_real = 1",
+        "r.is_generated = 0",
+    ] {
         assert!(QUERY.contains(fragment), "{fragment}");
     }
     for forbidden in ["INSERT", "UPDATE", "DELETE", "DROP", "ATTACH"] {

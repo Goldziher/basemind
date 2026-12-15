@@ -132,7 +132,9 @@ pub(crate) fn resolve_with(
         let mut names = contained(engine, source, |engine, source| engine.resolve_names(source));
         if mode == PythonResolver::Ty {
             names = names.and_then(|mut edges| {
-                edges.extend(contained(engine, source, |engine, source| engine.resolve_attributes(source))?);
+                edges.extend(contained(engine, source, |engine, source| {
+                    engine.resolve_attributes(source)
+                })?);
                 Ok(edges)
             });
         }

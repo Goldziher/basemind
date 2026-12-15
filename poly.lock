@@ -5,5 +5,5 @@ version = 1
 id = "ai-rulez"
 source = "https://github.com/Goldziher/ai-rulez.git"
 ref = "v5"
-revision = "f30ec3881d97f0f225dcbf3d24b7987afb5d96c8"
-path = "cache://hook-sources/a028197e1e7ffd465c27caaca41da62d/f30ec3881d97f0f225dcbf3d24b7987afb5d96c8"
+revision = "924925788ec408b5800d584fa8e9702b66aa0e15"
+path = "cache://hook-sources/a028197e1e7ffd465c27caaca41da62d/924925788ec408b5800d584fa8e9702b66aa0e15"
