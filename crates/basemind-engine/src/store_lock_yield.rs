@@ -87,13 +87,23 @@ fn requester_is_live(_pid: u32) -> bool {
 
 /// Wait up to [`YIELD_WAIT`] for the worker to let go, asking it to, trying `attempt` until it
 /// wins the lock. Returns the last attempt's outcome.
-pub(crate) fn wait_for_worker<T, E>(basemind_dir: &Path, mut attempt: impl FnMut() -> Result<T, E>) -> Result<T, E> {
-    let _request = Request::file(basemind_dir);
+pub(crate) fn wait_for_worker<T, E>(basemind_dir: &Path, attempt: impl FnMut() -> Result<T, E>) -> Result<T, E> {
+    wait_for_worker_holding(basemind_dir, attempt).0
+}
+
+/// [`wait_for_worker`], handing back the request with the outcome. An `attempt` that only sees the
+/// lock free, without taking it, keeps the request until it has used the gap: the worker takes the
+/// lock again as soon as nothing asks.
+pub(crate) fn wait_for_worker_holding<T, E>(
+    basemind_dir: &Path,
+    mut attempt: impl FnMut() -> Result<T, E>,
+) -> (Result<T, E>, Request) {
+    let request = Request::file(basemind_dir);
     let deadline = std::time::Instant::now() + YIELD_WAIT;
     loop {
         let outcome = attempt();
         if outcome.is_ok() || std::time::Instant::now() >= deadline {
-            return outcome;
+            return (outcome, request);
         }
         std::thread::sleep(RETRY);
     }

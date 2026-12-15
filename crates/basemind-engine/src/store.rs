@@ -633,9 +633,11 @@ impl Store {
         // A stale layout leaves an index of the current schema over a map that is gone: the scan
         // that takes the lock replaces both ([`Store::open_index_owed_to_scan`]). ~keep
         let mut index_rebuild_needed = stale_layout;
-        if matches!(index_access, Some(group::ReadAccess::BriefLock)) {
-            wait_for_embed_worker(&basemind_dir);
-        }
+        // Held until the group index is open: the worker takes the workspace lock back as soon as
+        // nothing asks, and the check below would then find it held. ~keep
+        let _worker_yield = matches!(index_access, Some(group::ReadAccess::BriefLock))
+            .then(|| wait_for_embed_worker(&basemind_dir))
+            .flatten();
         let may_read_group = !writer_lock_is_held(&basemind_dir) || (held_view && group::group_is_held(&identity));
         let index_db = if let Some(access) = index_access.filter(|_| schema_ok && may_read_group) {
             let (db, rebuild) = group::open_index_read_only(&identity, view, &index, access)?;
@@ -954,19 +956,22 @@ mod vector_tests;
 
 /// A one-shot query finding the background embedding worker on the workspace lock asks it to give
 /// the lock up and waits for it ([`store_lock::embed_yield`]), so the query reads the index rather
-/// than only the blobs. Any other holder is left alone.
-fn wait_for_embed_worker(basemind_dir: &Path) {
+/// than only the blobs. Any other holder is left alone. The query takes no workspace lock, so the
+/// returned request is what keeps the worker off it until the query has opened the group index.
+fn wait_for_embed_worker(basemind_dir: &Path) -> Option<crate::store_lock::embed_yield::Request> {
     let held_by_worker = matches!(
         probe_writer_lock(basemind_dir),
         WriterProbe::Held { holder: Some(meta) } if crate::store_lock::embed_yield::held_by_worker(&meta.command)
     );
-    if held_by_worker {
-        let _ = crate::store_lock::embed_yield::wait_for_worker(basemind_dir, || {
-            if writer_lock_is_held(basemind_dir) {
-                Err(())
-            } else {
-                Ok(())
-            }
-        });
+    if !held_by_worker {
+        return None;
     }
+    let (_, request) = crate::store_lock::embed_yield::wait_for_worker_holding(basemind_dir, || {
+        if writer_lock_is_held(basemind_dir) {
+            Err(())
+        } else {
+            Ok(())
+        }
+    });
+    Some(request)
 }
