@@ -155,7 +155,12 @@ fn minimal_call(tool: &str) -> Option<(Value, Option<&'static str>)> {
         "code_search" => (json!({"query": "increment a number"}), None),
         "code_refs" => (json!({"name": "alpha"}), Some("\"line\":6")),
         "find_files" => (json!({"query": "lib"}), Some("src/lib.rs")),
-        "docs_search" => (json!({"query": "widget"}), Some("README.md")),
+        // Only a build that extracts documents in-core indexes the README as a document; any other
+        // answers by keyword over no documents until a `documents` component is installed.
+        "docs_search" => (
+            json!({"query": "widget"}),
+            cfg!(all(feature = "documents", feature = "intelligence")).then_some("README.md"),
+        ),
         "git_log" => (json!({}), Some("init")),
         // A blame answer no longer echoes its path (ADR-0052): the fixture's one commit names it.
         "git_blame" => (json!({"path": "src/lib.rs"}), Some("\"summary\":\"init\"")),
