@@ -84,8 +84,15 @@ const LINES_PER_FILE: usize = 120;
 /// arena retention and rayon scheduling rather than from the corpus. That variance belongs in the
 /// intercept. Putting it in the slope instead would buy nothing here and would loosen the bound
 /// exactly where a real leak shows up first — at large N.
+///
+/// A third axis, `code-intel` without `code-search`, runs the stack-graph resolve phase over the
+/// whole corpus: measured at ~410 MiB peak delta on a 4 000-file corpus (extract +196 MiB, resolve
+/// the rest), against ~45 MiB on the default axis. Like the `full` row, the cost is retained
+/// allocator arenas and graph state rather than per-file growth, so it lands in the intercept.
 const BASE_OVERHEAD_BYTES: u64 = if cfg!(feature = "code-search") {
     576 * 1024 * 1024
+} else if cfg!(feature = "code-intel") {
+    512 * 1024 * 1024
 } else {
     256 * 1024 * 1024
 };
