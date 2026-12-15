@@ -98,6 +98,7 @@ def healthy(rng: random.Random, load: float = LOAD) -> list[dict[str, Any]]:
                 "phase": phase,
                 "counts": {"daemon": 1, "serve": 1},
                 "total": 2 + rng.choice((0, 1)),
+                "resident": 1,
             }
         )
         if phase not in ("idle", "baseline") and int(t) % 20 == 2:
@@ -405,6 +406,26 @@ def leaked_child(rng: random.Random) -> list[dict[str, Any]]:
     return recs
 
 
+def _late_load_census(recs: list[dict[str, Any]], extra: str) -> list[dict[str, Any]]:
+    """Add a process to the census samples of the second half of the load, counted as `extra`."""
+    census = [r for r in recs if r.get("kind") == "census" and r["phase"] == "load"]
+    for r in census[len(census) // 2 :]:
+        r["total"] += 1
+        if extra == "resident":
+            r["resident"] += 1
+    return recs
+
+
+def oneshot_in_flight(rng: random.Random) -> list[dict[str, Any]]:
+    """Late load samples catch the workload's own CLI one-shots running: not an accumulation."""
+    return _late_load_census(healthy(rng), "workload")
+
+
+def helper_leak(rng: random.Random) -> list[dict[str, Any]]:
+    """A process the workload did not start appears late in the load and stays."""
+    return _late_load_census(healthy(rng), "resident")
+
+
 def checked_nothing(_rng: random.Random) -> list[dict[str, Any]]:
     """Only a meta record: a run that sampled nothing must not pass."""
     return [{"kind": "meta", "t": 0, "duration": LOAD, "warmup": WARMUP, "idle": IDLE, "sample_every": EVERY}]
@@ -436,6 +457,8 @@ CASES: list[tuple[str, Callable[[random.Random], list[dict[str, Any]]], int, set
     ("win-pool-step", win_pool_step, 0, set()),
     ("win-handle-leak", win_handle_leak, 1, {"R3"}),
     ("leaked-child", leaked_child, 1, {"R7"}),
+    ("oneshot-in-flight", oneshot_in_flight, 0, set()),
+    ("helper-leak", helper_leak, 1, {"R5"}),
     ("checked-nothing", checked_nothing, 1, {"R0", "R2", "R3", "R4", "R5", "R6", "R7", "R8", "R9"}),
 ]
 

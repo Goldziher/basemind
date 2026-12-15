@@ -9,18 +9,20 @@
 
 use super::*;
 
-use crate::comms::scan_slots::{on_blocking_slot, rescan_slots};
+use crate::comms::scan_slots::{on_blocking_slot_unless, rescan_slots};
 
 impl Broker {
     /// Scan/rescan a workspace on the sole-writer pool. The scan is CPU-bound, so it runs on a
     /// blocking thread while the reactor keeps serving other links. A scan/store error becomes a
-    /// `CommsResponse::Error` (never a torn link). Held under a [`WorkGuard`] throughout: the
-    /// caller is attached by a plain link only, which does not make the daemon refuse `Stop`.
+    /// `CommsResponse::Error` (never a torn link). Held under a [`WorkGuard`] while its client
+    /// waits: the caller is attached by a plain link only, which does not make the daemon refuse
+    /// `Stop`.
     ///
     /// `gone` is cancelled when the client hangs up (its own request timeout included). The scan then
-    /// stops at its next per-file check: nobody is waiting for the answer, and left running it would
-    /// hold the work count (so every `Stop` is refused as `daemon_busy`) and a scan slot (so the
-    /// retry the client sends queues behind it).
+    /// stops at its next per-file check, or never starts when it was still queued for a slot: nobody
+    /// is waiting for the answer, and left running it would hold a scan slot (so the retry the client
+    /// sends queues behind it). From the hang-up on it no longer counts as work, so a `Stop` is not
+    /// refused as `daemon_busy` for a pass no client waits on while its resolve lane winds down.
     #[allow(
         clippy::too_many_arguments,
         reason = "the forwarded request's fields: workspace, ids, paths, the three scan switches"
@@ -56,10 +58,10 @@ impl Broker {
         // and the token never un-trips). Launching a scan now would only produce a doomed ~keep
         // partial pass that defeats coalescing — refuse instead; the client retries against ~keep
         // the next daemon. ~keep
-        // The scan counts as work from here to its end, so a `Stop` is refused instead of ~keep
-        // cancelling it. Taken under the registry lock, where `on_stop` reads the count and ~keep
-        // starts the drain: a rescan either is counted before that read or sees the drain. ~keep
-        let _working = {
+        // The scan counts as work while its client waits, so a `Stop` is refused instead of ~keep
+        // cancelling it under that client. Taken under the registry lock, where `on_stop` reads the ~keep
+        // count and starts the drain: a rescan either is counted before that read or sees the drain. ~keep
+        let mut working = Some({
             let registry = self.registry.lock().await;
             let draining = matches!(registry.state, LifecycleState::Draining | LifecycleState::Stopped);
             if draining || self.scan_cancel.is_cancelled() {
@@ -69,22 +71,32 @@ impl Broker {
                 };
             }
             self.begin_work()
-        };
+        });
         let pool = Arc::clone(&self.workspaces);
         let cancel = self.scan_cancel.child();
         let install_target = target.clone();
         let started = Instant::now();
         let scan_cancel = cancel.clone();
-        let scan = on_blocking_slot(rescan_slots(), move || {
+        // A scan still queued for a slot when its client hangs up never runs. ~keep
+        let scan = on_blocking_slot_unless(rescan_slots(), gone.clone().cancelled_owned(), move || {
             pool.rescan_as(&target, paths, full, embed, verify, &scan_cancel)
         });
         tokio::pin!(scan);
         let joined = tokio::select! {
             joined = &mut scan => joined,
             () = gone.cancelled() => {
+                // Nobody waits for this pass any more: it stops at its next check, and until then it ~keep
+                // must not keep a `Stop` refused. The drain a stop starts cancels it as SIGTERM does. ~keep
                 cancel.cancel();
+                drop(working.take());
                 scan.await
             }
+        };
+        let Some(joined) = joined else {
+            return CommsResponse::Error {
+                code: "rescan_cancelled".to_string(),
+                message: "the client hung up before a scan slot was free; nothing was scanned".to_string(),
+            };
         };
         match joined {
             // A cancelled pass committed only part of the tree — surface it as an error so no ~keep

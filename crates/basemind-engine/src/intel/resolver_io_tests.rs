@@ -240,6 +240,12 @@ fn more_reads_or_probes_than_the_bounds_overflow_the_record() {
             overflows: false,
         },
         Flood {
+            name: "the reads of a tree of tens of thousands of directories",
+            count: 60_000,
+            hashed: true,
+            overflows: false,
+        },
+        Flood {
             name: "one read past the bound",
             count: MAX_RECORDED_READS + 1,
             hashed: true,
