@@ -20,7 +20,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use basemind::intel::model::DegradedReason;
-use basemind::intel::stackgraph::resolve_stackgraph_diagnosed;
+use basemind::intel::stackgraph::{CauseCounts, FailureCause, resolve_stackgraph_diagnosed};
 
 /// Most failing paths printed per bucket.
 const MAX_LISTED_FAILURES: usize = 25;
@@ -72,6 +72,10 @@ struct SweepReport {
     resolved_refs: usize,
     unbound_refs: usize,
     degraded: BTreeMap<&'static str, Vec<PathBuf>>,
+    /// Failure counts per specific cause (too large, step cap, deadline, syntax error, ...).
+    cause_counts: CauseCounts,
+    /// The files behind each specific cause, for the offending-path listing.
+    cause_paths: BTreeMap<FailureCause, Vec<PathBuf>>,
     /// Failing files grouped by reason and normalised detail; see [`cause_signature`].
     causes: BTreeMap<(&'static str, String), Vec<PathBuf>>,
 }
@@ -153,13 +157,15 @@ impl SweepReport {
         for (reason, paths) in &self.degraded {
             println!("{reason:<14}{:>8}", paths.len());
         }
+        println!("{lang} failures by cause: {}", self.cause_counts.summary());
         self.print_causes();
-        for (reason, paths) in &self.degraded {
+        for (cause, paths) in &self.cause_paths {
+            let name = cause.as_str();
             for path in paths.iter().take(MAX_LISTED_FAILURES) {
-                println!("  {reason}: {}", path.display());
+                println!("  {name}: {}", path.display());
             }
             if paths.len() > MAX_LISTED_FAILURES {
-                println!("  {reason}: ... {} more", paths.len() - MAX_LISTED_FAILURES);
+                println!("  {name}: ... {} more", paths.len() - MAX_LISTED_FAILURES);
             }
         }
     }
@@ -215,6 +221,8 @@ fn sweep(lang: &'static str, root: &Path, extensions: &[&str], names: &[&str]) -
             }
             Err(failure) => {
                 let reason = reason_name(failure.reason);
+                report.cause_counts.record(failure.cause);
+                report.cause_paths.entry(failure.cause).or_default().push(path.clone());
                 report
                     .causes
                     .entry((reason, cause_signature(&failure.detail)))
@@ -329,6 +337,10 @@ fn sweep_harness_buckets_files() {
     assert_eq!(report.ok, 1);
     assert_eq!(report.degraded.get("node_cap").map(Vec::len), Some(1));
     assert_eq!(report.degraded.get("non_utf8").map(Vec::len), Some(1));
+    assert_eq!(report.cause_counts.count(FailureCause::TooLarge), 1);
+    assert_eq!(report.cause_counts.count(FailureCause::NonUtf8), 1);
+    assert_eq!(report.cause_counts.summary(), "too_large=1 non_utf8=1");
+    assert_eq!(report.cause_paths[&FailureCause::TooLarge].len(), 1);
     assert!((report.degraded_percent() - 200.0 / 3.0).abs() < 1e-9);
 }
 
