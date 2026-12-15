@@ -106,7 +106,10 @@ fn a_name_exported_by_two_target_files_binds_to_both() {
         &[import("ay", "crate::ay", Some("ay"), 10)],
         &[],
         &[resolved("crate::ay", files(&["src/lib.rs", "src/main.rs"]))],
-        &mut corpus(vec![file("src/lib.rs", &[("ay", 5)]), file("src/main.rs", &[("ay", 9)])]),
+        &mut corpus(vec![
+            file("src/lib.rs", &[("ay", 5)]),
+            file("src/main.rs", &[("ay", 9)]),
+        ]),
     );
     assert_eq!(edges, [edge(10, "src/lib.rs", 5), edge(10, "src/main.rs", 9)]);
 }

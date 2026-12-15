@@ -138,7 +138,10 @@ const NAME_CASES: &[Case] = &[
     },
 ];
 
-fn resolve_pairs(source: &str, ask: impl Fn(&[u8]) -> Result<Vec<ResolvedEdge>, DegradedReason>) -> Vec<((u32, u32), (u32, u32))> {
+fn resolve_pairs(
+    source: &str,
+    ask: impl Fn(&[u8]) -> Result<Vec<ResolvedEdge>, DegradedReason>,
+) -> Vec<((u32, u32), (u32, u32))> {
     ask(source.as_bytes())
         .expect("ty resolves the case")
         .iter()
@@ -154,13 +157,19 @@ fn failures(cases: &[Case], ask: impl Fn(&[u8]) -> Result<Vec<ResolvedEdge>, Deg
         for (use_at, def_at) in case.expect {
             let want = (at(case.source, *use_at), at(case.source, *def_at));
             if !actual.contains(&want) {
-                failed.push(format!("{}: missing {use_at:?} -> {def_at:?} at {want:?}; got {actual:?}", case.name));
+                failed.push(format!(
+                    "{}: missing {use_at:?} -> {def_at:?} at {want:?}; got {actual:?}",
+                    case.name
+                ));
             }
         }
         for (use_at, def_at) in case.forbid {
             let wrong = (at(case.source, *use_at), at(case.source, *def_at));
             if actual.contains(&wrong) {
-                failed.push(format!("{}: wrong edge {use_at:?} -> {def_at:?} at {wrong:?}", case.name));
+                failed.push(format!(
+                    "{}: wrong edge {use_at:?} -> {def_at:?} at {wrong:?}",
+                    case.name
+                ));
             }
         }
     }
@@ -170,7 +179,13 @@ fn failures(cases: &[Case], ask: impl Fn(&[u8]) -> Result<Vec<ResolvedEdge>, Deg
 #[test]
 fn ty_plain_names_match_every_golden_edge() {
     let failed = failures(NAME_CASES, |source| TyNameEngine.resolve_names(source));
-    assert!(failed.is_empty(), "{} of {} cases failed:\n{}", failed.len(), NAME_CASES.len(), failed.join("\n"));
+    assert!(
+        failed.is_empty(),
+        "{} of {} cases failed:\n{}",
+        failed.len(),
+        NAME_CASES.len(),
+        failed.join("\n")
+    );
 }
 
 const ATTRIBUTE_CASES: &[Case] = &[
@@ -206,14 +221,26 @@ fn hybrid_answers_a_name_from_ty_and_an_attribute_from_the_stack_graph_never_bot
     let source = "class A:\n    def m(self):\n        return 1\n\n    def n(self):\n        return self.m()\n";
     let facts = crate::intel::python_hybrid::resolve(PythonResolver::Hybrid, source.as_bytes());
     if facts.engine != Some(ResolveEngine::TyStackgraph) {
-        crate::testing::unavailable("BASEMIND_TEST_ALLOW_NO_GRAMMAR", "the stack-graph rules or ty are unavailable");
+        crate::testing::unavailable(
+            "BASEMIND_TEST_ALLOW_NO_GRAMMAR",
+            "the stack-graph rules or ty are unavailable",
+        );
         return;
     }
     let name_use = locate(source, "self.m()", "self", 0);
     let attribute_use = locate(source, "self.m()", "m", 0);
-    let uses_of = |span: (u32, u32)| facts.intra.iter().filter(|edge| (edge.use_start, edge.use_end) == span).count();
+    let uses_of = |span: (u32, u32)| {
+        facts
+            .intra
+            .iter()
+            .filter(|edge| (edge.use_start, edge.use_end) == span)
+            .count()
+    };
     assert!(uses_of(name_use) >= 1, "ty answers the plain name `self`");
-    assert!(uses_of(attribute_use) >= 1, "the stack-graph rules answer the attribute `m`");
+    assert!(
+        uses_of(attribute_use) >= 1,
+        "the stack-graph rules answer the attribute `m`"
+    );
     let mut seen = std::collections::BTreeSet::new();
     assert!(
         facts

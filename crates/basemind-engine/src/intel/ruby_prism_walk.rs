@@ -195,7 +195,8 @@ impl Walker {
 
     /// The fully qualified name of the namespace around the walk; empty at the top level.
     fn namespace(&self) -> &str {
-        self.namespace_frame().map_or("", |index| self.out.frames[index].fqn.as_str())
+        self.namespace_frame()
+            .map_or("", |index| self.out.frames[index].fqn.as_str())
     }
 
     /// The class or module methods and calls here belong to: `Object` at the top level.
@@ -232,7 +233,12 @@ impl Walker {
     /// A write or a read of the local `name`, `depth` scopes up: an edge to its first definition, or
     /// the definition itself when this is the first.
     fn local(&mut self, name: &[u8], depth: u32, start: u32, end: u32, defines: bool) {
-        let Some(index) = self.scopes.len().checked_sub(1).and_then(|top| top.checked_sub(depth as usize)) else {
+        let Some(index) = self
+            .scopes
+            .len()
+            .checked_sub(1)
+            .and_then(|top| top.checked_sub(depth as usize))
+        else {
             return;
         };
         let scope = &mut self.scopes[index];
@@ -295,9 +301,7 @@ impl Walker {
     fn ancestor(&mut self, owner: &str, role: Role, node: &Node<'_>) {
         let before = self.out.consts.len();
         self.visit(node);
-        let named = self.out.consts[before..]
-            .iter()
-            .position(|used| is_path_of(node, used));
+        let named = self.out.consts[before..].iter().position(|used| is_path_of(node, used));
         if let Some(offset) = named {
             self.out.heritage.push(Heritage {
                 owner: owner.to_string(),
@@ -317,7 +321,9 @@ impl Walker {
         let Some(arguments) = call.arguments() else { return };
         let instance = !self.in_singleton();
         for argument in arguments.arguments().iter() {
-            let Some(symbol) = argument.as_symbol_node() else { continue };
+            let Some(symbol) = argument.as_symbol_node() else {
+                continue;
+            };
             let written = text(symbol.unescaped());
             let location = symbol.location();
             let (start, end) = (location.start() + 1, location.end());
@@ -377,7 +383,9 @@ fn flatten(node: &Node<'_>) -> Option<(bool, Vec<Segment>)> {
 
 /// Whether `used` was recorded for the constant `node` itself.
 fn is_path_of(node: &Node<'_>, used: &ConstUse) -> bool {
-    used.segments.last().is_some_and(|last| last.end == node.location().end())
+    used.segments
+        .last()
+        .is_some_and(|last| last.end == node.location().end())
 }
 
 /// `parts` joined with `::`, empty parts skipped.
@@ -510,36 +518,72 @@ impl<'pr> Visit<'pr> for Walker {
 
     fn visit_local_variable_read_node(&mut self, node: &LocalVariableReadNode<'pr>) {
         let location = node.location();
-        self.local(node.name().as_slice(), node.depth(), location.start(), location.end(), false);
+        self.local(
+            node.name().as_slice(),
+            node.depth(),
+            location.start(),
+            location.end(),
+            false,
+        );
     }
 
     fn visit_local_variable_write_node(&mut self, node: &LocalVariableWriteNode<'pr>) {
         let location = node.name_loc();
-        self.local(node.name().as_slice(), node.depth(), location.start(), location.end(), true);
+        self.local(
+            node.name().as_slice(),
+            node.depth(),
+            location.start(),
+            location.end(),
+            true,
+        );
         ruby_prism::visit_local_variable_write_node(self, node);
     }
 
     fn visit_local_variable_or_write_node(&mut self, node: &LocalVariableOrWriteNode<'pr>) {
         let location = node.name_loc();
-        self.local(node.name().as_slice(), node.depth(), location.start(), location.end(), true);
+        self.local(
+            node.name().as_slice(),
+            node.depth(),
+            location.start(),
+            location.end(),
+            true,
+        );
         ruby_prism::visit_local_variable_or_write_node(self, node);
     }
 
     fn visit_local_variable_and_write_node(&mut self, node: &LocalVariableAndWriteNode<'pr>) {
         let location = node.name_loc();
-        self.local(node.name().as_slice(), node.depth(), location.start(), location.end(), true);
+        self.local(
+            node.name().as_slice(),
+            node.depth(),
+            location.start(),
+            location.end(),
+            true,
+        );
         ruby_prism::visit_local_variable_and_write_node(self, node);
     }
 
     fn visit_local_variable_operator_write_node(&mut self, node: &LocalVariableOperatorWriteNode<'pr>) {
         let location = node.name_loc();
-        self.local(node.name().as_slice(), node.depth(), location.start(), location.end(), true);
+        self.local(
+            node.name().as_slice(),
+            node.depth(),
+            location.start(),
+            location.end(),
+            true,
+        );
         ruby_prism::visit_local_variable_operator_write_node(self, node);
     }
 
     fn visit_local_variable_target_node(&mut self, node: &LocalVariableTargetNode<'pr>) {
         let location = node.location();
-        self.local(node.name().as_slice(), node.depth(), location.start(), location.end(), true);
+        self.local(
+            node.name().as_slice(),
+            node.depth(),
+            location.start(),
+            location.end(),
+            true,
+        );
     }
 
     fn visit_constant_read_node(&mut self, node: &ConstantReadNode<'pr>) {

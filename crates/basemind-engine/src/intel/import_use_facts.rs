@@ -53,7 +53,10 @@ pub(crate) fn populate_uses(lang: LangId, source: &[u8], out: &mut FileResolvedR
 /// One import per `import <kind> Module.Item` declaration, bound at the item's own identifier.
 fn swift_imports(source: &[u8], root: tree_sitter::Node<'_>, out: &mut FileResolvedRefs) {
     let mut cursor = root.walk();
-    for declaration in root.children(&mut cursor).filter(|node| node.kind() == "import_declaration") {
+    for declaration in root
+        .children(&mut cursor)
+        .filter(|node| node.kind() == "import_declaration")
+    {
         let Ok(raw) = declaration.utf8_text(source) else {
             continue;
         };

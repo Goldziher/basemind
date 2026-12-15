@@ -38,10 +38,7 @@ fn a_workspace_asks_the_tokenizer_host_for_its_root() {
     assert!(super::host_tokenizer(None).is_none(), "the host declines no root");
     #[cfg(not(feature = "tokenizer"))]
     {
-        assert_eq!(
-            crate::engine::tokens::count_tokens_at(served.path(), "anything"),
-            42
-        );
+        assert_eq!(crate::engine::tokens::count_tokens_at(served.path(), "anything"), 42);
         assert!(crate::engine::tokens::o200k_counted_at(served.path()));
         assert_ne!(
             crate::engine::tokens::count_tokens_at(other.path(), "anything"),

@@ -81,12 +81,20 @@ pub(crate) fn selected() -> bool {
 
 /// The resolve cache stamp of `resolver`: nonzero for Slang, `0` for tree-sitter.
 pub(crate) fn engine_stamp(resolver: SolidityResolver) -> u32 {
-    if resolver == SolidityResolver::Slang { ENGINE_STAMP } else { 0 }
+    if resolver == SolidityResolver::Slang {
+        ENGINE_STAMP
+    } else {
+        0
+    }
 }
 
 /// The resolve cache stamp of the Solidity engine in use.
 pub(crate) fn stamp() -> u32 {
-    let resolver = if selected() { SolidityResolver::Slang } else { SolidityResolver::TreeSitter };
+    let resolver = if selected() {
+        SolidityResolver::Slang
+    } else {
+        SolidityResolver::TreeSitter
+    };
     engine_stamp(resolver)
 }
 
@@ -102,7 +110,11 @@ impl CompilationBuilderConfig for SingleFile<'_> {
         Ok((file_id == FILE_ID).then(|| self.source.to_string()))
     }
 
-    fn resolve_import(&mut self, _source_file_id: &str, _import_path_cursor: &Cursor) -> Result<Option<String>, Infallible> {
+    fn resolve_import(
+        &mut self,
+        _source_file_id: &str,
+        _import_path_cursor: &Cursor,
+    ) -> Result<Option<String>, Infallible> {
         Ok(None)
     }
 }
@@ -307,7 +319,10 @@ fn token_at(cursor: &Cursor) -> Option<Token> {
 
 /// A node's byte span, `None` for one beyond what a `u32` offset holds.
 fn span(range: &TextRange) -> Option<(u32, u32)> {
-    Some((u32::try_from(range.start.utf8).ok()?, u32::try_from(range.end.utf8).ok()?))
+    Some((
+        u32::try_from(range.start.utf8).ok()?,
+        u32::try_from(range.end.utf8).ok()?,
+    ))
 }
 
 #[cfg(test)]

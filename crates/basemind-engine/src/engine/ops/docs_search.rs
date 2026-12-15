@@ -197,8 +197,8 @@ mod enabled {
                 keywords: p.keywords,
                 path: p.path,
             };
-            let ner_available = crate::extract::doc_tiers::ner_compiled()
-                || self.store_read().ner_extractor().is_some();
+            let ner_available =
+                crate::extract::doc_tiers::ner_compiled() || self.store_read().ner_extractor().is_some();
             let filters = Filters::parse(
                 &request,
                 crate::extract::doc_tiers::entity_filter_unavailable_with(ner_available),

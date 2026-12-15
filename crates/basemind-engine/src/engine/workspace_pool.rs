@@ -512,13 +512,15 @@ impl WorkspacePool {
         let retrieval = crate::retrieval_wiring::backend_for(&entry.root, &entry.identity.group);
         #[cfg(not(any(feature = "memory", feature = "documents", feature = "code-search")))]
         let retrieval = crate::retrieval_wiring::backend();
-        let mut store = match poll_acquire(self.config.scan_wait, || cancel.is_cancelled(), || {
-            match entry.store.try_lock() {
+        let mut store = match poll_acquire(
+            self.config.scan_wait,
+            || cancel.is_cancelled(),
+            || match entry.store.try_lock() {
                 Ok(guard) => Some(guard),
                 Err(std::sync::TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
                 Err(std::sync::TryLockError::WouldBlock) => None,
-            }
-        }) {
+            },
+        ) {
             Ok(guard) => guard,
             Err(end) => return self.wait_ended(end, WAIT_SCAN),
         };
@@ -541,7 +543,13 @@ impl WorkspacePool {
                 && generation > gen_before
                 && (last_mode == EmbedMode::Inline || mode == EmbedMode::Deferred)
             {
-                return Ok((ScanStats { escalated_to_full: escalated, ..stats }, false));
+                return Ok((
+                    ScanStats {
+                        escalated_to_full: escalated,
+                        ..stats
+                    },
+                    false,
+                ));
             }
         }
         if cancel.is_cancelled() {

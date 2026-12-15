@@ -112,7 +112,10 @@ fn a_position_past_the_end_of_its_line_is_dropped() {
 #[test]
 fn zero_based_positions_from_a_confused_producer_are_dropped() {
     let sources = Files::new(&[("a.hs", "foo = 2\n"), ("b.hs", "main = foo\n")]);
-    let edges = [edge(site("b.hs", 0, 1), site("a.hs", 1, 1)), edge(site("b.hs", 1, 0), site("a.hs", 1, 1))];
+    let edges = [
+        edge(site("b.hs", 0, 1), site("a.hs", 1, 1)),
+        edge(site("b.hs", 1, 0), site("a.hs", 1, 1)),
+    ];
     let conversion = convert_with(&sources, &edges, PositionEncoding::Utf8, None);
     assert!(conversion.files.is_empty());
     assert_eq!(conversion.dropped, 2);
@@ -138,7 +141,10 @@ fn an_absolute_path_inside_the_repository_is_made_relative() {
     let sources = Files::new(&[("src/a.hs", "foo = 2\n"), ("src/b.hs", "main = foo\n")]);
     let edges = [edge(site("/repo/src/b.hs", 1, 8), site("/repo/src/a.hs", 1, 1))];
     let conversion = convert_with(&sources, &edges, PositionEncoding::Utf8, None);
-    assert_eq!(conversion.files.get("src/b.hs").expect("use file"), &[row(7, "src/a.hs", 0)]);
+    assert_eq!(
+        conversion.files.get("src/b.hs").expect("use file"),
+        &[row(7, "src/a.hs", 0)]
+    );
 }
 
 #[test]

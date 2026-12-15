@@ -21,12 +21,7 @@ fn write(dir: &Path, rel: &str, body: &str) {
     fs::write(abs, body).unwrap();
 }
 
-fn resolve(
-    resolver: &SpecifierResolver,
-    root: &Path,
-    importer: &str,
-    specifier: &str,
-) -> (Option<RelPath>, ProbeSet) {
+fn resolve(resolver: &SpecifierResolver, root: &Path, importer: &str, specifier: &str) -> (Option<RelPath>, ProbeSet) {
     let mut probes = ProbeSet::default();
     let hit = resolver.resolve(root, importer, &import(specifier), &mut probes);
     (hit, probes)

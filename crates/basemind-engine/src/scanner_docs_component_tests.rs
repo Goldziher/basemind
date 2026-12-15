@@ -237,4 +237,3 @@ fn the_seam_was_asked_for_every_document() {
         vec!["good.txt".to_string(), "bad.txt".to_string()]
     );
 }
-

@@ -35,7 +35,10 @@ fn synthetic_file(index: usize) -> String {
 }
 
 fn env_u64(name: &str, default: u64) -> u64 {
-    std::env::var(name).ok().and_then(|value| value.parse().ok()).unwrap_or(default)
+    std::env::var(name)
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(default)
 }
 
 /// The peak resident set size of this process, in MB.
@@ -48,7 +51,11 @@ fn peak_rss_mb() -> u64 {
         usage
     };
     let raw = u64::try_from(usage.ru_maxrss).unwrap_or(0);
-    if cfg!(target_os = "macos") { raw / (1024 * 1024) } else { raw / 1024 }
+    if cfg!(target_os = "macos") {
+        raw / (1024 * 1024)
+    } else {
+        raw / 1024
+    }
 }
 
 #[test]
@@ -64,12 +71,18 @@ fn the_prism_pass_over_a_large_synthetic_tree_stays_in_its_time_budget() {
     let started = Instant::now();
     let mut exports = 0;
     for source in &sources {
-        exports += resolve(source.as_bytes()).expect("a synthetic file resolves").exports.len();
+        exports += resolve(source.as_bytes())
+            .expect("a synthetic file resolves")
+            .exports
+            .len();
     }
     let elapsed = started.elapsed();
     let budget = Duration::from_millis(env_u64("BASEMIND_RUBY_BUDGET_MS", DEFAULT_BUDGET_MS));
     assert!(exports >= FILES * METHODS, "every method is an export, got {exports}");
-    assert!(elapsed <= budget, "{FILES} files, {bytes} bytes took {elapsed:?}, budget {budget:?}");
+    assert!(
+        elapsed <= budget,
+        "{FILES} files, {bytes} bytes took {elapsed:?}, budget {budget:?}"
+    );
 }
 
 #[cfg(unix)]
@@ -83,5 +96,8 @@ fn the_prism_pass_over_a_large_synthetic_tree_stays_in_its_memory_budget() {
     }
     let growth = peak_rss_mb().saturating_sub(before);
     let budget = env_u64("BASEMIND_RUBY_BUDGET_RSS_MB", DEFAULT_BUDGET_RSS_MB);
-    assert!(growth <= budget, "peak resident size grew {growth} MB, budget {budget} MB");
+    assert!(
+        growth <= budget,
+        "peak resident size grew {growth} MB, budget {budget} MB"
+    );
 }

@@ -18,9 +18,9 @@
 //! With the default configuration none of them is called, which the tests assert.
 
 pub mod discover;
+pub mod record;
 pub mod run;
 pub mod runner;
-pub mod record;
 pub mod staleness;
 pub mod toolchain;
 
@@ -133,9 +133,12 @@ pub fn touched_configured_indexes(root: &Path, config: &ExternalIndexesConfig, r
         .collect();
     rels.iter()
         .filter(|rel| {
-            relatives
-                .iter()
-                .any(|relative| *rel == relative || rel.strip_prefix(relative.as_str()).is_some_and(|rest| rest.starts_with('/')))
+            relatives.iter().any(|relative| {
+                *rel == relative
+                    || rel
+                        .strip_prefix(relative.as_str())
+                        .is_some_and(|rest| rest.starts_with('/'))
+            })
         })
         .cloned()
         .collect()

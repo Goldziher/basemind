@@ -113,8 +113,18 @@ pub(crate) fn autoload_candidates(roots: &[String], constant: &str) -> Vec<Strin
     let mut candidates: Vec<String> = Vec::new();
     for length in (1..=segments.len()).rev() {
         let prefix = &segments[..length];
-        let mut spellings = vec![prefix.iter().map(|segment| underscore(segment)).collect::<Vec<_>>().join("/")];
-        let lowered = prefix.iter().map(|segment| segment.to_ascii_lowercase()).collect::<Vec<_>>().join("/");
+        let mut spellings = vec![
+            prefix
+                .iter()
+                .map(|segment| underscore(segment))
+                .collect::<Vec<_>>()
+                .join("/"),
+        ];
+        let lowered = prefix
+            .iter()
+            .map(|segment| segment.to_ascii_lowercase())
+            .collect::<Vec<_>>()
+            .join("/");
         if !spellings.contains(&lowered) {
             spellings.push(lowered);
         }

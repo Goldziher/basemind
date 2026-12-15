@@ -104,7 +104,17 @@ int shown() { return 2; }\nint prototype(int);\nclass Forward;\n";
     };
     assert_eq!(
         names,
-        ["Box", "Color", "Id", "Point", "Widget", "prototype", "shown", "twice", "util"]
+        [
+            "Box",
+            "Color",
+            "Id",
+            "Point",
+            "Widget",
+            "prototype",
+            "shown",
+            "twice",
+            "util"
+        ]
     );
 }
 

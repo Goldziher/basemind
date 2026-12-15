@@ -123,7 +123,10 @@ mod directory_output {
             Duration::from_secs(10),
         );
         cmd.directory = true;
-        assert_eq!(run_indexer(dir.path(), &cmd, &dir.path().join("run.log")).expect("run"), 0);
+        assert_eq!(
+            run_indexer(dir.path(), &cmd, &dir.path().join("run.log")).expect("run"),
+            0
+        );
     }
 
     #[test]

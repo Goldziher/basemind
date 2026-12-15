@@ -16,7 +16,19 @@ fn csharp_and_java_get_two_and_a_half_times_the_default_caps() {
 
 #[test]
 fn other_languages_keep_the_default_caps() {
-    for lang in ["go", "python", "bash", "starlark", "hcl", "terraform", "proto", "kotlin", "cpp", "c", "rust"] {
+    for lang in [
+        "go",
+        "python",
+        "bash",
+        "starlark",
+        "hcl",
+        "terraform",
+        "proto",
+        "kotlin",
+        "cpp",
+        "c",
+        "rust",
+    ] {
         assert_eq!(caps_for(lang), Caps::DEFAULT, "{lang}");
     }
 }

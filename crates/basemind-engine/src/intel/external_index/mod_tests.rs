@@ -110,9 +110,21 @@ fn a_change_to_a_configured_index_file_touches_it() {
     let dir = tempfile::tempdir().expect("tempdir");
     std::fs::write(dir.path().join("index.scip"), b"x").expect("write");
     let config = enabled_with(vec![entry("index.scip", 8)]);
-    assert!(touches_configured_index(dir.path(), &config, &["index.scip".to_string()]));
-    assert!(!touches_configured_index(dir.path(), &config, &["src/main.go".to_string()]));
-    assert!(!touches_configured_index(dir.path(), &config, &["index.scip.bak".to_string()]));
+    assert!(touches_configured_index(
+        dir.path(),
+        &config,
+        &["index.scip".to_string()]
+    ));
+    assert!(!touches_configured_index(
+        dir.path(),
+        &config,
+        &["src/main.go".to_string()]
+    ));
+    assert!(!touches_configured_index(
+        dir.path(),
+        &config,
+        &["index.scip.bak".to_string()]
+    ));
 }
 
 #[test]
@@ -127,7 +139,11 @@ fn a_change_inside_an_index_store_directory_touches_it() {
         &config,
         &["store/v5/units/main.o".to_string()]
     ));
-    assert!(!touches_configured_index(dir.path(), &config, &["storefront/a.swift".to_string()]));
+    assert!(!touches_configured_index(
+        dir.path(),
+        &config,
+        &["storefront/a.swift".to_string()]
+    ));
 }
 
 #[test]
@@ -136,7 +152,11 @@ fn a_disabled_configuration_touches_nothing() {
     std::fs::write(dir.path().join("index.scip"), b"x").expect("write");
     let mut config = enabled_with(vec![entry("index.scip", 8)]);
     config.enabled = false;
-    assert!(!touches_configured_index(dir.path(), &config, &["index.scip".to_string()]));
+    assert!(!touches_configured_index(
+        dir.path(),
+        &config,
+        &["index.scip".to_string()]
+    ));
 }
 
 #[test]
@@ -144,7 +164,11 @@ fn the_touched_indexes_are_the_changed_paths_that_name_one() {
     let dir = tempfile::tempdir().expect("tempdir");
     std::fs::write(dir.path().join("index.scip"), b"x").expect("write");
     let config = enabled_with(vec![entry("index.scip", 8)]);
-    let rels = ["src/main.go".to_string(), "index.scip".to_string(), "index.scip.bak".to_string()];
+    let rels = [
+        "src/main.go".to_string(),
+        "index.scip".to_string(),
+        "index.scip.bak".to_string(),
+    ];
     assert_eq!(
         touched_configured_indexes(dir.path(), &config, &rels),
         vec!["index.scip".to_string()]

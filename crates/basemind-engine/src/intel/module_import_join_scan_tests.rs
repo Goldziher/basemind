@@ -228,7 +228,10 @@ fn a_go_name_follows_an_edit_and_a_move_of_the_sibling_file_that_declares_it() {
     scan_repo(dir.path(), &mut store);
     assert_eq!(
         definition(&store, "svc/run.go", helper_use),
-        Some(("svc/helper.go".to_string(), offset(HELPER_MOVED, "func helper", "helper"))),
+        Some((
+            "svc/helper.go".to_string(),
+            offset(HELPER_MOVED, "func helper", "helper")
+        )),
         "the declaration moved within the sibling, and the unchanged importer is re-stitched"
     );
 
@@ -246,12 +249,18 @@ fn a_go_name_follows_an_edit_and_a_move_of_the_sibling_file_that_declares_it() {
     scan_repo(dir.path(), &mut store);
     assert_eq!(
         definition(&store, "svc/run.go", helper_use),
-        Some(("svc/util.go".to_string(), offset(HELPER_ELSEWHERE, "func helper", "helper"))),
+        Some((
+            "svc/util.go".to_string(),
+            offset(HELPER_ELSEWHERE, "func helper", "helper")
+        )),
         "the declaration moved to a new file of the package"
     );
     assert_eq!(
         definition(&store, "svc/run.go", offset(GO_RUN_V2, "\tother()", "other")),
-        Some(("svc/util.go".to_string(), offset(HELPER_ELSEWHERE, "func other", "other")))
+        Some((
+            "svc/util.go".to_string(),
+            offset(HELPER_ELSEWHERE, "func other", "other")
+        ))
     );
 }
 
@@ -283,7 +292,11 @@ fn a_scala_import_binds_to_the_type_it_names_and_follows_an_edit_of_the_file_tha
         "the type moved, and the unchanged importer is re-stitched"
     );
 
-    write(dir.path(), "src/acme/Util.scala", "package com.acme\n\nclass Other {}\n");
+    write(
+        dir.path(),
+        "src/acme/Util.scala",
+        "package com.acme\n\nclass Other {}\n",
+    );
     scan_repo(dir.path(), &mut store);
     assert_eq!(
         definition(&store, "src/app/App.scala", import),

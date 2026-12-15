@@ -74,7 +74,10 @@ struct Pool {
     live: usize,
 }
 
-static POOL: Mutex<Pool> = Mutex::new(Pool { idle: Vec::new(), live: 0 });
+static POOL: Mutex<Pool> = Mutex::new(Pool {
+    idle: Vec::new(),
+    live: 0,
+});
 static POOL_FREED: Condvar = Condvar::new();
 
 fn lock_pool() -> MutexGuard<'static, Pool> {
@@ -109,7 +112,9 @@ impl Lease {
                     POOL_FREED.notify_one();
                     return Err(DegradedReason::Error);
                 };
-                return Ok(Self { worker: Some(Worker { db, resolved_bytes: 0 }) });
+                return Ok(Self {
+                    worker: Some(Worker { db, resolved_bytes: 0 }),
+                });
             }
             pool = POOL_FREED.wait(pool).unwrap_or_else(PoisonError::into_inner);
         }
@@ -231,7 +236,11 @@ fn answer_for(db: &TyDb, file: File, text: &str) -> Answer {
         let Some(resolution) = model.reaching_definitions(name) else {
             continue;
         };
-        for definition in resolution.definitions().iter().filter(|definition| definition.file(db) == file) {
+        for definition in resolution
+            .definitions()
+            .iter()
+            .filter(|definition| definition.file(db) == file)
+        {
             let focus = definition.focus_range(db, &parsed);
             answer.names.push(edge(span(name.range()), span(focus.range()), text));
         }
@@ -319,11 +328,11 @@ impl<'a> Visitor<'a> for Uses<'a> {
 }
 
 #[cfg(test)]
-#[path = "ty_engine_tests.rs"]
-mod tests;
+#[path = "ty_budget_tests.rs"]
+mod budget;
 #[cfg(test)]
 #[path = "ty_gate_tests.rs"]
 mod gate;
 #[cfg(test)]
-#[path = "ty_budget_tests.rs"]
-mod budget;
+#[path = "ty_engine_tests.rs"]
+mod tests;

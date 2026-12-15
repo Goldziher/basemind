@@ -24,7 +24,14 @@ const SAMPLE: usize = 40;
 /// Wrong edges tolerated per app.
 const MAX_WRONG: usize = 1;
 /// The autoload roots of a Rails app.
-const ROOTS: [&str; 6] = ["app/models", "app/controllers", "app/helpers", "app/services", "app/jobs", "lib"];
+const ROOTS: [&str; 6] = [
+    "app/models",
+    "app/controllers",
+    "app/helpers",
+    "app/services",
+    "app/jobs",
+    "lib",
+];
 
 /// One sampled edge, for the report and the verdict.
 struct Edge {
@@ -70,7 +77,11 @@ fn text(source: &[u8], start: u32, end: u32) -> String {
 }
 
 fn line_of(source: &[u8], offset: u32) -> usize {
-    source[..(offset as usize).min(source.len())].iter().filter(|b| **b == b'\n').count() + 1
+    source[..(offset as usize).min(source.len())]
+        .iter()
+        .filter(|b| **b == b'\n')
+        .count()
+        + 1
 }
 
 /// Every edge of the app as `(file, line, reference, target, ok)`, in a stable order.
@@ -81,7 +92,11 @@ fn edges_of(app: &Path) -> Vec<(String, usize, String, String, bool)> {
     for path in ruby_files(app) {
         let Ok(source) = std::fs::read(&path) else { continue };
         let Ok(refs) = resolve(&source) else { continue };
-        let rel = path.strip_prefix(app).unwrap_or(&path).to_string_lossy().replace('\\', "/");
+        let rel = path
+            .strip_prefix(app)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
         for edge in &refs.intra {
             let reference = text(&source, edge.use_start, edge.use_end);
             let target = text(&source, edge.def_start, edge.def_end);
@@ -89,19 +104,27 @@ fn edges_of(app: &Path) -> Vec<(String, usize, String, String, bool)> {
             edges.push((rel.clone(), line_of(&source, edge.use_start), reference, target, ok));
         }
         let mut joined = BTreeSet::new();
-        let constants = refs
-            .imports
-            .iter()
-            .filter(|import| import.imported.as_deref().is_some_and(|name| !name.contains(['#', '.'])));
+        let constants = refs.imports.iter().filter(|import| {
+            import
+                .imported
+                .as_deref()
+                .is_some_and(|name| !name.contains(['#', '.']))
+        });
         for import in constants {
             if joined.contains(&import.local_start) {
                 continue;
             }
             let mut probes = ProbeSet::default();
-            let Some(hit) = resolver.resolve(app, &rel, import, &mut probes) else { continue };
-            let Some(hit) = hit.as_str().map(str::to_string) else { continue };
+            let Some(hit) = resolver.resolve(app, &rel, import, &mut probes) else {
+                continue;
+            };
+            let Some(hit) = hit.as_str().map(str::to_string) else {
+                continue;
+            };
             joined.insert(import.local_start);
-            let Ok(target_source) = std::fs::read(app.join(&hit)) else { continue };
+            let Ok(target_source) = std::fs::read(app.join(&hit)) else {
+                continue;
+            };
             let exports: BTreeSet<String> = resolve(&target_source)
                 .map(|target| target.exports.into_iter().map(|export| export.name).collect())
                 .unwrap_or_default();
@@ -121,7 +144,9 @@ fn edges_of(app: &Path) -> Vec<(String, usize, String, String, bool)> {
 /// `A::B::C`, `A::B`, `A`: a constant resolved to the file of an enclosing namespace is still right.
 fn namespace_prefixes(specifier: &str) -> impl Iterator<Item = String> + '_ {
     let segments: Vec<&str> = specifier.trim_start_matches("::").split("::").collect();
-    (1..=segments.len()).rev().map(move |length| segments[..length].join("::"))
+    (1..=segments.len())
+        .rev()
+        .map(move |length| segments[..length].join("::"))
 }
 
 fn sample(app_name: &str, edges: Vec<(String, usize, String, String, bool)>) -> Vec<Edge> {
@@ -144,7 +169,13 @@ fn sample(app_name: &str, edges: Vec<(String, usize, String, String, bool)>) -> 
 
 fn reviewer_wrong(path: Option<String>) -> BTreeSet<String> {
     path.and_then(|path| std::fs::read_to_string(path).ok())
-        .map(|body| body.lines().map(str::trim).filter(|line| !line.is_empty()).map(str::to_string).collect())
+        .map(|body| {
+            body.lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -165,18 +196,28 @@ fn a_constant_resolved_to_a_namespace_file_is_right() {
 #[test]
 #[ignore = "opt-in: needs BASEMIND_RUBY_GATE_APPS, see docs/manual/resolution.md"]
 fn the_prism_engine_is_at_most_one_wrong_in_forty_sampled_edges_per_app() {
-    let apps = std::env::var_os("BASEMIND_RUBY_GATE_APPS").expect("BASEMIND_RUBY_GATE_APPS lists two Rails app checkouts");
+    let apps =
+        std::env::var_os("BASEMIND_RUBY_GATE_APPS").expect("BASEMIND_RUBY_GATE_APPS lists two Rails app checkouts");
     let apps: Vec<PathBuf> = std::env::split_paths(&apps).collect();
     assert!(apps.len() >= 2, "the gate needs two apps, got {}", apps.len());
     let extra_wrong = reviewer_wrong(std::env::var("BASEMIND_RUBY_GATE_WRONG").ok());
     let mut report = String::from("id\tfile\tline\treference\ttarget\tname_match\n");
     let mut failures = Vec::new();
     for app in &apps {
-        let name = app.file_name().map_or_else(|| "app".to_string(), |name| name.to_string_lossy().into_owned());
+        let name = app
+            .file_name()
+            .map_or_else(|| "app".to_string(), |name| name.to_string_lossy().into_owned());
         let edges = edges_of(app);
-        assert!(edges.len() >= SAMPLE, "{name}: only {} edges, the sample needs {SAMPLE}", edges.len());
+        assert!(
+            edges.len() >= SAMPLE,
+            "{name}: only {} edges, the sample needs {SAMPLE}",
+            edges.len()
+        );
         let picked = sample(&name, edges);
-        let wrong = picked.iter().filter(|edge| !edge.ok || extra_wrong.contains(&edge.id)).count();
+        let wrong = picked
+            .iter()
+            .filter(|edge| !edge.ok || extra_wrong.contains(&edge.id))
+            .count();
         for edge in &picked {
             let _ = writeln!(
                 report,

@@ -64,7 +64,10 @@ fn a_constant_nested_in_its_namespace_file_resolves_to_that_file() {
     write(dir.path(), "app/models/billing.rb");
     let (hit, probes) = resolve(dir.path(), "app/models/order.rb", "Billing::Plan");
     assert_eq!(hit.as_deref(), Some("app/models/billing.rb"));
-    assert!(probes.contains("app/models/billing/plan.rb"), "the full path is probed first");
+    assert!(
+        probes.contains("app/models/billing/plan.rb"),
+        "the full path is probed first"
+    );
 }
 
 #[test]

@@ -2,8 +2,8 @@
 //! installing or updating the helper re-extracts the documents it covers (#855).
 
 use crate::extract::doc_seam::{DocumentChunk, DocumentExtractor, DocumentInput, DocumentOutcome, ExtractedDocument};
-use crate::scanner::EmbedMode;
 use crate::scan_retrieval::Retrieval;
+use crate::scanner::EmbedMode;
 use crate::store::{Store, VIEW_WORKING};
 
 /// This build's document lane; `Retrieval::none()` still stores the doc entry in the component lane.
@@ -49,10 +49,7 @@ fn stub() -> ExtractedDocument {
 
 impl DocumentExtractor for Tagged {
     fn extract(&self, files: &[DocumentInput<'_>]) -> Vec<DocumentOutcome> {
-        files
-            .iter()
-            .map(|_| DocumentOutcome::Extracted(stub()))
-            .collect()
+        files.iter().map(|_| DocumentOutcome::Extracted(stub())).collect()
     }
 
     fn engine_tag(&self) -> Option<String> {
@@ -92,15 +89,8 @@ fn a_component_tag_is_stamped_in_the_document_digest() {
 
     std::fs::write(root.join("second.txt"), b"written before the second pass\n").expect("write second");
     let second = root.join("second.txt");
-    crate::scanner::scan_paths(
-        root,
-        &mut store,
-        &config,
-        &[second],
-        EmbedMode::Inline,
-        retrieval(),
-    )
-    .expect("incremental scan");
+    crate::scanner::scan_paths(root, &mut store, &config, &[second], EmbedMode::Inline, retrieval())
+        .expect("incremental scan");
     let entry = store.lookup_doc("second.txt").expect("second indexed");
     assert!(
         entry.config_digest.ends_with("/component=documents@0.36.0"),

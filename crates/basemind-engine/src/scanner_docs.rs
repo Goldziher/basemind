@@ -184,13 +184,7 @@ fn extract_document(
     let component = store.embedder().cloned();
     let ner = store.ner_extractor().cloned();
     let builtin = || {
-        crate::extract::doc::extract_doc_with(
-            abs,
-            Some(mime_type),
-            doc_config,
-            component.clone(),
-            ner.clone(),
-        )
+        crate::extract::doc::extract_doc_with(abs, Some(mime_type), doc_config, component.clone(), ner.clone())
             .with_context(|| format!("extract document {rel}"))
     };
     let Some(extractor) = store.document_extractor() else {

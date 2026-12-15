@@ -278,7 +278,11 @@ fn an_index_unchanged_since_its_ingest_is_left_alone_when_the_edges_are_in_place
 fn an_index_never_ingested_is_read_even_when_unchanged_indexes_may_be_reused() {
     let fixture = fixture();
     let outcome = run_reusing(&fixture, &config(true));
-    assert!(matches!(outcome.indexes[0].run, IndexRun::Ingested(_)), "{:?}", outcome.indexes[0].run);
+    assert!(
+        matches!(outcome.indexes[0].run, IndexRun::Ingested(_)),
+        "{:?}",
+        outcome.indexes[0].run
+    );
     assert_eq!(definition_of(&fixture, "b.go", 26), Some(("a.go".to_string(), 16)));
 }
 
@@ -313,7 +317,11 @@ fn narrowing_the_languages_of_an_entry_reads_the_index_again() {
     let mut narrowed = config(true);
     narrowed.index[0].languages = vec!["go".to_string()];
     let outcome = run_reusing(&fixture, &narrowed);
-    assert!(matches!(outcome.indexes[0].run, IndexRun::Ingested(_)), "{:?}", outcome.indexes[0].run);
+    assert!(
+        matches!(outcome.indexes[0].run, IndexRun::Ingested(_)),
+        "{:?}",
+        outcome.indexes[0].run
+    );
 }
 
 #[test]
@@ -323,7 +331,11 @@ fn a_failed_index_is_read_again_not_reused() {
     run(&fixture, &config(true));
     assert_eq!(stored(&fixture).map(|record| record.state), Some(IngestState::Failed));
     let outcome = run_reusing(&fixture, &config(true));
-    assert!(matches!(outcome.indexes[0].run, IndexRun::Failed(_)), "{:?}", outcome.indexes[0].run);
+    assert!(
+        matches!(outcome.indexes[0].run, IndexRun::Failed(_)),
+        "{:?}",
+        outcome.indexes[0].run
+    );
 }
 
 #[test]

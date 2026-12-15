@@ -27,7 +27,10 @@ pub(super) struct Caps {
 
 impl Caps {
     /// The caps of every language without an override.
-    pub(super) const DEFAULT: Self = Self { steps: MAX_STEPS, phases: MAX_STITCH_PHASES };
+    pub(super) const DEFAULT: Self = Self {
+        steps: MAX_STEPS,
+        phases: MAX_STITCH_PHASES,
+    };
 
     const fn scaled(self) -> Self {
         Self {
@@ -48,7 +51,10 @@ pub(super) fn caps_for(lang: LangId) -> Caps {
 impl Deadline {
     /// A [`Deadline`] with the wall-clock `limit` and the caps of `lang`.
     pub(super) fn start_for(limit: std::time::Duration, lang: LangId) -> Self {
-        Self { caps: caps_for(lang), ..Self::start(limit) }
+        Self {
+            caps: caps_for(lang),
+            ..Self::start(limit)
+        }
     }
 }
 
