@@ -49,6 +49,8 @@ use crate::once_map::OnceMap;
 mod admission;
 #[path = "stackgraph_bash.rs"]
 mod bash;
+#[path = "stackgraph_cause.rs"]
+mod cause;
 #[path = "stackgraph_go.rs"]
 mod go;
 #[path = "stackgraph_hcl.rs"]
@@ -64,6 +66,7 @@ mod starlark;
 #[path = "stackgraph_unbound.rs"]
 mod unbound;
 pub use admission::{ResolveStats, snapshot_stats, take_stats};
+pub use cause::{CauseCounts, FailureCause};
 
 /// The vendored Python name-binding rules.
 const PYTHON_TSG: &str = include_str!("tsg/python.tsg");
@@ -302,17 +305,20 @@ pub fn resolve_stackgraph_detailed(lang: LangId, source: &[u8]) -> Result<FileRe
 pub fn resolve_stackgraph_diagnosed(lang: LangId, source: &[u8]) -> Result<FileResolvedRefs, StackgraphFailure> {
     let src = std::str::from_utf8(source).map_err(|e| StackgraphFailure {
         reason: DegradedReason::NonUtf8,
+        cause: FailureCause::NonUtf8,
         detail: format!("source is not UTF-8: {e}"),
     })?;
     if skips_stackgraph(src) {
         admission::record(admission::Outcome::FallbackLarge);
         return Err(StackgraphFailure {
             reason: DegradedReason::NodeCap,
+            cause: FailureCause::TooLarge,
             detail: format!("source of {} bytes is too large or minified for the engine", source.len()),
         });
     }
     let engine = engine(lang).ok_or_else(|| StackgraphFailure {
         reason: DegradedReason::Unsupported,
+        cause: FailureCause::Unsupported,
         detail: format!("no stack-graph ruleset for {lang}"),
     })?;
 
@@ -328,6 +334,7 @@ pub fn resolve_stackgraph_diagnosed(lang: LangId, source: &[u8]) -> Result<FileR
                 && let Some(location) = parse::first_syntax_error(lang, source)
             {
                 failure.detail = format!("{}; first syntax error {location}", failure.detail);
+                failure.cause = FailureCause::SyntaxError;
             }
             tracing::debug!(lang, bytes = source.len(), error = %failure.detail, "stackgraph: intra-file resolution failed");
             return Err(failure);
@@ -347,6 +354,8 @@ pub fn resolve_stackgraph_diagnosed(lang: LangId, source: &[u8]) -> Result<FileR
 pub struct StackgraphFailure {
     /// The reason recorded for the file.
     pub reason: DegradedReason,
+    /// The specific cause behind [`Self::reason`]; see [`FailureCause`].
+    pub cause: FailureCause,
     /// Free text: the build or stitch error, the budget counters, or the first syntax error.
     pub detail: String,
 }
@@ -461,17 +470,18 @@ impl Deadline {
         // The counters hold the polls made, and `expired` cancels on the value before its own
         // increment, so a count-cancelled poll leaves at least `MAX + 2`; `MAX + 1` is the poll the
         // clock cancelled while the count was still within budget.
-        let over_count = self.steps.load(Relaxed) > MAX_STEPS + 1
-            || self.phases.load(Relaxed) > MAX_STITCH_PHASES + 1
-            || self.paths.load(Relaxed) > MAX_PARTIAL_PATHS;
-        let reason = if over_count {
-            DegradedReason::NodeCap
+        let (reason, cause) = if self.steps.load(Relaxed) > MAX_STEPS + 1 {
+            (DegradedReason::NodeCap, FailureCause::StepCap)
+        } else if self.phases.load(Relaxed) > MAX_STITCH_PHASES + 1 {
+            (DegradedReason::NodeCap, FailureCause::StitchCap)
+        } else if self.paths.load(Relaxed) > MAX_PARTIAL_PATHS {
+            (DegradedReason::NodeCap, FailureCause::PathCap)
         } else if self.start.elapsed() > self.limit {
-            DegradedReason::Timeout
+            (DegradedReason::Timeout, FailureCause::Deadline)
         } else {
-            DegradedReason::Error
+            (DegradedReason::Error, FailureCause::Other)
         };
-        StackgraphFailure { reason, detail }
+        StackgraphFailure { reason, cause, detail }
     }
 
     /// Counters for the debug log, so a file that tripped a budget can be told from one that did not.
@@ -539,7 +549,7 @@ fn stitch_file(
     let tree = engine
         .sgl
         .build_stack_graph_into_with_tree(graph, file, src, &globals, &deadline)
-        .map_err(|e| deadline.failure(format!("build_stack_graph_into: {e}")))?;
+        .map_err(|e| deadline.failure(format!("build_stack_graph_into: {e} ({})", deadline.summary())))?;
 
     ForwardPartialPathStitcher::find_minimal_partial_path_set_in_file(
         graph,

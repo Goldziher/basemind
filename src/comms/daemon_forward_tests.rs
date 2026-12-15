@@ -289,6 +289,64 @@ async fn stop_is_refused_while_a_forwarded_rescan_is_running() {
     );
 }
 
+/// A client that hung up (its own request timeout, say) is not waiting for the rescan any more. The
+/// scan is cancelled and releases the work count, so a `Stop` is no longer refused and a retry does
+/// not queue behind it; the daemon's own drain token stays untripped.
+#[tokio::test]
+async fn a_rescan_whose_client_hung_up_is_cancelled_and_frees_the_daemon() {
+    let (_dir, broker) = temp_broker();
+    let drain = CancellationToken::new();
+    let gone = CancellationToken::new();
+    let ws = tempfile::tempdir().expect("workspace");
+    let gate = broker.workspaces.blob_gc_gate();
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let (held, holding) = std::sync::mpsc::channel::<()>();
+    let sweep = std::thread::spawn(move || {
+        let _sweeping = gate.try_sweep(Duration::ZERO).expect("nothing is scanning");
+        held.send(()).expect("signal the sweep holds the gate");
+        let _ = released.recv();
+    });
+    holding.recv().expect("the sweep holds the gate");
+    let mut scanning = Session::default();
+    let rescan = broker.handle(
+        CommsRequest::Rescan {
+            root: ws.path().to_path_buf(),
+            workspace_id: None,
+            group_id: None,
+            paths: None,
+            full: false,
+            embed: false,
+            verify: false,
+        },
+        &mut scanning,
+        &gone,
+    );
+    tokio::pin!(rescan);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(200), &mut rescan)
+            .await
+            .is_err(),
+        "the rescan waits for the blob sweep to finish"
+    );
+    assert_eq!(broker.work_inflight(), 1);
+
+    gone.cancel();
+    drop(release);
+    sweep.join().expect("the sweep thread");
+    let answer = rescan.await;
+    assert!(
+        matches!(answer, CommsResponse::Error { ref code, .. } if code == "rescan_cancelled"),
+        "the abandoned scan stops instead of running to the end: {answer:?}"
+    );
+    assert_eq!(broker.work_inflight(), 0, "the abandoned scan no longer pins the daemon");
+    assert!(!broker.scan_cancel.is_cancelled(), "only this scan was cancelled, not every scan");
+    let mut stopping = Session::default();
+    assert_eq!(
+        broker.handle(CommsRequest::Stop, &mut stopping, &drain).await,
+        CommsResponse::Ok
+    );
+}
+
 /// A hosted workspace's git-history sync keeps the daemon up while it runs. It is started by the
 /// stack with no client link waiting on it, so without a work pin the idle reaper could drain the
 /// daemon in the middle of a first build's write to `git-history.fjall/`.

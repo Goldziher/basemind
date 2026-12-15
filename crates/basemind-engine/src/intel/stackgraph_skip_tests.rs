@@ -144,27 +144,29 @@ fn repeated_resolves_of_different_files_are_identical() {
 fn a_spent_budget_is_classified_by_the_cap_that_tripped() {
     // A count-cancelled poll leaves `MAX + 2` in its counter; `MAX + 1` is a poll the clock cancelled.
     use std::sync::atomic::Ordering::Relaxed;
-    let reason = |prepare: fn(&Deadline)| {
+    let classify = |prepare: fn(&Deadline)| {
         let deadline = Deadline::start(std::time::Duration::from_secs(3600));
         prepare(&deadline);
-        deadline.failure(String::new()).reason
+        let failure = deadline.failure(String::new());
+        (failure.reason, failure.cause)
     };
-    assert_eq!(reason(|_| {}), DegradedReason::Error);
+    assert_eq!(classify(|_| {}), (DegradedReason::Error, FailureCause::Other));
     assert_eq!(
-        reason(|d| d.steps.store(MAX_STEPS + 2, Relaxed)),
-        DegradedReason::NodeCap
+        classify(|d| d.steps.store(MAX_STEPS + 2, Relaxed)),
+        (DegradedReason::NodeCap, FailureCause::StepCap)
     );
     assert_eq!(
-        reason(|d| d.phases.store(MAX_STITCH_PHASES + 2, Relaxed)),
-        DegradedReason::NodeCap
+        classify(|d| d.phases.store(MAX_STITCH_PHASES + 2, Relaxed)),
+        (DegradedReason::NodeCap, FailureCause::StitchCap)
     );
     assert_eq!(
-        reason(|d| d.paths.store(MAX_PARTIAL_PATHS + 1, Relaxed)),
-        DegradedReason::NodeCap
+        classify(|d| d.paths.store(MAX_PARTIAL_PATHS + 1, Relaxed)),
+        (DegradedReason::NodeCap, FailureCause::PathCap)
     );
     let expired = Deadline::start(std::time::Duration::ZERO);
     std::thread::sleep(std::time::Duration::from_millis(2));
-    assert_eq!(expired.failure(String::new()).reason, DegradedReason::Timeout);
+    let timed_out = expired.failure(String::new());
+    assert_eq!((timed_out.reason, timed_out.cause), (DegradedReason::Timeout, FailureCause::Deadline));
 }
 
 #[test]
@@ -184,11 +186,13 @@ fn files_the_engine_skips_report_why() {
 fn diagnosed_failures_carry_the_detail_behind_the_reason() {
     let non_utf8 = resolve_stackgraph_diagnosed("python", &[0xff, 0xfe, 0x00]).unwrap_err();
     assert_eq!(non_utf8.reason, DegradedReason::NonUtf8);
+    assert_eq!(non_utf8.cause, FailureCause::NonUtf8);
     assert!(non_utf8.detail.starts_with("source is not UTF-8"), "{}", non_utf8.detail);
 
     let large = many_short_lines(MAX_STACKGRAPH_BYTES + 6);
     let capped = resolve_stackgraph_diagnosed("python", large.as_bytes()).unwrap_err();
     assert_eq!(capped.reason, DegradedReason::NodeCap);
+    assert_eq!(capped.cause, FailureCause::TooLarge);
     assert!(capped.detail.contains("too large or minified"), "{}", capped.detail);
 }
 

@@ -16,6 +16,11 @@ impl Broker {
     /// blocking thread while the reactor keeps serving other links. A scan/store error becomes a
     /// `CommsResponse::Error` (never a torn link). Held under a [`WorkGuard`] throughout: the
     /// caller is attached by a plain link only, which does not make the daemon refuse `Stop`.
+    ///
+    /// `gone` is cancelled when the client hangs up (its own request timeout included). The scan then
+    /// stops at its next per-file check: nobody is waiting for the answer, and left running it would
+    /// hold the work count (so every `Stop` is refused as `daemon_busy`) and a scan slot (so the
+    /// retry the client sends queues behind it).
     #[allow(
         clippy::too_many_arguments,
         reason = "the forwarded request's fields: workspace, ids, paths, the three scan switches"
@@ -29,6 +34,7 @@ impl Broker {
         full: bool,
         embed: bool,
         verify: bool,
+        gone: &CancellationToken,
     ) -> CommsResponse {
         self.mark_active().await;
         // The ids are validated before the scan reaches the pool, so a bad one is an error the
@@ -65,14 +71,22 @@ impl Broker {
             self.begin_work()
         };
         let pool = Arc::clone(&self.workspaces);
-        let cancel = self.scan_cancel.clone();
+        let cancel = self.scan_cancel.child();
         let install_target = target.clone();
         let started = Instant::now();
-        match on_blocking_slot(rescan_slots(), move || {
-            pool.rescan_as(&target, paths, full, embed, verify, &cancel)
-        })
-        .await
-        {
+        let scan_cancel = cancel.clone();
+        let scan = on_blocking_slot(rescan_slots(), move || {
+            pool.rescan_as(&target, paths, full, embed, verify, &scan_cancel)
+        });
+        tokio::pin!(scan);
+        let joined = tokio::select! {
+            joined = &mut scan => joined,
+            () = gone.cancelled() => {
+                cancel.cancel();
+                scan.await
+            }
+        };
+        match joined {
             // A cancelled pass committed only part of the tree — surface it as an error so no ~keep
             // client mistakes the partial index for a completed rescan. ~keep
             Ok(Ok((_, true))) => CommsResponse::Error {
