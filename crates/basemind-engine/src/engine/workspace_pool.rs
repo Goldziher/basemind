@@ -434,6 +434,10 @@ impl WorkspacePool {
         verify: bool,
         cancel: &ScanCancel,
     ) -> Result<(ScanStats, bool), WorkspacePoolError> {
+        // A pass nobody waits for any more (the client hung up, the daemon drains) opens nothing.
+        if cancel.is_cancelled() {
+            return Ok((ScanStats::default(), true));
+        }
         // Taken here, not by the callers: every way into a scan passes through this function.
         let _scanning = self.blob_gc.scanning();
         let entry = self.get_or_open(target)?;
