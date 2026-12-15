@@ -338,8 +338,15 @@ async fn a_rescan_whose_client_hung_up_is_cancelled_and_frees_the_daemon() {
         matches!(answer, CommsResponse::Error { ref code, .. } if code == "rescan_cancelled"),
         "the abandoned scan stops instead of running to the end: {answer:?}"
     );
-    assert_eq!(broker.work_inflight(), 0, "the abandoned scan no longer pins the daemon");
-    assert!(!broker.scan_cancel.is_cancelled(), "only this scan was cancelled, not every scan");
+    assert_eq!(
+        broker.work_inflight(),
+        0,
+        "the abandoned scan no longer pins the daemon"
+    );
+    assert!(
+        !broker.scan_cancel.is_cancelled(),
+        "only this scan was cancelled, not every scan"
+    );
     let mut stopping = Session::default();
     assert_eq!(
         broker.handle(CommsRequest::Stop, &mut stopping, &drain).await,

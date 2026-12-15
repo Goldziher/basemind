@@ -31,7 +31,7 @@ fn join_loads(resolved: &[Resolved]) -> Vec<Joined> {
     for (index, section) in resolved.iter().enumerate() {
         for import in &section.refs.imports {
             let Some(target) =
-                main_repository_file(&section.path, &import.specifier).and_then(|path| section_of(resolved, &path))
+                main_repository_file(&section.path, &import.specifier, &[]).and_then(|path| section_of(resolved, &path))
             else {
                 continue;
             };

@@ -197,7 +197,7 @@ impl ModuleResolver {
             "rust" => Some(Self::Rust(RustModules::default())),
             "go" => Some(Self::Go(GoModules::default())),
             "proto" => Some(Self::Proto(ProtoImports::default())),
-            "starlark" => Some(Self::Starlark(StarlarkLoads)),
+            "starlark" => Some(Self::Starlark(StarlarkLoads::default())),
             "hcl" | "terraform" => Some(Self::Terraform(TerraformModules::default())),
             "bash" => Some(Self::Shell(ShellSources::default())),
             "java" => Some(Self::Java(JavaPackages::default())),
