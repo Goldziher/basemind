@@ -344,3 +344,51 @@ func run(b *B, m *Mock) {
         "the field-chain call stays name_only; the direct receiver call is still name_unique"
     );
 }
+
+/// A Starlark call through a receiver (`result.update(d)`) is a method of a builtin value, not a
+/// call of the lone top-level macro of that name; a bare call still is.
+#[test]
+fn name_unique_skips_starlark_member_calls() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    std::fs::write(root.join("docs.bzl"), b"def update(name):\n    pass\n").expect("docs.bzl");
+    std::fs::write(
+        root.join("dicts.bzl"),
+        b"def merge(result, d):\n    result.update(d)\n    update(d)\n",
+    )
+    .expect("dicts.bzl");
+    let mut store = Store::open(root, VIEW_WORKING).expect("open");
+    scan(
+        root,
+        &mut store,
+        &ConfigV1::with_defaults(),
+        ScanSource::WorkingTree,
+        crate::scanner::EmbedMode::Inline,
+        crate::retrieval_wiring::backend(),
+    )
+    .expect("scan");
+    let idx = crate::index::view::StandaloneView(store.index_db.clone().expect("a writer store opens the index"));
+    let mut scanned = crate::engine::refs::calls_scan::scan_calls_by_name(
+        &idx,
+        "update",
+        crate::engine::refs::matching::Matching::Exact,
+        100,
+        None,
+    )
+    .expect("scan");
+    for hit in &mut scanned.hits {
+        hit.resolution = Resolution::NameOnly;
+    }
+    let cache = crate::engine::MapCache::build(&store, 0);
+    let mut sources = UseSources::new(crate::engine::files::IndexedFiles::contained(root), &cache);
+
+    grade_name_unique(&idx, &mut sources, "update", &mut scanned.hits, &scanned.hit_starts);
+
+    let mut graded: Vec<(u32, Resolution)> = scanned.hits.iter().map(|hit| (hit.line, hit.resolution)).collect();
+    graded.sort();
+    assert_eq!(
+        graded,
+        [(2, Resolution::NameOnly), (3, Resolution::NameUnique)],
+        "the member call stays name_only; the bare call is still name_unique"
+    );
+}

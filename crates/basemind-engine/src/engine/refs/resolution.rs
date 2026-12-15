@@ -190,8 +190,26 @@ pub(crate) fn grade_name_unique(
         {
             continue;
         }
+        if sources.language_of(&hit.path) == Some("starlark")
+            && sources
+                .source_text(&hit.path)
+                .is_some_and(|bytes| is_member_call(bytes, *start, &hit.callee))
+        {
+            continue;
+        }
         hit.resolution = Resolution::NameUnique;
     }
+}
+
+/// Whether the call at `start` goes through a receiver (`result.update(d)`, `paths.join(x)`). The
+/// site starts at the callee or, for a whole call expression, at the receiver; either way the
+/// receiver's value is not recorded, so the name alone says nothing of the definition called.
+fn is_member_call(source: &[u8], start: u32, callee: &str) -> bool {
+    if super::intel::identifier_at(source, start) != callee {
+        return true;
+    }
+    let before = &source[..start as usize];
+    before.trim_ascii_end().last() == Some(&b'.')
 }
 
 /// A call-scan page as it is answered: filtered by `resolution`, budgeted, and with the page's
