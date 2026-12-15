@@ -242,16 +242,33 @@ mod scanned {
                 new_name: "bee".to_string(),
             })
             .expect("rename plan");
-        // Rust has no resolution engine, so the call in `src/b.rs` is only a name match: it is not
-        // an edit, its file is not touched, and the plan says it is not the whole truth.
-        assert!(plan.edits.iter().all(|edit| edit.path != RelPath::from("src/b.rs")));
-        assert!(
-            plan.unverified
-                .iter()
-                .any(|site| site.path == RelPath::from("src/b.rs"))
-        );
-        assert!(!plan.complete);
-        assert!(plan.collisions.is_empty());
+        #[cfg(not(feature = "code-intel-stack"))]
+        {
+            // Without the stack, Rust call sites carry no resolution facts, so the call in `src/b.rs`
+            // is only a name match: it is not an edit, its file is not touched, and the plan says it
+            // is not the whole truth.
+            assert!(plan.edits.iter().all(|edit| edit.path != RelPath::from("src/b.rs")));
+            assert!(
+                plan.unverified
+                    .iter()
+                    .any(|site| site.path == RelPath::from("src/b.rs"))
+            );
+            assert!(!plan.complete);
+            assert!(plan.collisions.is_empty());
+        }
+        #[cfg(feature = "code-intel-stack")]
+        {
+            // With the stack, the import binds the call in `src/b.rs`: it is a proven edit, nothing is
+            // unverified, the `bee` defined there collides, and the plan is still incomplete because
+            // the `use` declaration reached through the import is not an edit.
+            assert!(plan.edits.iter().any(|edit| edit.role == EditRole::Call
+                && edit.path == RelPath::from("src/b.rs")
+                && edit.resolution == "imported"));
+            assert!(plan.unverified.is_empty(), "{:?}", plan.unverified);
+            assert!(!plan.complete);
+            assert_eq!(plan.collisions.len(), 1);
+            assert_eq!(plan.collisions[0].path, RelPath::from("src/b.rs"));
+        }
     }
 
     #[test]

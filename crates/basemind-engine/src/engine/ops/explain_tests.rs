@@ -338,13 +338,28 @@ mod scanned {
                 ..ExplainParams::default()
             },
         );
-        // Rust call sites carry no resolution facts, so no caller is proven to bind and none is walked.
-        assert_eq!(deep.indirect_callers.as_deref().map(<[_]>::len), Some(0));
-        assert!(
-            deep.notes.iter().any(|note| note.starts_with("callers beyond depth 1")),
-            "{:?}",
-            deep.notes
-        );
+        #[cfg(not(feature = "code-intel-stack"))]
+        {
+            // Without the stack, Rust call sites carry no resolution facts: no caller is proven to bind
+            // and none is walked.
+            assert_eq!(deep.indirect_callers.as_deref().map(<[_]>::len), Some(0));
+            assert!(
+                deep.notes.iter().any(|note| note.starts_with("callers beyond depth 1")),
+                "{:?}",
+                deep.notes
+            );
+        }
+        #[cfg(feature = "code-intel-stack")]
+        {
+            // With the stack the imports bind: `sea` (src/c.rs) calls `ay`, and `dee` (src/d.rs) calls `sea`.
+            let rows: Vec<(u32, String, u32, String)> = deep
+                .indirect_callers
+                .iter()
+                .flatten()
+                .map(|row| (row.depth, row.path.to_string(), row.line, row.callee.clone()))
+                .collect();
+            assert_eq!(rows, [(2, "src/d.rs".to_string(), 2, "sea".to_string())]);
+        }
         let file = refuse_depth_on_a_file(&ws);
         assert!(file.contains("`depth`"), "{file}");
         let too_deep = ws
@@ -462,14 +477,15 @@ mod scanned {
                 ("src/c.rs".to_string(), 1, vec!["ay".to_string()])
             ]
         );
-        // No Rust resolution facts: `bee` counts toward the one file defining it, unresolved.
+        // `bee` counts toward the one file defining it: resolved only when the stack binds Rust calls.
+        let resolved = u32::from(cfg!(feature = "code-intel-stack"));
         let calls_out: Vec<(String, u32, u32)> = file
             .calls_out
             .iter()
             .flatten()
             .map(|row| (row.path.to_string(), row.calls, row.resolved))
             .collect();
-        assert_eq!(calls_out, [("src/b.rs".to_string(), 1, 0)], "{:?}", file.notes);
+        assert_eq!(calls_out, [("src/b.rs".to_string(), 1, resolved)], "{:?}", file.notes);
         assert_eq!(file.calls_out_unresolved, Some(0));
         assert!(file.definition.is_none() && file.callers.is_none());
     }
