@@ -151,7 +151,9 @@ pub use crate::extract::SCHEMA_VER;
 ///   files; a Go method call through a struct-field chain is no longer graded `name_unique` at query time.
 /// - 57: a Starlark call through a receiver (`result.update(d)`) is no longer graded `name_unique` against a lone
 ///   top-level definition of the name at query time.
-pub const RESOLVE_EPOCH: u16 = 57;
+/// - 58: Starlark loads of `@name//pkg:f.bzl` in the repository `name` itself bind to its own `pkg/f.bzl`, and a
+///   member call of a struct (`s.member(...)`, `s = struct(member = fn)`) binds to `fn`, also through a loaded `s`.
+pub const RESOLVE_EPOCH: u16 = 58;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

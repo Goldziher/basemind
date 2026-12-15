@@ -17,7 +17,9 @@
 //!   the defining file through `module_starlark`'s label resolution.
 //! - **`exports`**: the names another file can `load()`: every module-level binding that does not
 //!   start with `_` (Starlark's privacy rule), the first binding of each name. A loaded name is not
-//!   re-exported.
+//!   re-exported. A public `s = struct(member = fn)` also exports `s.member`, at the definition of `fn`.
+//! - **Struct members**: `s.member` binds to the definition of `fn` in the file that builds `s`, also
+//!   through a loaded `s`; see [`structs`].
 //!
 //! One dialect parses every file: the standard one plus keyword-only parameters and top-level
 //! `if`/`for`, so Bazel `BUILD` and `.bzl` files and Buck and Tilt files parse alike. The dialect
@@ -63,6 +65,9 @@ pub(crate) fn engine_stamp(ruleset_stamp: u32) -> u32 {
     (ruleset_stamp ^ ENGINE_STAMP).max(1)
 }
 
+#[path = "starlark_facts_structs.rs"]
+mod structs;
+
 /// A binding's identifier span.
 #[derive(Clone, Copy)]
 struct Def {
@@ -106,6 +111,9 @@ pub(crate) fn resolve(source: &[u8]) -> Result<FileResolvedRefs, DegradedReason>
     bind_stmt(&mut module_scope, root, source, true);
     let mut walker = Walker {
         scopes: vec![module_scope],
+        structs: structs::struct_values(root),
+        loads: loaded_names(root, source),
+        member_imports: Vec::new(),
         edges: Vec::new(),
         depth: 0,
         overflowed: false,
@@ -120,6 +128,7 @@ pub(crate) fn resolve(source: &[u8]) -> Result<FileResolvedRefs, DegradedReason>
     out.intra.extend(label_edges(root, source));
     out.intra.sort_by_key(|edge| edge.use_start);
     out.imports = import_edges(root, source);
+    out.imports.append(&mut walker.member_imports);
     out.exports = export_edges(root, source);
     out.engine = Some(ResolveEngine::Starlark);
     Ok(out)
@@ -171,9 +180,26 @@ fn import_edges(root: &AstStmt, source: &[u8]) -> Vec<ImportEdge> {
         .collect()
 }
 
+fn loaded_names(root: &AstStmt, source: &[u8]) -> AHashMap<String, structs::LoadedName> {
+    let mut loads = Vec::new();
+    collect_loads(root, &mut loads);
+    let mut names = AHashMap::new();
+    for load in loads {
+        for binding in load_bindings(load, source) {
+            names.entry(binding.local).or_insert(structs::LoadedName {
+                def: binding.def,
+                specifier: load.module.node.clone(),
+                imported: binding.imported,
+            });
+        }
+    }
+    names
+}
+
 fn export_edges(root: &AstStmt, source: &[u8]) -> Vec<ExportEdge> {
     let mut scope = Scope::default();
     bind_stmt(&mut scope, root, source, false);
+    let members = structs::member_exports(&structs::struct_values(root), &scope);
     let mut exports: Vec<ExportEdge> = scope
         .into_iter()
         .filter(|(name, _)| !name.starts_with('_'))
@@ -182,6 +208,7 @@ fn export_edges(root: &AstStmt, source: &[u8]) -> Vec<ExportEdge> {
             name_start: def.start,
         })
         .collect();
+    exports.extend(members);
     exports.sort_by_key(|export| export.name_start);
     exports
 }
@@ -373,6 +400,12 @@ fn bind(scope: &mut Scope, name: &str, span: Span) {
 /// The scopes in effect at a point of the tree and the edges found so far.
 struct Walker {
     scopes: Vec<Scope>,
+    /// The structs assigned at the top of the module.
+    structs: AHashMap<String, structs::StructValue>,
+    /// The names the module's `load()`s bind.
+    loads: AHashMap<String, structs::LoadedName>,
+    /// The imports that `load()`ed names' members (`paths.join`) stand for.
+    member_imports: Vec<ImportEdge>,
     edges: Vec<ResolvedEdge>,
     depth: usize,
     overflowed: bool,
@@ -480,7 +513,10 @@ impl Walker {
             ExprP::Identifier(ident) => self.use_name(&ident.node.ident, ident.span),
             ExprP::Literal(_) => {}
             ExprP::Tuple(items) | ExprP::List(items) => items.iter().for_each(|item| self.expr(item)),
-            ExprP::Dot(base, _) => self.expr(base),
+            ExprP::Dot(base, attr) => {
+                self.expr(base);
+                self.member(base, attr);
+            }
             ExprP::Call(callee, call) => {
                 self.expr(callee);
                 call.args.iter().for_each(|arg| self.expr(arg.expr()));

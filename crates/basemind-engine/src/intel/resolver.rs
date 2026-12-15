@@ -235,7 +235,7 @@ impl SpecifierResolver {
             #[cfg(feature = "code-intel-stack")]
             Self::Java(resolver) => resolver.resolve(root, importer_rel, import, probes),
             #[cfg(feature = "code-intel-stack")]
-            Self::Starlark(resolver) => resolver.resolve(importer_rel, import, probes),
+            Self::Starlark(resolver) => resolver.resolve(root, importer_rel, import, probes),
             #[cfg(feature = "code-intel-php")]
             Self::Php(resolver) => resolver.resolve(root, importer_rel, import, probes),
             #[cfg(feature = "code-intel-ruby")]

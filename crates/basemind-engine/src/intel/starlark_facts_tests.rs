@@ -230,3 +230,72 @@ fn a_target_name_never_binds_a_variable_and_a_variable_never_binds_a_label() {
         "the `core` variable binds; `\":core\"` has no target"
     );
 }
+
+#[test]
+fn a_struct_member_use_binds_to_the_function_the_member_names() {
+    let src = "def helper(x):\n    return x\n\nutil = struct(run = helper, n = 1, inline = lambda: 0)\nutil.run(1)\nutil.n\nutil.inline()\nutil.other()\n";
+    let refs = facts(src);
+    let run = at(src, "run", 1);
+    assert!(
+        refs.intra.contains(&ResolvedEdge {
+            use_start: run,
+            use_end: run + 3,
+            def_start: at(src, "helper", 0),
+            def_end: at(src, "helper", 0) + 6,
+        }),
+        "{:?}",
+        refs.intra
+    );
+    for member in ["util.n", "util.inline", "util.other"] {
+        let start = at(src, member, 0) + "util.".len() as u32;
+        assert!(
+            refs.intra.iter().all(|edge| edge.use_start != start),
+            "`{member}` names no function of the file: {:?}",
+            refs.intra
+        );
+    }
+}
+
+#[test]
+fn a_struct_member_of_a_shadowing_local_binds_nothing() {
+    let src = "def helper(x):\n    return x\n\nutil = struct(run = helper)\n\ndef f(util):\n    util.run(1)\n";
+    let refs = facts(src);
+    assert!(refs.intra.iter().all(|edge| edge.use_start != at(src, "run", 1)), "{:?}", refs.intra);
+}
+
+#[test]
+fn a_public_struct_exports_its_members_at_the_functions_they_name() {
+    let src = "def _join(a):\n    return a\n\npaths = struct(join = _join, loaded = x, _hidden = _join)\n_private = struct(join = _join)\nx = 1\n";
+    let mut exports: Vec<(String, u32)> = facts(src).exports.into_iter().map(|e| (e.name, e.name_start)).collect();
+    exports.sort();
+    assert_eq!(
+        exports,
+        vec![
+            ("paths".to_string(), at(src, "paths", 0)),
+            ("paths.join".to_string(), at(src, "_join", 0)),
+            ("paths.loaded".to_string(), at(src, "x = 1", 0)),
+            ("x".to_string(), at(src, "x = 1", 0)),
+        ]
+    );
+}
+
+#[test]
+fn a_member_use_of_a_loaded_name_is_an_import_that_joins_the_members_export() {
+    let src = "load(\"//lib:paths.bzl\", \"paths\", alias = \"other\")\nx = paths.join(1)\ny = alias.f()\nz = local.g()\n";
+    let refs = facts(src);
+    let imports: Vec<(String, Option<String>, u32)> = refs
+        .imports
+        .iter()
+        .skip(2)
+        .map(|import| (import.local.clone(), import.imported.clone(), import.local_start))
+        .collect();
+    assert_eq!(
+        imports,
+        vec![
+            ("paths.join".to_string(), Some("paths.join".to_string()), at(src, "join", 0)),
+            ("alias.f".to_string(), Some("other.f".to_string()), at(src, "f()", 0)),
+        ]
+    );
+    let join = at(src, "join", 0);
+    assert!(refs.intra.iter().any(|edge| edge.use_start == join && edge.def_start == join));
+}
