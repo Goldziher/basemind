@@ -27,8 +27,8 @@ fn a_label_names_the_file_of_the_loaded_symbol_and_records_it_as_a_probe() {
     ]
     .iter()
     .map(|label| {
-        StarlarkLabels
-            .resolve("pkg/BUILD", &import(label), &mut probes)
+        StarlarkLabels::default()
+            .resolve(std::path::Path::new("."), "pkg/BUILD", &import(label), &mut probes)
             .and_then(|rel| rel.as_str().map(str::to_string))
     })
     .collect();
@@ -44,6 +44,25 @@ fn a_label_names_the_file_of_the_loaded_symbol_and_records_it_as_a_probe() {
     );
     assert!(probes.contains("tools/defs.bzl"));
     assert!(probes.contains("pkg/local.bzl"));
+}
+
+#[test]
+fn a_label_of_the_repositorys_own_name_names_a_file_of_the_workspace() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("WORKSPACE"), "workspace(name = \"bazel_skylib\")\n").expect("write");
+    let labels = StarlarkLabels::default();
+    let mut probes = ProbeSet::default();
+    let mut resolve = |label: &str| {
+        labels
+            .resolve(dir.path(), "rules/BUILD", &import(label), &mut probes)
+            .and_then(|rel| rel.as_str().map(str::to_string))
+    };
+    assert_eq!(
+        resolve("@bazel_skylib//lib:paths.bzl"),
+        Some("lib/paths.bzl".to_string())
+    );
+    assert_eq!(resolve("@rules_cc//lib:paths.bzl"), None);
+    assert!(probes.contains("WORKSPACE"));
 }
 
 mod scan {
@@ -152,6 +171,48 @@ mod scan {
             definition(&store, "pkg/absolute.bzl", offset(ABSOLUTE, "helper", 1)),
             helper_def,
             "`//lib:helpers.bzl` is a file under the workspace root"
+        );
+    }
+
+    const PATHS: &str = "def _join(a, b):\n    return a + b\n\npaths = struct(join = _join, absent = 1)\n";
+    const OWN_LOAD: &str = "load(\"@bazel_skylib//lib:paths.bzl\", \"paths\")\n\nx = paths.join(\"a\", \"b\")\n";
+
+    fn scan_own_load_repo(root: &std::path::Path) -> Store {
+        for (rel, text) in [
+            ("WORKSPACE", "workspace(name = \"bazel_skylib\")\n"),
+            ("lib/paths.bzl", PATHS),
+            ("rules/use.bzl", OWN_LOAD),
+        ] {
+            write(root, rel, text);
+        }
+        let mut store = Store::open(root, VIEW_WORKING).expect("open store");
+        scan_repo(root, &mut store);
+        store
+    }
+
+    #[test]
+    fn a_repository_binds_loads_of_its_own_name() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = scan_own_load_repo(dir.path());
+
+        assert_eq!(
+            definition(&store, "rules/use.bzl", offset(OWN_LOAD, "paths", 2)),
+            Some(("lib/paths.bzl".to_string(), offset(PATHS, "paths", 0))),
+            "the load of the repository's own label binds `paths`"
+        );
+    }
+
+    /// Struct members resolve only through the `starlark_syntax` engine; the stack-graph rules bind none.
+    #[cfg(feature = "code-intel-starlark")]
+    #[test]
+    fn a_member_of_a_loaded_struct_binds_the_function_the_member_names() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = scan_own_load_repo(dir.path());
+
+        assert_eq!(
+            definition(&store, "rules/use.bzl", offset(OWN_LOAD, "join", 0)),
+            Some(("lib/paths.bzl".to_string(), offset(PATHS, "_join", 0))),
+            "`paths.join` binds the function the struct member names"
         );
     }
 }
