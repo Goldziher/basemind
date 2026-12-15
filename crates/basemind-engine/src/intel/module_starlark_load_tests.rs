@@ -177,10 +177,7 @@ mod scan {
     const PATHS: &str = "def _join(a, b):\n    return a + b\n\npaths = struct(join = _join, absent = 1)\n";
     const OWN_LOAD: &str = "load(\"@bazel_skylib//lib:paths.bzl\", \"paths\")\n\nx = paths.join(\"a\", \"b\")\n";
 
-    #[test]
-    fn a_repository_binds_loads_of_its_own_name_and_the_members_of_a_loaded_struct() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let root = dir.path();
+    fn scan_own_load_repo(root: &std::path::Path) -> Store {
         for (rel, text) in [
             ("WORKSPACE", "workspace(name = \"bazel_skylib\")\n"),
             ("lib/paths.bzl", PATHS),
@@ -190,12 +187,28 @@ mod scan {
         }
         let mut store = Store::open(root, VIEW_WORKING).expect("open store");
         scan_repo(root, &mut store);
+        store
+    }
+
+    #[test]
+    fn a_repository_binds_loads_of_its_own_name() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = scan_own_load_repo(dir.path());
 
         assert_eq!(
             definition(&store, "rules/use.bzl", offset(OWN_LOAD, "paths", 2)),
             Some(("lib/paths.bzl".to_string(), offset(PATHS, "paths", 0))),
             "the load of the repository's own label binds `paths`"
         );
+    }
+
+    /// Struct members resolve only through the `starlark_syntax` engine; the stack-graph rules bind none.
+    #[cfg(feature = "code-intel-starlark")]
+    #[test]
+    fn a_member_of_a_loaded_struct_binds_the_function_the_member_names() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = scan_own_load_repo(dir.path());
+
         assert_eq!(
             definition(&store, "rules/use.bzl", offset(OWN_LOAD, "join", 0)),
             Some(("lib/paths.bzl".to_string(), offset(PATHS, "_join", 0))),
