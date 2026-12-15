@@ -635,9 +635,11 @@ impl Store {
         let mut index_rebuild_needed = stale_layout;
         // Held until the group index is open: the worker takes the workspace lock back as soon as
         // nothing asks, and the check below would then find it held. ~keep
-        let _worker_yield = matches!(index_access, Some(group::ReadAccess::BriefLock))
-            .then(|| wait_for_embed_worker(&basemind_dir))
-            .flatten();
+        let _worker_yield = if matches!(index_access, Some(group::ReadAccess::BriefLock)) {
+            wait_for_embed_worker(&basemind_dir)
+        } else {
+            None
+        };
         let may_read_group = !writer_lock_is_held(&basemind_dir) || (held_view && group::group_is_held(&identity));
         let index_db = if let Some(access) = index_access.filter(|_| schema_ok && may_read_group) {
             let (db, rebuild) = group::open_index_read_only(&identity, view, &index, access)?;
