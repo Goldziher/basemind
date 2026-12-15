@@ -46,7 +46,7 @@ COMMANDS: dict[str, list[str]] = {
     "java": ["scip-java", "index"],
     "dotnet": ["scip-dotnet", "index"],
     "ruby": ["scip-ruby", "--index-file", INDEX],
-    "dart": ["dart", "pub", "global", "run", "scip_dart", "./"],
+    "dart": ["dart", "pub", "global", "run", "scip_dart", "."],
     "python": ["scip-python", "index", ".", "--project-name", "{project}"],
 }
 

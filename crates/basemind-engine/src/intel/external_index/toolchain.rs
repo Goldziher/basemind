@@ -129,9 +129,9 @@ pub const FAMILIES: &[Family] = &[
         binary: "scip_dart",
         version_args: &["--version"],
         build_inputs: &["pubspec.yaml"],
-        index_command: "dart pub global run scip_dart ./",
+        index_command: "dart pub global run scip_dart .",
         prerequisites: &["dart"],
-        invocation: &["dart", "pub", "global", "run", "scip_dart", "./"],
+        invocation: &["dart", "pub", "global", "run", "scip_dart", "."],
         output: "index.scip",
     },
     Family {
