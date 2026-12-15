@@ -644,7 +644,7 @@ required-features = ["documents"]
 
 [[test]]
 name = "upgrade_from_release"
-required-features = ["documents"]
+required-features = ["documents", "intelligence"]
 
 [[test]]
 name = "otel_export"

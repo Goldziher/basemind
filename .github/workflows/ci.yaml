@@ -221,7 +221,7 @@ jobs:
             ~\AppData\Local\tree-sitter-language-pack
           key: tslp-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
 
-      # ~keep tests/upgrade_from_release.rs is compiled only with `documents` on Unix, which is these
+      # ~keep tests/upgrade_from_release.rs is compiled only with `documents` and `intelligence` on Unix, which is these
       # ~keep two legs on Linux and macOS; the Windows `documents` leg does not collect it.
       # ~keep It upgrades an index built by an older release, so it needs that release's binary; under CI an absent binary fails the test rather than skipping it. 0.28.0
       # ~keep is the newest release that still code-maps prose (the migration path), `latest` the
@@ -1011,7 +1011,7 @@ jobs:
       - name: Upgrade test across the bump
         env:
           BASEMIND_UPGRADE_REQUIRE_CROSS_MINOR: "1"
-        run: cargo test --features "comms documents memory" --test upgrade_from_release -- --test-threads=1
+        run: cargo test --features "comms documents intelligence memory" --test upgrade_from_release -- --test-threads=1
 
   # ~keep `#[ignore]`d tests no other job runs: the daemon stress and takeover watchdog, the NER
   # ~keep scan and the git parity checks against this checkout. The two git-history benches are
