@@ -26,6 +26,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
+use super::doc_record::FileMapDoc;
 use super::doc_sandbox_policy::{Host, SandboxPolicy, SandboxSpec};
 use crate::config::engine::DocSandbox;
 
@@ -202,6 +203,27 @@ impl StagedInput {
     pub(crate) fn path(&self) -> &Path {
         &self.path
     }
+
+    /// Put `source` back where the extractor recorded the staged copy's path (xberg's
+    /// `source_uri` and `final_uri` metadata, a warning naming the file), so a sandboxed extraction
+    /// records what an unsandboxed one does and no scratch path outlives its worker.
+    pub(crate) fn unstage(&self, source: &Path, doc: &mut FileMapDoc) {
+        let staged = self.path.to_string_lossy();
+        let original = source.to_string_lossy();
+        let escaped = |text: &str| serde_json::to_string(text).map(|quoted| quoted[1..quoted.len() - 1].to_owned());
+        let pairs = std::iter::once((staged.to_string(), original.to_string()))
+            .chain(escaped(&staged).ok().zip(escaped(&original).ok()))
+            .collect::<Vec<_>>();
+        let restore = |text: &mut String| {
+            for (from, to) in &pairs {
+                if text.contains(from.as_str()) {
+                    *text = text.replace(from.as_str(), to);
+                }
+            }
+        };
+        doc.metadata.iter_mut().for_each(|(_, value)| restore(value));
+        doc.processing_warnings.iter_mut().for_each(restore);
+    }
 }
 
 impl Drop for StagedInput {
@@ -267,6 +289,56 @@ mod tests {
         assert!(!staged_path.exists(), "the staged copy is removed");
         assert!(!staged_path.parent().expect("dir").exists(), "and so is its directory");
         assert!(source.exists(), "the original is untouched");
+    }
+
+    #[test]
+    fn unstaging_records_the_source_path_where_the_extractor_named_the_staged_copy() {
+        let source_dir = tempfile::tempdir().expect("source dir");
+        let scratch = tempfile::tempdir().expect("scratch");
+        let source = source_dir.path().join("guide.md");
+        std::fs::write(&source, "# Guide\n").expect("write");
+        let staged = stage_input(scratch.path(), &source).expect("stage");
+        let staged_path = staged.path().to_string_lossy().into_owned();
+        let source_path = source.to_string_lossy().into_owned();
+        let additional = |path: &str| {
+            serde_json::json!({"final_uri": path, "source_kind": "uri", "source_uri": path}).to_string()
+        };
+        let mut doc = FileMapDoc {
+            schema_ver: crate::extract::SCHEMA_VER,
+            mime_type: "text/markdown".to_owned(),
+            content: "# Guide\n".to_owned(),
+            metadata: vec![
+                ("title".to_owned(), "Guide".to_owned()),
+                ("additional".to_owned(), additional(&staged_path)),
+            ],
+            detected_languages: Vec::new(),
+            chunks: Vec::new(),
+            embedding_model: String::new(),
+            embedding_dim: 0,
+            keywords: Vec::new(),
+            entities: Vec::new(),
+            summary: None,
+            language_confidences: Vec::new(),
+            config_digest: String::new(),
+            linear_chunked: false,
+            text_fallback: false,
+            embed_failed: false,
+            processing_warnings: vec![format!("markdown: could not read {staged_path}")],
+        };
+
+        staged.unstage(&source, &mut doc);
+
+        assert_eq!(
+            doc.metadata,
+            vec![
+                ("title".to_owned(), "Guide".to_owned()),
+                ("additional".to_owned(), additional(&source_path)),
+            ]
+        );
+        assert_eq!(
+            doc.processing_warnings,
+            vec![format!("markdown: could not read {source_path}")]
+        );
     }
 
     #[test]
