@@ -59,6 +59,7 @@ Read only by a build with the `otel` feature; `basemind manual observability` ha
 | `BASEMIND_AGENT_ID` | derived from the session | CLI, hook | This checkout's agent id for messaging. |
 | `BASEMIND_HOST` | set by the launcher | CLI, launcher, hook | The agent harness, such as `claude` or `codex`, part of the agent identity. |
 | `BASEMIND_RELAY_REQUEST_TIMEOUT_SECS` | `180` | CLI | Deadline for one request through the stdio relay; `0` disables it. |
+| `BASEMIND_SCAN_WAIT_SECS` | `60` | daemon, CLI | Longest a scan waits for the blob sweep or another scan of its workspace before it answers `busy`; `0` answers at once. |
 | `BASEMIND_COMMS_REQUEST_TIMEOUT_SECS` | `10` | CLI | Deadline for one daemon request. |
 | `BASEMIND_COMMS_HANDSHAKE_TIMEOUT_SECS` | `30` | CLI | Deadline for connecting to the daemon and its handshake. |
 | `BASEMIND_COMMS_IDLE_REAP_SECS` | `600` | daemon | Idle time after which a daemon with no connections and no work exits. |

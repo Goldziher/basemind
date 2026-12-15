@@ -1,4 +1,5 @@
 use super::*;
+#[cfg(unix)]
 use crate::intel::external_index::staleness::read_sidecar;
 
 fn entry(path: &str) -> ExternalIndexEntry {
