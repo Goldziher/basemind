@@ -151,7 +151,9 @@ pub use crate::extract::SCHEMA_VER;
 ///   files; a Go method call through a struct-field chain is no longer graded `name_unique` at query time.
 /// - 57: a Starlark call through a receiver (`result.update(d)`) is no longer graded `name_unique` against a lone
 ///   top-level definition of the name at query time.
-pub const RESOLVE_EPOCH: u16 = 57;
+/// - 58: C# and Java files of 40-130 KB that spent the stack-graph step or stitch-phase cap (and C# files whose
+///   neutralised retry did, which were reported as syntax errors) build under per-language caps, so they gain facts.
+pub const RESOLVE_EPOCH: u16 = 58;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
