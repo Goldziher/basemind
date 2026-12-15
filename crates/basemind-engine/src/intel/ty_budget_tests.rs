@@ -56,7 +56,11 @@ fn rss_bytes() -> u64 {
         .args(["-o", "rss=", "-p", &std::process::id().to_string()])
         .output()
         .expect("ps runs");
-    String::from_utf8_lossy(&output.stdout).trim().parse::<u64>().expect("ps prints the RSS in KiB") * 1024
+    String::from_utf8_lossy(&output.stdout)
+        .trim()
+        .parse::<u64>()
+        .expect("ps prints the RSS in KiB")
+        * 1024
 }
 
 #[test]
@@ -102,15 +106,28 @@ fn ty_budget_worker_retention_stays_under_the_cap() {
 fn ty_budget_results_do_not_depend_on_the_files_resolved_before() {
     let root = corpus().expect("set BASEMIND_TY_BUDGET_CORPUS to a directory of Python files");
     let files = python_files(&root);
-    let sources: Vec<Vec<u8>> = files.iter().take(40).filter_map(|path| std::fs::read(path).ok()).collect();
+    let sources: Vec<Vec<u8>> = files
+        .iter()
+        .take(40)
+        .filter_map(|path| std::fs::read(path).ok())
+        .collect();
     let fresh: Vec<_> = sources
         .iter()
         .cloned()
-        .map(|source| std::thread::spawn(move || TyNameEngine.resolve_names(&source)).join().expect("worker"))
+        .map(|source| {
+            std::thread::spawn(move || TyNameEngine.resolve_names(&source))
+                .join()
+                .expect("worker")
+        })
         .collect();
-    let reused = std::thread::spawn(move || sources.iter().map(|source| TyNameEngine.resolve_names(source)).collect::<Vec<_>>())
-        .join()
-        .expect("worker");
+    let reused = std::thread::spawn(move || {
+        sources
+            .iter()
+            .map(|source| TyNameEngine.resolve_names(source))
+            .collect::<Vec<_>>()
+    })
+    .join()
+    .expect("worker");
     assert_eq!(fresh, reused, "a reused database must answer exactly as a fresh one");
 }
 
@@ -136,9 +153,16 @@ fn ty_budget_many_workers_share_a_bounded_number_of_databases() {
             })
         })
         .collect();
-    let peak_live = handles.into_iter().map(|handle| handle.join().expect("worker")).max().unwrap_or(0);
+    let peak_live = handles
+        .into_iter()
+        .map(|handle| handle.join().expect("worker"))
+        .max()
+        .unwrap_or(0);
     let growth = rss_bytes().saturating_sub(before);
-    eprintln!("ty budget: {CONTENDING_WORKERS} workers, {peak_live} databases, RSS growth {} MiB", growth / (1024 * 1024));
+    eprintln!(
+        "ty budget: {CONTENDING_WORKERS} workers, {peak_live} databases, RSS growth {} MiB",
+        growth / (1024 * 1024)
+    );
     assert!(
         peak_live <= MAX_DATABASES,
         "{CONTENDING_WORKERS} workers kept {peak_live} ty databases alive, over the cap of {MAX_DATABASES}"

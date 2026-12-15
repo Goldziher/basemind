@@ -24,7 +24,11 @@ pub(crate) fn effective(requested: PythonResolver) -> PythonResolver {
         PythonResolver::Hybrid | PythonResolver::Ty => cfg!(feature = "code-intel-ty"),
         PythonResolver::Ruff => cfg!(feature = "code-intel-python"),
     };
-    if available { requested } else { PythonResolver::Stackgraph }
+    if available {
+        requested
+    } else {
+        PythonResolver::Stackgraph
+    }
 }
 
 /// Set the process-wide mode from the configured one and return what was stored.

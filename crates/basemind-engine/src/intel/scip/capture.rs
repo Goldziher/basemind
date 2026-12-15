@@ -50,7 +50,10 @@ pub fn capture(program: &str, args: &[String], timeout: Duration, max_bytes: u64
         if let Some(mut stdout) = stdout {
             // One byte over the cap tells a capped read from one that ended exactly on it. The rest is
             // drained so a chatty helper is never blocked on a full pipe.
-            let _ = stdout.by_ref().take(max_bytes.saturating_add(1)).read_to_end(&mut bytes);
+            let _ = stdout
+                .by_ref()
+                .take(max_bytes.saturating_add(1))
+                .read_to_end(&mut bytes);
             let _ = std::io::copy(&mut stdout, &mut std::io::sink());
         }
         bytes

@@ -11,13 +11,13 @@ mod csharp_parity_tests;
 #[cfg(all(feature = "documents", feature = "intelligence"))]
 pub mod doc;
 pub(crate) mod doc_component;
-pub(crate) mod doc_ner;
 #[cfg(all(feature = "documents", feature = "intelligence"))]
 pub mod doc_cost;
 #[cfg(all(feature = "documents", feature = "intelligence"))]
 pub mod doc_fallback;
 #[cfg(all(feature = "documents", feature = "intelligence"))]
 pub mod doc_guard;
+pub(crate) mod doc_ner;
 #[cfg(all(feature = "documents", feature = "intelligence"))]
 pub mod doc_pool;
 pub mod doc_record;

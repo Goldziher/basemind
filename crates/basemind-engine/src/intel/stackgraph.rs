@@ -315,7 +315,10 @@ pub fn resolve_stackgraph_diagnosed(lang: LangId, source: &[u8]) -> Result<FileR
         return Err(StackgraphFailure {
             reason: DegradedReason::NodeCap,
             cause: FailureCause::TooLarge,
-            detail: format!("source of {} bytes is too large or minified for the engine", source.len()),
+            detail: format!(
+                "source of {} bytes is too large or minified for the engine",
+                source.len()
+            ),
         });
     }
     let engine = engine(lang).ok_or_else(|| StackgraphFailure {

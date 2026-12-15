@@ -115,7 +115,9 @@ impl Scope<'_, '_> {
                 .resolve(&identifier.span().start)
                 .map(|fqn| lossy(trim_root(fqn))),
             Expression::Instantiation(instantiation) => match instantiation.class.unparenthesized() {
-                Expression::Identifier(_) | Expression::Self_(_) | Expression::Static(_) => self.class_of(instantiation.class),
+                Expression::Identifier(_) | Expression::Self_(_) | Expression::Static(_) => {
+                    self.class_of(instantiation.class)
+                }
                 _ => None,
             },
             _ => None,

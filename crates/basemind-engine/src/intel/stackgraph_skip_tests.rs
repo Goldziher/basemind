@@ -166,7 +166,10 @@ fn a_spent_budget_is_classified_by_the_cap_that_tripped() {
     let expired = Deadline::start(std::time::Duration::ZERO);
     std::thread::sleep(std::time::Duration::from_millis(2));
     let timed_out = expired.failure(String::new());
-    assert_eq!((timed_out.reason, timed_out.cause), (DegradedReason::Timeout, FailureCause::Deadline));
+    assert_eq!(
+        (timed_out.reason, timed_out.cause),
+        (DegradedReason::Timeout, FailureCause::Deadline)
+    );
 }
 
 #[test]
@@ -187,7 +190,11 @@ fn diagnosed_failures_carry_the_detail_behind_the_reason() {
     let non_utf8 = resolve_stackgraph_diagnosed("python", &[0xff, 0xfe, 0x00]).unwrap_err();
     assert_eq!(non_utf8.reason, DegradedReason::NonUtf8);
     assert_eq!(non_utf8.cause, FailureCause::NonUtf8);
-    assert!(non_utf8.detail.starts_with("source is not UTF-8"), "{}", non_utf8.detail);
+    assert!(
+        non_utf8.detail.starts_with("source is not UTF-8"),
+        "{}",
+        non_utf8.detail
+    );
 
     let large = many_short_lines(MAX_STACKGRAPH_BYTES + 6);
     let capped = resolve_stackgraph_diagnosed("python", large.as_bytes()).unwrap_err();

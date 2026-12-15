@@ -26,7 +26,10 @@ const LOG_SUFFIX: &str = ".basemind.log";
 pub enum Plan {
     Run(Planned),
     /// The entry cannot be run, with the reason and what to do about it.
-    Skip { rel: String, reason: String },
+    Skip {
+        rel: String,
+        reason: String,
+    },
 }
 
 /// One command to run.

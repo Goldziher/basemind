@@ -18,7 +18,12 @@ default = []
 # ~keep collection features. Off by default: a workspace build that enabled it would unify
 # ~keep `documents` and `code-search` into every other member's test build, and the core's slim leg
 # ~keep would stop being slim. The binary and its store tests turn it on.
-vector = ["dep:basemind-engine", "basemind-engine/code-search", "basemind-engine/documents", "basemind-engine/intelligence"]
+vector = [
+  "dep:basemind-engine",
+  "basemind-engine/code-search",
+  "basemind-engine/documents",
+  "basemind-engine/intelligence",
+]
 
 [dependencies]
 basemind-component-protocol = { path = "../basemind-component-protocol" }

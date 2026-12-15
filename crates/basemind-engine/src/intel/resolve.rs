@@ -16,6 +16,7 @@
 
 use std::path::Path;
 
+use crate::config::ProtoResolver;
 #[cfg(any(
     feature = "code-intel-js",
     feature = "code-intel-stack",
@@ -23,7 +24,6 @@ use std::path::Path;
     feature = "code-intel-solidity"
 ))]
 use crate::intel::model::DegradedReason;
-use crate::config::ProtoResolver;
 use crate::intel::model::{FileResolvedRefs, ResolveEngine, ResolvedEdge};
 use crate::lang::LangId;
 

@@ -131,7 +131,11 @@ pub fn coverage(root: &Path, config: &ExternalIndexesConfig, index_db: Option<&I
 /// The key a record's `fingerprint` is compared on: the index file's identity and the languages the
 /// entry limits it to, since a change to either changes the edges an ingest stages.
 pub fn fingerprint_key(file_identity: &str, index: &ResolvedIndex) -> String {
-    format!("{file_identity}|{}|{}", index.format.as_str(), index.languages.join(","))
+    format!(
+        "{file_identity}|{}|{}",
+        index.format.as_str(),
+        index.languages.join(",")
+    )
 }
 
 #[cfg(test)]

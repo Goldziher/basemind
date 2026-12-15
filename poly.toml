@@ -84,7 +84,6 @@ ignore = ["no-console", "require-await", "unicorn/prefer-import-meta-properties"
 [lint.typescript.oxc]
 ignore = ["require-await", "unicorn/prefer-import-meta-properties"]
 
-
 [lint.uncomment]
 enabled = true
 remove_todos = false
@@ -210,6 +209,10 @@ extend_exclude = ["tests/fixtures/**"]
 # every file that carries it, so exactly this pair is exempt; a third 0000 file is still reported.
 "docs/adr/0000-record-architecture-decisions.md" = ["MADR43"]
 "docs/adr/0000-template.md" = ["MADR43"]
+# Spike notes are named after their issue number, not ADRs. adrlint applies its record rules to every
+# numbered markdown file, inside the ADR directory or not, so the two record-shape rules that fire on
+# them (YAML front matter with a `status`, a Context and Problem Statement section) are off here.
+"docs/spikes/*.md" = ["ADR53", "MADR01b"]
 
 [hooks]
 stages = ["pre-commit"]

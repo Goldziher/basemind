@@ -28,24 +28,24 @@ run_test() {
 }
 
 case "$mode" in
-  gate)
-    [[ $# -ge 2 ]] || usage
-    apps=""
-    for app in "$@"; do
-      [[ -d "$app" ]] || {
-        echo "ruby_gate: $app is not a directory" >&2
-        exit 2
-      }
-      apps="${apps:+$apps:}$(cd "$app" && pwd)"
-    done
-    BASEMIND_RUBY_GATE_APPS="$apps" \
-      BASEMIND_RUBY_GATE_REPORT="${BASEMIND_RUBY_GATE_REPORT:-/tmp/ruby_gate_report.tsv}" \
-      run_test intel::ruby_prism::gate::the_prism_engine_is_at_most_one_wrong_in_forty_sampled_edges_per_app
-    ;;
-  budget)
-    [[ $# -eq 0 ]] || usage
-    run_test intel::ruby_prism::budget::the_prism_pass_over_a_large_synthetic_tree_stays_in_its_time_budget
-    run_test intel::ruby_prism::budget::the_prism_pass_over_a_large_synthetic_tree_stays_in_its_memory_budget
-    ;;
-  *) usage ;;
+gate)
+  [[ $# -ge 2 ]] || usage
+  apps=""
+  for app in "$@"; do
+    [[ -d "$app" ]] || {
+      echo "ruby_gate: $app is not a directory" >&2
+      exit 2
+    }
+    apps="${apps:+$apps:}$(cd "$app" && pwd)"
+  done
+  BASEMIND_RUBY_GATE_APPS="$apps" \
+    BASEMIND_RUBY_GATE_REPORT="${BASEMIND_RUBY_GATE_REPORT:-/tmp/ruby_gate_report.tsv}" \
+    run_test intel::ruby_prism::gate::the_prism_engine_is_at_most_one_wrong_in_forty_sampled_edges_per_app
+  ;;
+budget)
+  [[ $# -eq 0 ]] || usage
+  run_test intel::ruby_prism::budget::the_prism_pass_over_a_large_synthetic_tree_stays_in_its_time_budget
+  run_test intel::ruby_prism::budget::the_prism_pass_over_a_large_synthetic_tree_stays_in_its_memory_budget
+  ;;
+*) usage ;;
 esac

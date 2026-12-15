@@ -89,7 +89,11 @@ fn named_paths_on_a_healthy_index_scan_only_those_paths_and_report_no_escalation
 
     assert!(!cancelled);
     assert_eq!(stats.escalated_to_full, None);
-    assert!(stats.scanned <= 1, "only the named path was looked at: {}", stats.scanned);
+    assert!(
+        stats.scanned <= 1,
+        "only the named path was looked at: {}",
+        stats.scanned
+    );
 }
 
 /// Blobs owed a verification (a scan that never finished, or one its client's timeout cancelled)
@@ -120,7 +124,11 @@ fn named_paths_over_unverified_blobs_scan_only_those_paths_and_keep_the_request(
 
     assert!(!cancelled);
     assert_eq!(stats.escalated_to_full, None, "the named path was not widened");
-    assert!(stats.scanned <= 1, "only the named path was looked at: {}", stats.scanned);
+    assert!(
+        stats.scanned <= 1,
+        "only the named path was looked at: {}",
+        stats.scanned
+    );
     assert!(
         crate::scan_evidence::blobs_need_verifying(&basemind_dir),
         "a scan of named paths does not withdraw a request only a whole-tree pass answers"

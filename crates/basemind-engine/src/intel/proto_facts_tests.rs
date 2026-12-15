@@ -180,11 +180,7 @@ mod options {
             (ABSOLUTE, "abs_tag", "(.opts.abs_tag)", "abs_tag = 50005"),
         ];
         for (text, name, use_anchor, def_anchor) in cases {
-            assert_eq!(
-                edges(text),
-                [option_edge(text, name, use_anchor, def_anchor)],
-                "{name}"
-            );
+            assert_eq!(edges(text), [option_edge(text, name, use_anchor, def_anchor)], "{name}");
         }
     }
 
@@ -193,7 +189,12 @@ mod options {
         assert_eq!(
             edges(SERVICE_RPC),
             [
-                option_edge(SERVICE_RPC, "service_tag", "(service_tag) = \"s\"", "service_tag = 50006"),
+                option_edge(
+                    SERVICE_RPC,
+                    "service_tag",
+                    "(service_tag) = \"s\"",
+                    "service_tag = 50006"
+                ),
                 option_edge(SERVICE_RPC, "rpc_tag", "(rpc_tag) = \"r\"", "rpc_tag = 50007"),
             ]
         );

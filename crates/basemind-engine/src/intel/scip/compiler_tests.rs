@@ -151,6 +151,11 @@ fn a_file_outside_the_index_languages_keeps_its_edges() {
         committed: true,
         ..StageOutcome::default()
     };
-    stage(&inputs, &mut outcome, &Conversion::default(), &BTreeSet::from(["haskell"]));
+    stage(
+        &inputs,
+        &mut outcome,
+        &Conversion::default(),
+        &BTreeSet::from(["haskell"]),
+    );
     assert_eq!(definition_of(&fixture, "b.go", 26), Some(("a.go".to_string(), 16)));
 }

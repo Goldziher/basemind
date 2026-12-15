@@ -153,11 +153,7 @@ const RUBY_SOURCE: &str = "class Foo\n  def initialize; end\nend\nFoo.new\n";
 const RUBY_INIT: &str = "scip-ruby gem p 1 Foo#initialize().";
 
 fn use_of_new(symbol: &str, language: &str) -> bool {
-    let doc = Doc::new(
-        "a.rb",
-        vec![def(1, 6, 16, symbol), reference(3, 4, 7, symbol)],
-    )
-    .with_language(language);
+    let doc = Doc::new("a.rb", vec![def(1, 6, 16, symbol), reference(3, 4, 7, symbol)]).with_language(language);
     let encoded = doc.encode();
     let document = parse_document(&encoded).expect("decode");
     let lines = LineIndex::new(RUBY_SOURCE.as_bytes()).expect("lines");

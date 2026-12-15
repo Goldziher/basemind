@@ -181,9 +181,12 @@ fn docs_of(case: &Case) -> Vec<Doc> {
         Doc::new(case.def_path, vec![def(def_line, def_start, def_end, case.symbol)])
             .with_language(case.language)
             .with_text(case.def_source),
-        Doc::new(case.use_path, vec![reference(use_line, use_start, use_end, case.symbol)])
-            .with_language(case.language)
-            .with_text(case.use_source),
+        Doc::new(
+            case.use_path,
+            vec![reference(use_line, use_start, use_end, case.symbol)],
+        )
+        .with_language(case.language)
+        .with_text(case.use_source),
     ]
 }
 
@@ -203,9 +206,17 @@ fn each_family_binds_a_cross_file_use_to_its_definition_span() {
             def_end: byte_offset(case.def_source, case.def_span.0, case.def_span.2),
             role: EdgeRole::Read,
         };
-        let uses = &emitted.iter().find(|(path, _)| path == case.use_path).expect("use document").1;
+        let uses = &emitted
+            .iter()
+            .find(|(path, _)| path == case.use_path)
+            .expect("use document")
+            .1;
         assert_eq!(uses, &[expected], "{}", case.tool);
-        let defs = &emitted.iter().find(|(path, _)| path == case.def_path).expect("def document").1;
+        let defs = &emitted
+            .iter()
+            .find(|(path, _)| path == case.def_path)
+            .expect("def document")
+            .1;
         assert!(defs.is_empty(), "{}", case.tool);
     }
 }

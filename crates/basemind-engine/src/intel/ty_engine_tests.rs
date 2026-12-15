@@ -19,7 +19,9 @@ pub(super) fn locate(source: &str, context: &str, token: &str, nth: usize) -> (u
 }
 
 fn names(source: &str) -> Vec<ResolvedEdge> {
-    TyNameEngine.resolve_names(source.as_bytes()).expect("ty resolves the file")
+    TyNameEngine
+        .resolve_names(source.as_bytes())
+        .expect("ty resolves the file")
 }
 
 fn pairs(edges: &[ResolvedEdge]) -> Vec<((u32, u32), (u32, u32))> {
@@ -53,7 +55,10 @@ fn an_augmented_assignment_target_resolves_to_the_earlier_binding() {
 
 #[test]
 fn a_definition_outside_the_file_yields_no_edge() {
-    assert!(names("print(len('x'))\n").is_empty(), "builtins live in typeshed, not in the file");
+    assert!(
+        names("print(len('x'))\n").is_empty(),
+        "builtins live in typeshed, not in the file"
+    );
 }
 
 #[test]
@@ -82,7 +87,11 @@ fn every_import_binding_matches_the_import_edge_local_start() {
         crate::testing::unavailable("BASEMIND_TEST_ALLOW_NO_GRAMMAR", "the python grammar is unavailable");
         return;
     }
-    let starts: Vec<u32> = facts.imports.iter().map(|import: &ImportEdge| import.local_start).collect();
+    let starts: Vec<u32> = facts
+        .imports
+        .iter()
+        .map(|import: &ImportEdge| import.local_start)
+        .collect();
     for edge in names(source) {
         assert!(
             starts.contains(&edge.def_start),
@@ -132,7 +141,10 @@ fn trimming_drops_the_retained_estimate() {
         assert!(TyNameEngine.retained_bytes() > 0);
         TyNameEngine.trim();
         assert_eq!(TyNameEngine.retained_bytes(), 0);
-        assert!(names("a = 1\nb = a\n").len() == 1, "a trimmed worker rebuilds its database");
+        assert!(
+            names("a = 1\nb = a\n").len() == 1,
+            "a trimmed worker rebuilds its database"
+        );
     })
     .join()
     .expect("worker");
@@ -146,7 +158,10 @@ fn non_utf8_source_degrades_as_non_utf8() {
 #[test]
 fn an_oversized_file_degrades_as_a_node_cap() {
     let source = "x = 1\n".repeat(crate::intel::stackgraph::MAX_STACKGRAPH_BYTES / 6 + 1);
-    assert_eq!(TyNameEngine.resolve_names(source.as_bytes()), Err(DegradedReason::NodeCap));
+    assert_eq!(
+        TyNameEngine.resolve_names(source.as_bytes()),
+        Err(DegradedReason::NodeCap)
+    );
 }
 
 #[test]

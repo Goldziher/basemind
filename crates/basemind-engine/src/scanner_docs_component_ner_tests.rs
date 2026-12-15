@@ -5,9 +5,7 @@
 use std::sync::Arc;
 
 use crate::config::{NerBackend, NerConfig};
-use crate::extract::doc_seam::{
-    DocumentChunk, DocumentExtractor, DocumentInput, DocumentOutcome, ExtractedDocument,
-};
+use crate::extract::doc_seam::{DocumentChunk, DocumentExtractor, DocumentInput, DocumentOutcome, ExtractedDocument};
 use crate::ner_seam::{NerEntity, NerExtractor};
 use crate::scan_retrieval::Retrieval;
 use crate::scanner::EmbedMode;
@@ -97,9 +95,7 @@ fn a_scan_stores_the_entities_the_ner_seam_answers() {
     .expect("scan");
     let entry = store.lookup_doc("note.txt").expect("note indexed");
     let doc = store
-        .read_doc_blob_by_hex::<crate::extract::doc_record::FileMapDoc>(&entry.hash_hex, |doc| {
-            doc.schema_ver
-        })
+        .read_doc_blob_by_hex::<crate::extract::doc_record::FileMapDoc>(&entry.hash_hex, |doc| doc.schema_ver)
         .expect("read blob")
         .expect("blob written");
     assert_eq!(doc.entities.len(), 1, "{:?}", doc.entities);

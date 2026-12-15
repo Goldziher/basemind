@@ -52,7 +52,11 @@ pub(crate) fn engine_stamp(stack_stamp: u32, resolver: LuaResolver) -> u32 {
 
 /// The resolve cache stamp of the Lua engine in use, on top of `stack_stamp`.
 pub(crate) fn stamp(stack_stamp: u32) -> u32 {
-    let resolver = if enabled() { LuaResolver::Emmylua } else { LuaResolver::Locals };
+    let resolver = if enabled() {
+        LuaResolver::Emmylua
+    } else {
+        LuaResolver::Locals
+    };
     engine_stamp(stack_stamp, resolver)
 }
 

@@ -234,7 +234,9 @@ impl<'a> Resolution<'a> {
                         name_start: declaration.start,
                     });
                     if declaration.kind == ruby_prism_walk::DeclKind::Namespace {
-                        self.out.imports.push(import_of(declaration.start, &declaration.fqn, &declaration.fqn));
+                        self.out
+                            .imports
+                            .push(import_of(declaration.start, &declaration.fqn, &declaration.fqn));
                     }
                 }
             }
@@ -306,7 +308,11 @@ impl<'a> Resolution<'a> {
             .find(|cref| self.declared.contains_key(join(&[cref.as_str(), first]).as_str()))
             .cloned();
         let pick = lexical.or_else(|| {
-            if ancestors { self.ancestor_of(frame, first) } else { None }
+            if ancestors {
+                self.ancestor_of(frame, first)
+            } else {
+                None
+            }
         });
         match pick {
             Some(cref) => {

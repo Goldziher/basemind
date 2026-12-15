@@ -39,6 +39,11 @@ categories = ["development-tools"]
 [package.metadata.docs.rs]
 cargo-args = ["--config", 'env.TSLP_OFFLINE="1"']
 
+# salsa-macros and salsa-macro-rules are declared only to pin them to salsa's exact version (see the
+# salsa note under [dependencies]); no code names them, so cargo-machete reports them as unused.
+[package.metadata.cargo-machete]
+ignored = ["salsa-macro-rules", "salsa-macros"]
+
 [lib]
 name = "basemind_engine"
 path = "src/lib.rs"

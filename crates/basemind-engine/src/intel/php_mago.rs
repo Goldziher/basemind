@@ -161,8 +161,11 @@ fn bind_members(
     members: &php_mago_members::Members,
     declared: &AHashMap<&[u8], &Declaration>,
 ) {
-    let local: AHashMap<String, &php_mago_members::Site> =
-        members.methods.iter().map(|method| (method.key(), &method.site)).collect();
+    let local: AHashMap<String, &php_mago_members::Site> = members
+        .methods
+        .iter()
+        .map(|method| (method.key(), &method.site))
+        .collect();
     out.exports.extend(members.methods.iter().map(|method| ExportEdge {
         name: method.key(),
         name_start: method.site.start,

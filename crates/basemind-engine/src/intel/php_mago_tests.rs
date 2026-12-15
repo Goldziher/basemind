@@ -146,7 +146,13 @@ fn member_imports(refs: &FileResolvedRefs) -> Vec<(&str, Option<&str>, u32)> {
     refs.imports
         .iter()
         .filter(|import| import.imported.as_deref().is_some_and(|name| name.contains("::")))
-        .map(|import| (import.specifier.as_str(), import.imported.as_deref(), import.local_start))
+        .map(|import| {
+            (
+                import.specifier.as_str(),
+                import.imported.as_deref(),
+                import.local_start,
+            )
+        })
         .collect()
 }
 
@@ -160,7 +166,8 @@ fn the_names_tier_exports_no_methods_and_binds_no_calls() {
 
 #[test]
 fn a_method_is_an_export_keyed_by_class_and_name() {
-    let source = "<?php\nnamespace App;\nclass A { function run() {} static function make() {} }\ntrait T { function t() {} }\n";
+    let source =
+        "<?php\nnamespace App;\nclass A { function run() {} static function make() {} }\ntrait T { function t() {} }\n";
     let refs = resolve_typed(source);
     let exports: Vec<(&str, u32)> = refs.exports.iter().map(|e| (e.name.as_str(), e.name_start)).collect();
     assert_eq!(

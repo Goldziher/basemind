@@ -56,10 +56,7 @@ fn a_global_declaration_binds_assignments_and_reads_to_the_module_name() {
     let src = "counter = 0\ndef bump():\n    global counter\n    counter += 1\n    return counter\n";
     assert_eq!(
         edges(src),
-        [
-            (at(src, "counter += 1", 0), 0),
-            (at(src, "return counter", 0) + 7, 0),
-        ]
+        [(at(src, "counter += 1", 0), 0), (at(src, "return counter", 0) + 7, 0),]
     );
 }
 
@@ -106,7 +103,10 @@ fn a_walrus_in_a_comprehension_binds_in_the_enclosing_scope() {
 
 #[test]
 fn a_deleted_name_resolves_to_nothing_but_a_live_one_resolves_to_its_import() {
-    assert_eq!(edges("import os\nos.path\n"), [(at("import os\nos.path\n", "os.path", 0), 7)]);
+    assert_eq!(
+        edges("import os\nos.path\n"),
+        [(at("import os\nos.path\n", "os.path", 0), 7)]
+    );
     assert!(edges("import os\ndel os\nos.path\n").is_empty());
 }
 
@@ -176,7 +176,10 @@ fn dunder_all_and_explicit_aliases_name_the_reexports() {
         analysis
             .reexports
             .iter()
-            .map(|reexport| (reexport.specifier_start, reexport.named.clone().map(|named| named.exported)))
+            .map(|reexport| (
+                reexport.specifier_start,
+                reexport.named.clone().map(|named| named.exported)
+            ))
             .collect::<Vec<_>>(),
         [
             (at(src, ".impl", 0), Some("helper".to_string())),
@@ -191,7 +194,10 @@ fn every_form_of_dunder_all_lists_its_names() {
         ("from m import a, b\n__all__ = [\"a\"]\n", &["a"]),
         ("from m import a, b\n__all__ = (\"a\", \"b\")\n", &["a", "b"]),
         ("from m import a, b\n__all__ = [\"a\"] + [\"b\"]\n", &["a", "b"]),
-        ("from m import a, b\n__all__ = [\"a\"]\n__all__ += [\"b\"]\n", &["a", "b"]),
+        (
+            "from m import a, b\n__all__ = [\"a\"]\n__all__ += [\"b\"]\n",
+            &["a", "b"],
+        ),
         ("from m import a, b\n__all__: list[str] = [\"b\"]\n", &["b"]),
         ("from m import a\ndef f():\n    __all__ = [\"a\"]\n", &[]),
         ("from m import a\n__all__ = [1]\n", &[]),
@@ -229,7 +235,10 @@ fn guarded_import_alternatives_are_each_a_named_reexport() {
 fn a_later_dunder_all_assignment_replaces_the_names_and_a_conditional_one_adds_to_them() {
     let cases: &[(&str, &[&str])] = &[
         ("from m import a, b\n__all__ = [\"a\"]\n__all__ = [\"b\"]\n", &["b"]),
-        ("from m import a, b\n__all__ = [\"a\"]\n__all__: list[str]\n__all__ += [\"b\"]\n", &["a", "b"]),
+        (
+            "from m import a, b\n__all__ = [\"a\"]\n__all__: list[str]\n__all__ += [\"b\"]\n",
+            &["a", "b"],
+        ),
         (
             "from m import a, b\nif X:\n    __all__ = [\"a\"]\nelse:\n    __all__ = [\"b\"]\n",
             &["a", "b"],
@@ -245,7 +254,11 @@ fn a_later_dunder_all_assignment_replaces_the_names_and_a_conditional_one_adds_t
 #[test]
 fn a_named_reexport_is_anchored_at_the_module_of_an_absolute_import_and_the_dot_of_a_relative_one() {
     let src = "from m import a as a\nx = 1.5\nfrom .impl import b as b\n";
-    let starts: Vec<u32> = analysis(src, false).reexports.iter().map(|r| r.specifier_start).collect();
+    let starts: Vec<u32> = analysis(src, false)
+        .reexports
+        .iter()
+        .map(|r| r.specifier_start)
+        .collect();
     assert_eq!(starts, [at(src, "m import", 0), at(src, ".impl", 0)]);
 }
 
@@ -271,7 +284,11 @@ fn an_augmented_assignment_reads_its_target_before_its_value_rebinds_it() {
 fn a_generic_type_alias_value_sees_its_own_type_parameters_and_the_alias_is_exported() {
     let src = "T = int\ntype Alias[T] = list[T]\n";
     assert_eq!(edges(src), [(at(src, "T]", 1), at(src, "T]", 0))]);
-    let exported: Vec<String> = analysis(src, false).exports.into_iter().map(|export| export.name).collect();
+    let exported: Vec<String> = analysis(src, false)
+        .exports
+        .into_iter()
+        .map(|export| export.name)
+        .collect();
     assert_eq!(exported, ["T", "Alias"]);
 }
 

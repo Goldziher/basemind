@@ -261,7 +261,11 @@ fn a_forced_named_pass_re_resolves_an_unchanged_file() {
     // Blobs are content-addressed in one cache shared by every test of the process: the shared
     // over-cap body would let a concurrent test write the very blob this one proves absent. A
     // comment only this test carries gives the file a hash no other test produces.
-    let body = format!("# {}\n{}", "a_forced_named_pass_re_resolves_an_unchanged_file", over_cap_python());
+    let body = format!(
+        "# {}\n{}",
+        "a_forced_named_pass_re_resolves_an_unchanged_file",
+        over_cap_python()
+    );
     std::fs::write(dir.path().join("big.py"), body).expect("big.py");
     let config = crate::config::Config::with_defaults();
     let mut store = crate::store::Store::open(dir.path(), crate::store::VIEW_WORKING).expect("store");

@@ -169,7 +169,9 @@ pub fn match_entry_path(root: &Path, pattern: &str) -> Option<FoundFile> {
 /// by the toolchain, not by basemind.
 pub fn match_store_dir(root: &Path, pattern: &str) -> Option<FoundFile> {
     let found = |path: PathBuf| {
-        let meta = std::fs::symlink_metadata(&path).ok().filter(std::fs::Metadata::is_dir)?;
+        let meta = std::fs::symlink_metadata(&path)
+            .ok()
+            .filter(std::fs::Metadata::is_dir)?;
         Some(FoundFile {
             path,
             size_bytes: 0,

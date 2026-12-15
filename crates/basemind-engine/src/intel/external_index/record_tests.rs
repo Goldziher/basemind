@@ -51,7 +51,10 @@ fn the_fingerprint_key_changes_with_the_file_identity_and_the_languages() {
 
 #[test]
 fn coverage_carries_the_counts_of_the_last_ingest() {
-    let row = ExternalIndexCoverage::of(&index(&[], IndexStatus::Usable), Some(&record(IngestState::Ingested, None)));
+    let row = ExternalIndexCoverage::of(
+        &index(&[], IndexStatus::Usable),
+        Some(&record(IngestState::Ingested, None)),
+    );
     assert_eq!(row.path, "index.scip");
     assert_eq!(row.format, "scip");
     assert_eq!(row.state, Some(IngestState::Ingested));
@@ -112,7 +115,16 @@ fn an_enabled_index_that_was_never_ingested_reports_a_row_without_a_state() {
     };
     let rows = coverage(dir.path(), &config, None);
     assert_eq!(rows.len(), 2);
-    assert_eq!((rows[0].path.as_str(), rows[0].state, rows[0].note.clone()), ("index.scip", None, None));
+    assert_eq!(
+        (rows[0].path.as_str(), rows[0].state, rows[0].note.clone()),
+        ("index.scip", None, None)
+    );
     assert_eq!(rows[1].path, "gone.scip");
-    assert!(rows[1].note.as_deref().expect("a missing index says so").contains("does not exist"));
+    assert!(
+        rows[1]
+            .note
+            .as_deref()
+            .expect("a missing index says so")
+            .contains("does not exist")
+    );
 }

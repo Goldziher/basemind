@@ -76,10 +76,16 @@ fn a_scan_gives_up_on_a_running_sweep_at_its_bound() {
     let started = Instant::now();
     let outcome = gate.scanning_within(Duration::from_millis(40), || false);
     assert_eq!(outcome.err(), Some(WaitEnd::TimedOut));
-    assert!(started.elapsed() >= Duration::from_millis(40), "it waited out the bound");
+    assert!(
+        started.elapsed() >= Duration::from_millis(40),
+        "it waited out the bound"
+    );
 
     drop(sweeping);
-    assert!(gate.scanning_within(Duration::ZERO, || false).is_ok(), "the sweep is over");
+    assert!(
+        gate.scanning_within(Duration::ZERO, || false).is_ok(),
+        "the sweep is over"
+    );
 }
 
 #[test]

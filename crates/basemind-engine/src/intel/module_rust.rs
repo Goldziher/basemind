@@ -182,7 +182,9 @@ impl Lookup for Chain<'_, '_> {
         let Some(l1) = self.store.read_l1_by_hex(&hash_hex).ok().flatten() else {
             return Vec::new();
         };
-        let resolved = self.modules.resolve(self.probe, path, &hash_hex, &l1.symbols, &l1.imports);
+        let resolved = self
+            .modules
+            .resolve(self.probe, path, &hash_hex, &l1.symbols, &l1.imports);
         reached
             .into_iter()
             .flat_map(|(import, forwarded)| {

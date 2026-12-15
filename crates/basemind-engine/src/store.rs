@@ -18,8 +18,8 @@ mod file_map;
 #[path = "store_file_map_log.rs"]
 mod file_map_log;
 mod seams;
-pub use durability::{FullScanReason, RESCAN_OWED};
 pub(crate) use durability::open_index_for_writer;
+pub use durability::{FullScanReason, RESCAN_OWED};
 #[cfg(test)]
 pub(crate) use file_map_log::LOG_FILE as FILE_MAP_LOG;
 pub(crate) use file_map_log::ViewStamp;
