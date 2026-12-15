@@ -1945,6 +1945,7 @@ async fn summarizes_via_extractive_default() {
 /// a failure, not a pass. Where no model can be loaded (an offline machine), setting
 /// `BASEMIND_TEST_ALLOW_NO_EMBEDDER` turns it into a reported skip.
 #[cfg(feature = "documents")]
+#[cfg(feature = "intelligence")]
 fn skip_without_embedder(what: &str) {
     assert!(
         std::env::var_os("BASEMIND_TEST_ALLOW_NO_EMBEDDER").is_some(),
@@ -1959,7 +1960,7 @@ fn skip_without_embedder(what: &str) {
 /// the others, every hit carries a citation, and a filter no document passes is an empty answer,
 /// not a cut.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[cfg(feature = "documents")]
+#[cfg(all(feature = "documents", feature = "intelligence"))]
 async fn docs_search_filters_before_ranking_and_cites_its_hits() {
     let dir = build_repo();
     let root = dir.path();

@@ -326,7 +326,7 @@ pub struct Retrieval {
     /// it in a build with `code-search`, so a documents-only build keeps the local lane (and its
     /// Lance directory) even when a host backend is installed; host document vectors need
     /// `code-search`.
-    #[cfg(feature = "documents")]
+    #[cfg(all(feature = "documents", feature = "intelligence"))]
     pub(crate) documents_local: bool,
     /// The partition a host's vector rows live under (`VectorNamespace::partition`); `None` uses the
     /// workspace's repository group. A host that vectorises into its own partition sets it with
@@ -386,14 +386,22 @@ impl Retrieval {
     }
 
     /// The partition this retrieval's vectors live under, when the host set one.
-    #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+    #[cfg(any(
+        feature = "memory",
+        feature = "code-search",
+        all(feature = "documents", feature = "intelligence")
+    ))]
     #[must_use]
     pub(crate) fn vector_partition(&self) -> Option<&str> {
         self.partition.as_deref()
     }
 
     /// Whether the engine should build its own backend for the workspace's group.
-    #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+    #[cfg(any(
+        feature = "memory",
+        feature = "code-search",
+        all(feature = "documents", feature = "intelligence")
+    ))]
     #[must_use]
     pub(crate) fn uses_local_backend(&self) -> bool {
         self.local_backend
@@ -401,14 +409,18 @@ impl Retrieval {
 
     /// Whether document search reads this build's own document lane (the case in a documents-only
     /// build, whose host document sink the wiring cannot install).
-    #[cfg(feature = "documents")]
+    #[cfg(all(feature = "documents", feature = "intelligence"))]
     #[must_use]
     pub(crate) fn uses_local_documents(&self) -> bool {
         self.documents_local
     }
 
     /// The host's backend, when it supplied one.
-    #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+    #[cfg(any(
+        feature = "memory",
+        feature = "code-search",
+        all(feature = "documents", feature = "intelligence")
+    ))]
     pub(crate) fn host_backend(&self) -> Option<std::sync::Arc<dyn crate::vector_backend::VectorBackend>> {
         (!self.local_backend).then(|| std::sync::Arc::clone(&self.backend))
     }
@@ -420,7 +432,7 @@ impl Retrieval {
     ))]
     pub(crate) fn mark_local(mut self) -> Self {
         self.local_backend = true;
-        #[cfg(feature = "documents")]
+        #[cfg(all(feature = "documents", feature = "intelligence"))]
         {
             self.documents_local = true;
         }

@@ -9,7 +9,7 @@ use rmcp::model::{CallToolResult, ContentBlock};
 use serde_json::Value;
 
 use crate::dispatch::LocalEngine;
-use crate::engine::savings::estimate_from_text;
+use crate::engine::savings::estimate_from_text_at;
 use crate::engine::types::code::{CodeOutlineParams, CodeReadParams, CodeSymbolsParams};
 use crate::engine::types::explain::ExplainParams;
 use crate::engine::types::files::FindFilesToolParams;
@@ -19,7 +19,7 @@ use crate::engine::types::refs::CodeRefsParams;
 use crate::engine::types::search::DocsSearchParams;
 use crate::engine::types::task_context::TaskContextParams;
 use crate::mcp::params::parse_args;
-use crate::mcp::tokens::count_tokens;
+use crate::mcp::tokens::count_tokens_at;
 
 use super::baseline::run_baseline;
 use super::extract::{annotation_accuracy, extract_items, grep_annotations};
@@ -120,9 +120,9 @@ impl Answer {
     /// Charge one response to the answer and return it read back ([`crate::wire::decode`]): the
     /// items are scored from the text an agent reads, so an answer that does not read back is a task
     /// error, never an empty answer.
-    fn page(&mut self, text: &str) -> Result<Value, String> {
+    fn page(&mut self, root: &Path, text: &str) -> Result<Value, String> {
         self.pages += 1;
-        self.tokens += count_tokens(text);
+        self.tokens += count_tokens_at(root, text);
         self.text.push_str(text);
         crate::wire::decode(text)
     }
@@ -138,13 +138,13 @@ fn task_args(task: &Task) -> Value {
 
 /// Call the tool, following `next_cursor` for set-scored tasks (a ranked task reads one page: the
 /// agent wants the top hits, not all of them).
-async fn answer(server: &LocalEngine, task: &Task) -> Result<Answer> {
+async fn answer(server: &LocalEngine, root: &Path, task: &Task) -> Result<Answer> {
     let mut args = task_args(task);
     let follow = task.scoring == Scoring::Set;
     let mut out = Answer::default();
     loop {
         let text = call(server, task.mode, args.clone()).await?;
-        let body = out.page(&text).map_err(|e| {
+        let body = out.page(root, &text).map_err(|e| {
             let head: String = text.chars().take(200).collect();
             anyhow!("{}: unreadable answer ({e}): {head}", task.mode.tool_key())
         })?;
@@ -172,7 +172,7 @@ async fn answer(server: &LocalEngine, task: &Task) -> Result<Answer> {
 /// Run `task`, scoring the answer and (when the task has a baseline) running and scoring that too.
 pub(crate) async fn run_task(server: &LocalEngine, root: &Path, task: &Task, min_recall: f64) -> TaskResult {
     let started = Instant::now();
-    let outcome = answer(server, task).await;
+    let outcome = answer(server, root, task).await;
     let elapsed_us = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
 
     let (ans, error) = match outcome {
@@ -191,9 +191,9 @@ pub(crate) async fn run_task(server: &LocalEngine, root: &Path, task: &Task, min
     // tasks. One that errors or prints nothing is a baseline failure: recall 0 where it has an
     // `items` reader, and no ratio (`TaskResult::gated_ratio`).
     let (savings, baseline_score, baseline_error, baseline_failed) = match &task.baseline {
-        Some(spec) => match run_baseline(root, spec, count_tokens) {
+        Some(spec) => match run_baseline(root, spec, |text| count_tokens_at(root, text)) {
             Ok(b) => {
-                let model = estimate_from_text(task.mode.tool_key(), 0, &ans.text);
+                let model = estimate_from_text_at(root, task.mode.tool_key(), 0, &ans.text);
                 // A tool `savings.rs` has no model for (a CLI-only op such as `code_explain`) gets no
                 // model column rather than the 1x fallback, which would read as a measured claim.
                 let modelled = model.baseline != "unclassified";

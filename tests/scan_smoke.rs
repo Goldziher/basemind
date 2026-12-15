@@ -48,7 +48,7 @@ fn scan_extracts_rust_symbols() {
     assert_eq!(hits.len(), 1);
 }
 
-#[cfg(feature = "documents")]
+#[cfg(all(feature = "documents", feature = "intelligence"))]
 #[test]
 fn scan_preserves_notebook_code_cell_text_in_document_index() {
     let (dir, mut cfg) = fresh_repo();
@@ -811,7 +811,7 @@ fn python_decorators_attach_to_symbol() {
 /// (Xberg's `ExtractionResult.detected_languages` doc-comment mislabels
 /// the codes as ISO 639-1, but the wrapper normalises every variant to its
 /// three-letter ISO 639-3 form before populating the field.)
-#[cfg(feature = "documents")]
+#[cfg(all(feature = "documents", feature = "intelligence"))]
 #[test]
 fn scan_detects_french_in_markdown_fixture() {
     use std::fs;
@@ -846,7 +846,7 @@ fn scan_detects_french_in_markdown_fixture() {
 /// the test runs unconditionally. We assert at least one keyword surfaces from
 /// a topical paragraph; we don't pin the exact string because YAKE's ranking
 /// can shift slightly across versions, but presence is a stable lower bound.
-#[cfg(feature = "documents")]
+#[cfg(all(feature = "documents", feature = "intelligence"))]
 #[test]
 fn extract_doc_surfaces_keywords_when_enabled() {
     use std::fs;
@@ -1117,7 +1117,7 @@ fn markdown_headings_and_obsidian_references_are_indexed() {
 /// entry survives, and a deleted document is pruned from `doc_files`. Uses `embed = false` so the
 /// test runs offline (no ONNX model download). SVG is chosen because it is xberg-extractable yet is
 /// not a tree-sitter language (so it routes to the document tier, not the code tier).
-#[cfg(feature = "documents")]
+#[cfg(all(feature = "documents", feature = "intelligence"))]
 #[test]
 fn documents_are_cached_unchanged_and_pruned() {
     let (dir, mut cfg) = fresh_repo();
@@ -1180,7 +1180,7 @@ fn documents_are_cached_unchanged_and_pruned() {
 
 /// WS2: two byte-identical documents at different paths share one content-addressed blob (same
 /// hash), so the copy reuses the cached extraction instead of recomputing it.
-#[cfg(feature = "documents")]
+#[cfg(all(feature = "documents", feature = "intelligence"))]
 #[test]
 fn identical_documents_share_the_content_addressed_cache() {
     let (dir, mut cfg) = fresh_repo();

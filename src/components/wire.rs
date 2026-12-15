@@ -21,6 +21,8 @@ use basemind_engine::embed_seam::{Embedder, install_host as install_embed_host};
 use basemind_engine::embeddings::{Reranker, install_host as install_rerank_host};
 use basemind_engine::extract::doc_seam::{DocumentExtractor, install_host as install_document_host};
 use basemind_engine::intel::module_seam::{ModuleAnswer, ModuleResolver, install_host as install_module_host};
+use basemind_engine::ner_seam::{NerExtractor, install_host as install_ner_host};
+use basemind_engine::token_seam::{Tokenizer, install_host as install_tokenizer_host};
 #[cfg(any(feature = "documents", feature = "code-search", feature = "memory"))]
 use basemind_engine::vector_backend::{ModelId, VectorBackend, VectorNamespace};
 #[cfg(any(feature = "documents", feature = "code-search", feature = "memory"))]
@@ -90,6 +92,10 @@ pub fn install() {
     // The embedding seam is carried by every build (ADR-0064 slice 3): a build without the
     // in-core embedding stack still vectorises text through the helper when one is installed.
     install_embed_host(Arc::new(semantic_for));
+    // Named-entity recognition and token counting ride the same semantic helper (#854): a build
+    // without the in-core `documents-ner` or `tokenizer` tier asks the helper when one is installed.
+    install_ner_host(Arc::new(ner_for));
+    install_tokenizer_host(Arc::new(tokenizer_for));
     // The reranker a `semantic` helper answers for, when the search's configuration enables the
     // stage: a miss keeps xberg's cross-encoder in process (#854).
     #[cfg(feature = "intelligence")]
@@ -250,17 +256,22 @@ fn documents_for(root: &Path) -> Option<Arc<dyn DocumentExtractor>> {
             return None;
         }
     };
+    let version = registry
+        .entries()
+        .into_iter()
+        .find(|entry| entry.name == DOCUMENTS_COMPONENT)
+        .map(|entry| entry.version);
     let mut options = supervisor_options(root, &config);
     // ~keep The helper computes the chunks and the enrichment, so the effective document settings
     // ~keep travel with the session: an unconfigured helper would enrich what the repository turned
     // ~keep off and cut with defaults the repository changed.
     options.configure = Some(document_configure(&config));
     let supervisor = Supervisor::new(Arc::new(registry), options);
-    Some(Arc::new(DocumentHelperProxy::new(
-        supervisor,
-        DOCUMENTS_COMPONENT,
-        DOCUMENTS_ENGINE,
-    )))
+    let proxy = DocumentHelperProxy::new(supervisor, DOCUMENTS_COMPONENT, DOCUMENTS_ENGINE);
+    Some(Arc::new(match version {
+        Some(version) => proxy.with_version(version),
+        None => proxy,
+    }))
 }
 
 /// The session configuration a documents helper runs under: the `[documents]` settings it honours,
@@ -300,6 +311,39 @@ fn semantic_for(root: &Path) -> Option<Arc<dyn Embedder>> {
     // The same supervisor the vector store uses, so a workspace runs one `semantic` child
     // whichever seam asks first (ADR-0065 rule 1).
     let supervisor = supervisor_for(root, &config)?;
+    Some(Arc::new(SemanticHelperProxy::new(
+        supervisor,
+        SEMANTIC_COMPONENT,
+        SEMANTIC_ENGINE,
+    )))
+}
+
+/// The named-entity extractor `root`'s installed component backs, when it may run for that
+/// repository (#854). `None` keeps the `documents-ner` tier compiled into the core (or none).
+fn ner_for(root: &Path) -> Option<Arc<dyn NerExtractor>> {
+    let config = crate::config::load(root).unwrap_or_else(|_| ConfigV1::with_defaults());
+    if !config.components.allows(SEMANTIC_COMPONENT) {
+        return None;
+    }
+    let supervisor = supervisor_for(root, &config)?;
+    Some(Arc::new(SemanticHelperProxy::new(
+        supervisor,
+        SEMANTIC_COMPONENT,
+        SEMANTIC_ENGINE,
+    )))
+}
+
+/// The tokenizer an installed `semantic` component backs for `root`, when it may run for that
+/// repository (or for the current directory when a process-wide caller names no root) (#854).
+fn tokenizer_for(root: Option<&Path>) -> Option<Arc<dyn Tokenizer>> {
+    let base = root
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let config = crate::config::load(&base).unwrap_or_else(|_| ConfigV1::with_defaults());
+    if !config.components.allows(SEMANTIC_COMPONENT) {
+        return None;
+    }
+    let supervisor = supervisor_for(&base, &config)?;
     Some(Arc::new(SemanticHelperProxy::new(
         supervisor,
         SEMANTIC_COMPONENT,

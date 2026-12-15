@@ -1,3 +1,4 @@
+#![cfg(all(feature = "documents", feature = "intelligence"))]
 //! Regression pin for GH issue #44: the document re-embed loop.
 //!
 //! On v0.22.3 a Deferred serve-boot pass wrote doc blobs vectorless and recorded no `DocEntry`;

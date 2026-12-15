@@ -24,7 +24,7 @@ impl Retrieval {
                 std::sync::Arc::clone(&self.wiring),
             ));
         }
-        #[cfg(all(feature = "documents", feature = "code-search"))]
+        #[cfg(all(feature = "documents", feature = "code-search", feature = "intelligence"))]
         {
             self.documents = std::sync::Arc::new(crate::scanner_docs::BackendDocuments::with_wiring(
                 std::sync::Arc::clone(&self.backend),
@@ -36,7 +36,7 @@ impl Retrieval {
         }
         // A documents-only build has no host document sink: its own lane keeps indexing and
         // searching documents while the host backend covers memory.
-        #[cfg(all(feature = "documents", not(feature = "code-search")))]
+        #[cfg(all(feature = "documents", feature = "intelligence", not(feature = "code-search")))]
         {
             self.documents = std::sync::Arc::new(crate::scanner_docs_lane::DocumentLane::new());
             self.documents_local = true;
@@ -79,7 +79,7 @@ impl Retrieval {
         let _ = component;
         #[cfg(all(feature = "intelligence", any(feature = "documents", feature = "code-search")))]
         let retrieval = retrieval.vectors(std::sync::Arc::new(crate::scanner_vectors::LanceVectors));
-        #[cfg(feature = "documents")]
+        #[cfg(all(feature = "documents", feature = "intelligence"))]
         let retrieval = retrieval.documents(std::sync::Arc::new(
             crate::scanner_docs_lane::DocumentLane::with_component(component.clone()),
         ));

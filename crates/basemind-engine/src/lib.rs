@@ -99,7 +99,7 @@ internal_module!(
     pub mod disk_space;
 );
 /// The byte budget on document extractions in flight, so concurrent large documents cannot add up.
-#[cfg(feature = "documents")]
+#[cfg(all(feature = "documents", feature = "intelligence"))]
 pub(crate) mod doc_budget;
 internal_module!(
     /// The `keywords` and `entity` filter rules of `docs_search`, ungated so both document search
@@ -148,7 +148,19 @@ internal_module!(
     pub mod embed_seam;
 );
 internal_module!(
+    /// The named-entity recognition seam: a factory keyed by the workspace root, so a `semantic`
+    /// component's ONNX backend can extract entities without the core linking `documents-ner`
+    /// (#854). Not gated: every build carries the seam.
+    pub mod ner_seam;
+);
+internal_module!(
     pub mod embed_observer;
+);
+internal_module!(
+    /// The tokenizer seam: a factory keyed by the workspace root (or none for a process-wide
+    /// caller), so a `semantic` component's o200k counter can answer without the core linking
+    /// `tokenizer` (#854). Not gated: every build carries the seam.
+    pub mod token_seam;
 );
 internal_module!(
     pub mod embed_progress;
@@ -291,7 +303,7 @@ internal_module!(
     pub mod scanner_code;
 );
 internal_module!(
-    #[cfg(feature = "documents")]
+    #[cfg(all(feature = "documents", feature = "intelligence"))]
     pub mod scanner_docs;
 );
 internal_module!(
@@ -307,7 +319,7 @@ internal_module!(
     pub mod scanner_docs_component;
 );
 internal_module!(
-    #[cfg(feature = "documents")]
+    #[cfg(all(feature = "documents", feature = "intelligence"))]
     pub mod scanner_docs_lane;
 );
 internal_module!(

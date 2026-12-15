@@ -199,7 +199,8 @@ this machine, and where its archive lives.
 
 Returns: one row per component the lock names for this machine, with its kind, version, state
 (installed, available, missing, corrupt, incompatible), root (cache or read-only store), size and
-contracts. Grammars and models appear as data rows pointing at `basemind lang` and `basemind models`.
+contracts. Grammars, models and the pinned Tesseract trained data (`tessdata-<lang>`) appear as data
+rows pointing at `basemind lang`, `basemind models` and `basemind models prefetch --ocr <lang>`.
 Never downloads.
 
 Example:
@@ -499,8 +500,8 @@ Next: `basemind sessions` for the agents' shell searches next to their basemind 
 pub const ADMIN_TOKENS: &str = "\
 When to use: scoring text in a script with the same tokenizer as basemind's budgets.
 
-Returns: the o200k token count of stdin, as a bare integer. Needs the `tokenizer` feature, which
-`documents` includes.
+Returns: the o200k token count of stdin, as a bare integer. Needs the `tokenizer` feature (which
+`documents` includes) or an installed `semantic` component.
 
 Example:
   basemind admin tokens --stdin < README.md

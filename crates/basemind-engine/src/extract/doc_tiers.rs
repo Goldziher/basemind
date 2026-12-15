@@ -73,6 +73,12 @@ pub fn entity_filter_unavailable() -> Option<String> {
     entity_filter_unavailable_for(ner_compiled())
 }
 
+/// [`entity_filter_unavailable`] under whether any NER backend can answer: the compiled
+/// `documents-ner` tier or an installed `semantic` component (#854).
+pub fn entity_filter_unavailable_with(ner_available: bool) -> Option<String> {
+    entity_filter_unavailable_for(ner_available)
+}
+
 fn entity_filter_unavailable_for(ner_compiled: bool) -> Option<String> {
     (!ner_compiled).then(|| {
         format!(

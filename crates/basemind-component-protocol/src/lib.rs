@@ -38,10 +38,10 @@ pub use vector::{
 pub use wire::{
     BatchFile, Capability, ComponentCallError, Configure, Describe, EmbedBatch, EmbedBatchResult, ExtractBatch,
     ExtractBatchResult, ExtractOutcome, ExtractedChunk, ExtractedDocument, ExtractedEntity, ExtractedKeyword,
-    ExtractedLanguage, FileOutcome, ModuleBatch, ModuleBatchResult, ModuleIndex, ModuleItem, ProbeClass, ProbeRecord,
-    ProbeSeen, Request, RerankBatch, RerankHit, RerankResult, ResolveBatch, ResolveBatchResult, Response, WireEngine,
-    WireExportEdge, WireFileFacts, WireImportEdge, WireNamedReexport, WireReexportEdge, WireResolvedEdge,
-    content_digest, link_digest, listing_digest,
+    ExtractedLanguage, FileOutcome, ModuleBatch, ModuleBatchResult, ModuleIndex, ModuleItem, NerBatch, NerEntity,
+    NerResult, ProbeClass, ProbeRecord, ProbeSeen, Request, RerankBatch, RerankHit, RerankResult, ResolveBatch,
+    ResolveBatchResult, Response, TokenizeBatch, TokenizeResult, WireEngine, WireExportEdge, WireFileFacts,
+    WireImportEdge, WireNamedReexport, WireReexportEdge, WireResolvedEdge, content_digest, link_digest, listing_digest,
 };
 
 /// Version of this protocol; bumped on any incompatible change to the messages.
@@ -66,8 +66,10 @@ pub use wire::{
 /// formats' chunks carry the page they cover, so a helper's blob matches the built-in path's for
 /// PDF and Office documents (#855). 10 adds [`Request::Rerank`] and [`Response::Reranked`]: the
 /// cross-encoder scores of a search's fused documents, so the retrieval tier's rerank stage can run
-/// in a `semantic` helper instead of the core (#854).
-pub const PROTOCOL_VERSION: u16 = 10;
+/// in a `semantic` helper instead of the core (#854). 11 adds [`Request::Ner`] and
+/// [`Request::Tokenize`] with their answers: named-entity recognition and o200k token counting, the
+/// two remaining parts of the retrieval stack a `semantic` helper answers (#854).
+pub const PROTOCOL_VERSION: u16 = 11;
 
 /// The Rust side of the contract: a component implements it, and the host reaches it through
 /// alef's `invoke_bytes` methods ([`sidecar::METHOD_DESCRIBE`], [`sidecar::METHOD_CALL`]).

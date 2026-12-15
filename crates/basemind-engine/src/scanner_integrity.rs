@@ -267,7 +267,7 @@ pub(crate) fn flush_code_map(
 
 /// The doc-removal lane, then the flush it owes for the `store.index` entries it dropped (see
 /// [`flush_code_map`]). Nothing runs when no document was removed.
-#[cfg(feature = "documents")]
+#[cfg(all(feature = "documents", feature = "intelligence"))]
 pub(crate) fn remove_docs_and_flush(
     store: &mut Store,
     config: &crate::config::Config,

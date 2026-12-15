@@ -1,3 +1,4 @@
+#![cfg(feature = "intelligence")]
 //! Tier routing: only code is code-mapped. Prose, data and config files (markdown, json, yaml,
 //! toml, ...) belong to the document tier, and a path that changes tier (an index built before
 //! this rule, or a file that stops being code) is moved on the next scan, full or incremental.

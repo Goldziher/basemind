@@ -1,3 +1,4 @@
+#![cfg(all(feature = "documents", feature = "intelligence"))]
 //! The document phase must not waste its budget: structured data skips the quadratic markdown
 //! splitter at any size, and a spent phase budget is checked before a document is announced as
 //! being chunked.

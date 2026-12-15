@@ -942,7 +942,7 @@ fn find_files_returns_a_markdown_file() {
 /// A `docs_search` test checks nothing without an embedding model, so being unable to load one is
 /// a failure, not a pass. Where no model can be loaded (an offline machine), setting
 /// `BASEMIND_TEST_ALLOW_NO_EMBEDDER` turns it into a reported skip.
-#[cfg(feature = "documents")]
+#[cfg(all(feature = "documents", feature = "intelligence"))]
 fn skip_without_embedder(what: &str) {
     assert!(
         std::env::var_os("BASEMIND_TEST_ALLOW_NO_EMBEDDER").is_some(),
@@ -954,8 +954,9 @@ fn skip_without_embedder(what: &str) {
 
 /// With `documents.embed = false` no scan writes vectors, and `docs_search` answers on the lexical
 /// lane and names the setting as why the vector lane did not run (ADR-0029: "a search works without
-/// the embedder, on the lexical lane, and says so").
-#[cfg(feature = "documents")]
+/// the embedder, on the lexical lane, and says so"). The scan needs the in-core extraction stack:
+/// a documents-only build indexes only what an installed `documents` helper extracts.
+#[cfg(all(feature = "documents", feature = "intelligence"))]
 #[test]
 fn docs_search_answers_lexically_and_names_documents_embed_when_embedding_is_off() {
     let dir = fixture_with(&[]);
@@ -1017,7 +1018,7 @@ fn docs_search_answers_lexically_and_names_documents_embed_when_embedding_is_off
 /// `[documents.output] format = "toon"` does not apply to `docs_search`: TOON has no structured
 /// form to cut a page from, so a page in it would come back whole, unbudgeted and with no
 /// `next_cursor`. The verb tools answer in JSON whatever that setting says.
-#[cfg(feature = "documents")]
+#[cfg(all(feature = "documents", feature = "intelligence"))]
 #[test]
 fn docs_search_pages_as_json_when_the_config_asks_for_toon() {
     let dir = fixture_with(&[]);

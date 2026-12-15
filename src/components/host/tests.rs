@@ -443,6 +443,56 @@ fn should_forget_a_failed_documents_install_between_passes() {
     );
 }
 
+/// The documents proxy names the component and its locked version as the `<component>@<version>`
+/// engine tag the document digest carries (#855).
+#[cfg(feature = "documents")]
+#[test]
+fn the_documents_proxy_names_its_component_and_version() {
+    let control = control();
+    let opener = Arc::new(FakeOpener {
+        control: Arc::clone(&control),
+    });
+    let supervisor = Supervisor::for_test(options("/repo", Limits::default()), opener, Vec::new());
+    let proxy = super::DocumentHelperProxy::new(Arc::clone(&supervisor), "documents", "xberg");
+    assert_eq!(
+        basemind_engine::extract::doc_seam::DocumentExtractor::engine_tag(&proxy),
+        None,
+        "an unversioned proxy has no tag"
+    );
+    let proxy = proxy.with_version("0.36.0");
+    assert_eq!(
+        basemind_engine::extract::doc_seam::DocumentExtractor::engine_tag(&proxy).as_deref(),
+        Some("documents@0.36.0")
+    );
+}
+
+/// The semantic proxy answers NER and token counting over the same session (#854).
+#[test]
+fn the_semantic_proxy_answers_ner_and_tokenize() {
+    let control = control();
+    let opener = Arc::new(FakeOpener {
+        control: Arc::clone(&control),
+    });
+    let supervisor = Supervisor::for_test(options("/repo", Limits::default()), opener, vec![install("semantic")]);
+    let proxy = super::SemanticHelperProxy::new(Arc::clone(&supervisor), "semantic", "xberg");
+
+    let config = basemind_engine::config::NerConfig {
+        enabled: true,
+        model: Some("gliner".to_owned()),
+        ..basemind_engine::config::NerConfig::default()
+    };
+    let entities = basemind_engine::ner_seam::NerExtractor::extract_entities(&proxy, "Ada works", &config)
+        .expect("the fake answers NER");
+    assert_eq!(entities.len(), 1);
+    assert_eq!(entities[0].text, "Ada");
+    assert_eq!(entities[0].category, "person");
+    assert_eq!((entities[0].start, entities[0].end), (0, 3));
+
+    let counts = basemind_engine::token_seam::Tokenizer::count_batch(&proxy, &["abcd", "abcdef"])
+        .expect("the fake answers token counts");
+    assert_eq!(counts, vec![4, 6]);
+}
+
 /// A submodule lookup carries the package file the stitch already resolved.
 #[test]
 fn should_carry_the_package_of_a_submodule_lookup() {

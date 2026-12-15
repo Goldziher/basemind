@@ -1,3 +1,4 @@
+#![cfg(all(feature = "documents", feature = "intelligence"))]
 //! OCR with an operator-supplied tessdata directory and `BASEMIND_OFFLINE=1` (#569).
 //!
 //! The probe runs in a child process of this test binary, with its environment set by `Command`

@@ -18,7 +18,7 @@ basemind never fetches.
 | Tree-sitter grammars | `github.com/xberg-io/tree-sitter-language-pack/releases/download/` (the manifest `parsers.json`, then the bundles it names) | The first scan, `basemind lang install`, a file in a language whose grammar is not cached, a `[languages.<name>] preload` | `TREE_SITTER_LANGUAGE_PACK_MANIFEST_URL` (`https://` or `file://`) | `BASEMIND_OFFLINE=1`, or `BASEMIND_GRAMMAR_OFFLINE=1` |
 | Embedding models | `huggingface.co` (redirects to Hugging Face's file storage) | The first document, memory or semantic code-search embedding with a preset that is not cached | `HF_ENDPOINT` | `BASEMIND_OFFLINE=1`, or `HF_HUB_OFFLINE=1` |
 | Reranker model | `huggingface.co` | The first reranked search with a preset that is not cached | `HF_ENDPOINT` | `BASEMIND_OFFLINE=1`, or `HF_HUB_OFFLINE=1` |
-| Tokenizer | `huggingface.co` | The first real token count (`basemind admin tokens`, savings telemetry) in a build with the `tokenizer` feature | `HF_ENDPOINT` | `BASEMIND_OFFLINE=1`, or `HF_HUB_OFFLINE=1` |
+| Tokenizer | `huggingface.co` | The first real token count (`basemind admin tokens`, savings telemetry) in a build with the `tokenizer` feature or an installed `semantic` component | `HF_ENDPOINT` | `BASEMIND_OFFLINE=1`, or `HF_HUB_OFFLINE=1` |
 | Component helpers | `github.com/Goldziher/basemind/releases/download/` (each component is an alef archive beside the release) | A scan that needs a missing component, or an explicit `basemind component install`; never a list, a status, `doctor` or an MCP query | `BASEMIND_RELEASE_BASE_URL` | `BASEMIND_OFFLINE=1` or `BASEMIND_COMPONENT_STORE` |
 
 The launcher downloads with `curl` (else `wget`) and the pip wrapper with Python's `urllib`; both

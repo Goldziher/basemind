@@ -61,7 +61,7 @@ fn the_descriptor_names_the_component_the_engine_and_its_capabilities() {
     assert_eq!(describe.protocol, PROTOCOL_VERSION);
     assert_eq!(
         describe.capabilities.len(),
-        if cfg!(feature = "vector") { 2 } else { 1 }
+        if cfg!(feature = "vector") { 4 } else { 3 }
     );
     assert_eq!(describe.capabilities[0].capability, "embed");
     assert_eq!(describe.capabilities[0].engine, ENGINE);
@@ -73,6 +73,13 @@ fn the_descriptor_names_the_component_the_engine_and_its_capabilities() {
         assert_eq!(describe.capabilities[1].engine, VECTOR_ENGINE);
         assert_eq!(describe.capabilities[1].engine_version, VECTOR_ENGINE_VERSION);
     }
+    let names: Vec<&str> = describe
+        .capabilities
+        .iter()
+        .map(|capability| capability.capability.as_str())
+        .collect();
+    assert!(names.contains(&"ner"), "{names:?}");
+    assert!(names.contains(&"tokenize"), "{names:?}");
 }
 
 /// A batch travels through the component's `call`, and its empty form needs no model: the answer is

@@ -110,7 +110,7 @@ enum Cmd {
     EmbedWorker,
     /// Serve document extraction requests on stdin and stdout until stdin closes. A scan with
     /// `[documents] isolate = "process"` starts a pool of these; nothing else should.
-    #[cfg(feature = "documents")]
+    #[cfg(all(feature = "documents", feature = "intelligence"))]
     #[command(name = "extract-worker", hide = true)]
     ExtractWorker,
     /// Long-running watcher; keeps the code map current as files change.
@@ -553,7 +553,7 @@ fn run() -> Result<()> {
         }
         Cmd::Rescan(args) => cmd_rescan(&root, workspace_id.as_deref(), group_id.as_deref(), &args, scan_output),
         Cmd::EmbedWorker => cmd_embed_worker(&root, workspace_id.as_deref(), group_id.as_deref(), verbosity),
-        #[cfg(feature = "documents")]
+        #[cfg(all(feature = "documents", feature = "intelligence"))]
         Cmd::ExtractWorker => basemind::extract::doc_worker::serve(std::io::stdin().lock(), std::io::stdout().lock()),
         Cmd::Watch => cmd_watch(&root, verbosity, no_color),
         Cmd::Code(c) => {

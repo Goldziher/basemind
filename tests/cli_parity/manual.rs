@@ -225,6 +225,16 @@ const SCRIPT_SOURCES: &[&str] = &[
 /// Variables only tests set, left out of the table along with every `BASEMIND_TEST_*`.
 const TEST_ONLY: &[&str] = &["BASEMIND_ALLOC_TAG_TEST_CHILD", "BASEMIND_AGENTS_SIGNAL_MASK_CHILD"];
 
+/// Variables the resolution gate's test half reads (`ruby_prism_budget_tests`,
+/// `ruby_prism_gate_tests`) and `scripts/ruby_gate.sh` passes; the manual documents them beside the
+/// gate, which is the only place they are read.
+const GATE_ONLY: &[&str] = &[
+    "BASEMIND_RUBY_BUDGET_MS",
+    "BASEMIND_RUBY_BUDGET_RSS_MB",
+    "BASEMIND_RUBY_GATE_REPORT",
+    "BASEMIND_RUBY_GATE_WRONG",
+];
+
 /// Every file under `path`, or `path` itself when it is a file.
 fn files(path: &Path, out: &mut Vec<PathBuf>) {
     if path.is_file() {
@@ -487,7 +497,10 @@ fn variable_names_skips_a_wildcard_family() {
 fn every_environment_variable_the_manual_names_is_read_by_the_source() {
     let read = read_variables();
     let names: BTreeSet<String> = pages().into_iter().flat_map(|(_, text)| variable_names(text)).collect();
-    let unknown: Vec<&String> = names.difference(&read).collect();
+    let unknown: Vec<&String> = names
+        .difference(&read)
+        .filter(|name| !GATE_ONLY.contains(&name.as_str()))
+        .collect();
     assert!(
         names.len() >= 80,
         "only {} variables found; the extraction broke",

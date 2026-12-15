@@ -95,6 +95,10 @@ pub enum Request {
     Embed(EmbedBatch),
     /// Score the documents of a batch against one query.
     Rerank(RerankBatch),
+    /// Extract named entities from one document text.
+    Ner(NerBatch),
+    /// Count o200k tokens for a batch of texts.
+    Tokenize(TokenizeBatch),
     /// Write vector rows into a dataset the helper owns.
     VectorUpsert(VectorUpsert),
     /// Rank a dataset's rows by their distance from one query vector.
@@ -136,6 +140,10 @@ pub enum Response {
     Embedded(EmbedBatchResult),
     /// The batch's scores, one per input document in request order.
     Reranked(RerankResult),
+    /// The named entities found in the document text.
+    Nered(NerResult),
+    /// One o200k token count per input text, in request order.
+    Tokenized(TokenizeResult),
     /// The rows the dataset holds from the batch.
     VectorUpserted(VectorUpsertResult),
     /// The nearest rows, closest first.
@@ -458,6 +466,88 @@ pub struct RerankResult {
     pub model: String,
     /// The scored documents, best first; at most the batch's `top`.
     pub hits: Vec<RerankHit>,
+    /// Paths the component read outside the batch. A semantic helper reads none.
+    pub reads: Vec<ProbeRecord>,
+}
+
+/// A named-entity recognition batch: one document text and the backend settings the host chose.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct NerBatch {
+    /// The configuration generation this batch was built under; a component refuses a batch whose
+    /// id does not match the session's `Configure`.
+    #[serde(default)]
+    pub config_id: u64,
+    /// The engine id the host expects entities from.
+    pub engine: String,
+    /// Override the backend's default model, when the host's configuration sets one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// Entity categories to surface; empty uses the backend's default set.
+    #[serde(default)]
+    pub categories: Vec<String>,
+    /// Caller-supplied zero-shot labels.
+    #[serde(default)]
+    pub custom_labels: Vec<String>,
+    /// The document text to run NER over.
+    pub text: String,
+}
+
+/// One named entity found by a [`NerBatch`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct NerEntity {
+    /// The mention exactly as it appeared in the text.
+    pub text: String,
+    /// Lowercase category name (`person`, `organization`, …), or a custom label.
+    pub category: String,
+    /// UTF-8 byte offset where the mention starts.
+    pub start: u32,
+    /// UTF-8 byte offset where the mention ends (exclusive).
+    pub end: u32,
+    /// Backend confidence in `[0.0, 1.0]`, when the backend reports one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<f32>,
+}
+
+/// The entities a [`NerBatch`] found, in the backend's order.
+///
+/// Not `Eq`: confidences are `f32`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct NerResult {
+    /// The model override echoed back, so the host can refuse an answer for another model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// The entities found.
+    pub entities: Vec<NerEntity>,
+    /// Paths the component read outside the batch. A semantic helper reads none.
+    pub reads: Vec<ProbeRecord>,
+}
+
+/// A tokenizer batch: texts whose o200k token counts the helper answers.
+///
+/// The texts travel in the header, like an embedding batch, so the host bounds a batch by the frame
+/// cap and splits it into chunks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct TokenizeBatch {
+    /// The configuration generation this batch was built under; a component refuses a batch whose
+    /// id does not match the session's `Configure`.
+    #[serde(default)]
+    pub config_id: u64,
+    /// The engine id the host expects counts from.
+    pub engine: String,
+    /// The texts, in the order the host wants counts back. Empty is a well-formed batch.
+    pub texts: Vec<String>,
+}
+
+/// One token count per [`TokenizeBatch`] text, in request order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct TokenizeResult {
+    /// The counts, one per input text.
+    pub counts: Vec<u64>,
     /// Paths the component read outside the batch. A semantic helper reads none.
     pub reads: Vec<ProbeRecord>,
 }

@@ -87,6 +87,7 @@ impl CallOutcome {
 /// calls produce rows — error responses don't carry a meaningful "saved" number — while every call
 /// reaches the metrics.
 pub(crate) fn record_call_to(
+    root: &std::path::Path,
     telemetry: &Telemetry,
     corpus: u64,
     tool: &'static str,
@@ -101,9 +102,9 @@ pub(crate) fn record_call_to(
     let resp_text = result_text(r);
     let resp_bytes = resp_text.len() as u64;
     let savings = if r.is_error == Some(true) {
-        savings::refusal(resp_text.as_ref())
+        savings::refusal_at(root, resp_text.as_ref())
     } else {
-        savings::estimate_from_text(tool, corpus, resp_text.as_ref())
+        savings::estimate_from_text_at(root, tool, corpus, resp_text.as_ref())
     };
     telemetry.record(tool, params, resp_bytes, elapsed_us, &savings);
 }

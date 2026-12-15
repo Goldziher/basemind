@@ -1,3 +1,4 @@
+#![cfg(all(feature = "documents", feature = "intelligence"))]
 //! Regression tests for basemind issue #78: xberg verdicts on text-like files (a Helm template named
 //! `.yaml`, a CSV past the table-cell limit, an SVG with an oversized entity) must not lose the
 //! document. `extract_doc` re-reads them as `text/plain` and flags the result as a text fallback;

@@ -273,6 +273,7 @@ fn scan_paths_inner(
     }
     store.retry_vector_store();
     let mut filter = IndexFilter::new(root, config, retrieval)?;
+    apply_component_tag(&mut filter, store, config);
     filter.set_events(events.clone());
     if verify_named {
         filter.verify_blobs();
@@ -341,11 +342,8 @@ fn scan_paths_inner(
     let nothing_removed = removed.is_empty();
     // A rebuilt external index is not code and no resolver probes it, so it is named before the
     // probed-only filter drops it.
-    let external_touched = crate::intel::external_index::touches_configured_index(
-        root,
-        &config.code_intel.external_indexes,
-        &other,
-    );
+    let external_touched =
+        crate::intel::external_index::touches_configured_index(root, &config.code_intel.external_indexes, &other);
     let other = store.index_db.as_ref().map_or_else(Vec::new, |db| {
         crate::intel::resolve_pass::probed_only(&db.view(), other)
     });
@@ -498,13 +496,8 @@ fn scan_paths_inner(
         let complete = pool.install(crate::spans::carry(|| {
             // The resolve pass builds its admission gate on this pool worker. ~keep
             let _scope = crate::engine::pools::enter(&resolve_pools);
-            let complete = crate::intel::resolve_state::run_watcher_pass(
-                root,
-                store,
-                precise,
-                &covered,
-                resolve_was_owed,
-                || {
+            let complete =
+                crate::intel::resolve_state::run_watcher_pass(root, store, precise, &covered, resolve_was_owed, || {
                     crate::intel::resolve_pass::resolve_pass_incremental(
                         root,
                         store,
@@ -518,8 +511,7 @@ fn scan_paths_inner(
                         &config.code_intel,
                         events,
                     )
-                },
-            );
+                });
             // The pass re-resolved the changed files, so a rebuilt index is read again, not reused.
             let indexes_applied = !external_touched
                 || crate::intel::resolve_pass::apply_external_indexes(
@@ -565,9 +557,9 @@ fn scan_paths_inner(
     run_optional_lane(LANE_CODE_REMOVALS, || {
         flush_code_removals_if_any(store, config, filter.filters(), &removed);
     });
-    #[cfg(feature = "documents")]
+    #[cfg(all(feature = "documents", feature = "intelligence"))]
     crate::scanner_integrity::remove_docs_and_flush(store, config, filter.filters(), &scope, &doc_removed)?;
-    #[cfg(not(feature = "documents"))]
+    #[cfg(not(all(feature = "documents", feature = "intelligence")))]
     crate::scanner_docs_component::purge_entries(store, &doc_removed);
     run_optional_lane(LANE_BM25_STATS, || {
         crate::scanner_flush::finish_bm25_pass(store, config, bm25_pass, false)
@@ -578,6 +570,16 @@ fn scan_paths_inner(
     crate::scanner_integrity::finish_index_writes(store);
     report.file_map_bytes_written = store.file_map_bytes_written() - file_map_before;
     Ok(report)
+}
+
+/// Fold an installed documents helper's `<component>@<version>` tag into the pass's document digest.
+fn apply_component_tag(filter: &mut IndexFilter, store: &Store, config: &Config) {
+    if let Some(tag) = store.document_extractor().and_then(|extractor| extractor.engine_tag()) {
+        filter.filters.doc_digest =
+            crate::config::rules::mark_component(std::mem::take(&mut filter.filters.doc_digest), &tag);
+        filter.filters.doc_guard_digest =
+            crate::config::rules::doc_guard_digest(&config.documents, &filter.filters.doc_digest);
+    }
 }
 
 #[cfg(test)]

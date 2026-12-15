@@ -14,17 +14,21 @@ ceiling. A crash fails that one batch; the scan carries on with the built-in eng
 | Component | Covers | Engine |
 |---|---|---|
 | `resolver-python` | Import specifiers of Python sources, for the cross-file stitch | ty's module resolver |
-| `documents` | Markdown, plain text, Jupyter notebooks, Office and OpenDocument files, spreadsheets, email, HTML, XML, MDX, PDF text layers and, with the `ocr` tier, images and scanned PDF pages | xberg (the native Rust PDF engine, not pdfium) + Tesseract |
-| `semantic` | Embedding a batch of texts with the presets `[documents] embedding_preset` selects | xberg |
+| `documents` | Markdown, plain text, Jupyter notebooks, Office and OpenDocument files, spreadsheets, email, HTML, XML, MDX, PDF text layers and, with the `ocr` tier, images, HEIC/HEIF photos and scanned PDF pages | xberg (the native Rust PDF engine, not pdfium) + Tesseract + `heifer` |
+| `semantic` | Embedding a batch of texts with the presets `[documents] embedding_preset` selects, cross-encoder reranking, named-entity recognition and o200k token counting | xberg |
 
 `documents` answers the extracted text, the chunks and the enrichment of a file: the core stores what
 it receives, and the parity test asserts the same text, the same chunks (page ranges included) and the
 same enrichment as the built-in path for every covered format, so a scan through the helper writes the
-blob the built-in extractor would have written.
+blob the built-in extractor would have written. The document digest carries the helper's
+`<component>@<version>` tag when one answered, so installing or updating the helper re-extracts the
+documents through it, and a document the helper fails leaves its siblings indexed while the scan
+carries on.
 
-A format the helper does not cover — HEIC, whose tier carries libheif, and any image in a build
-without the `ocr` tier — is declined, and the built-in extractor answers it. The release build of the
-helper carries Tesseract and leptonica, so images and scanned PDF pages get text; with
+A format the helper does not cover — an image in a build without the `ocr` tier, or HEIC/HEIF
+without the `heic` tier — is declined, and the built-in extractor answers it. The release build of
+the helper carries Tesseract and leptonica, so images and scanned PDF pages get text, and the
+pure-Rust `heifer` decoder for HEIC and HEIF, so its archive needs no native library. With
 `BASEMIND_TESSDATA_DIR` set, OCR reads the operator's trained data and downloads nothing, exactly as
 the core's own tier does. A file the
 helper tried and failed to extract — including an answer that arrived past
@@ -44,7 +48,14 @@ which both sides run one text at a time, with the default CPU execution provider
 not dynamically quantized is embedded in batches whose padded width follows the host's `[resources]
 embed_batch_size`, and a host that configures CoreML, CUDA or TensorRT in `[resources] onnx_provider`
 gets this component's CPU vectors, so the last bits are not promised to match. The helper also answers the vector-store operations over the dataset directory the core
-computes (protocol 6), so it opens an existing dataset in place and never re-embeds.
+computes (protocol 6), so it opens an existing dataset in place and never re-embeds. Protocol 10 adds
+cross-encoder reranking of a search's fused documents, and protocol 11 adds named-entity recognition
+(`Ner`, the same ONNX GLiNER backend the core's `documents-ner` tier runs) and o200k token counting
+(`Tokenize`, the same xberg tokenizer the `tokenizer` feature links). A `documents` or `slim` build
+without `documents-ner` stores the entities the helper answers for `[documents.ner]`, and a build
+without `tokenizer` counts tokens through the helper for savings telemetry, `basemind admin eval` and
+`basemind admin tokens`; a failed helper keeps the built-in entities and falls back to the in-core
+counter or the `bytes / 4` heuristic.
 
 Which store a workspace uses is the deployment's choice (ADR-0065). With
 `BASEMIND_COMPONENT_VECTOR_STORE=1` and a repository whose `[components]` does not disable `semantic`,
@@ -56,7 +67,7 @@ writes its own LanceDB store, so the default path is unchanged.
 
 | Command | Job |
 |---|---|
-| `component list` | Every component the lock names for this machine, its state (`installed`, `available`, `missing`, `corrupt`, `incompatible`), root, size and contracts. Grammars and models appear as data rows pointing at `basemind lang` and `basemind models`. |
+| `component list` | Every component the lock names for this machine, its state (`installed`, `available`, `missing`, `corrupt`, `incompatible`), root, size and contracts. Grammars, models and each pinned Tesseract trained data set (`tessdata-<lang>`) appear as data rows pointing at `basemind lang`, `basemind models` and `basemind models prefetch --ocr <lang>`. |
 | `component install <name>…` | Download and verify one or more components. `--offline` accepts only a cached or store copy or a bundle; `--from <path>` reads a lock from a file, or a bundle from the `.tar` that `bundle` writes; `--all-for-repo` installs what this repository enables. |
 | `component update [<name>…]` | Re-download the locked artifact, replacing the cached copy. With no names, every installed component. |
 | `component remove <name>…` | Delete a copy from the writable cache. A read-only store is never touched. |

@@ -84,12 +84,12 @@ pub(crate) fn lane_active(config: &Config, store: &Store) -> bool {
 /// component is installed and `[documents]` is on — otherwise there is nowhere for them to go, so
 /// they keep their grammar.
 pub(crate) fn routes_to_documents(lang: &str, rel: &str, enabled: bool, component_installed: bool) -> bool {
-    #[cfg(feature = "documents")]
+    #[cfg(all(feature = "documents", feature = "intelligence"))]
     {
         let _ = component_installed;
         crate::lang::is_non_code(lang) || (enabled && crate::lang::is_document_markup(lang, Path::new(rel)))
     }
-    #[cfg(not(feature = "documents"))]
+    #[cfg(not(all(feature = "documents", feature = "intelligence")))]
     {
         enabled
             && component_installed
@@ -100,7 +100,7 @@ pub(crate) fn routes_to_documents(lang: &str, rel: &str, enabled: bool, componen
 /// Drop the document entries and tombstones of the paths a pass no longer tracks, in a build with no
 /// document rows to flush: the entry is the whole tracking state, and the `.doc.msgpack` blob follows
 /// the blob GC once nothing names it (ADR-0064).
-#[cfg(not(feature = "documents"))]
+#[cfg(not(all(feature = "documents", feature = "intelligence")))]
 pub(crate) fn purge_entries(store: &mut Store, paths: &[String]) {
     for rel in paths {
         store.remove_doc(rel);
@@ -186,6 +186,7 @@ pub(crate) fn process_doc(
     let started = Instant::now();
     match extract_with_component(&abs, rel, &mime_type, &doc_config, extractor.as_ref()) {
         Ok(ComponentDoc::Extracted(mut doc)) => {
+            crate::extract::doc_ner::apply_component_ner(&mut doc, &doc_config, store.ner_extractor());
             doc.config_digest.clone_from(&filters.doc_digest);
             let chunk_count = doc.chunks.len();
             let over_chunk_cap = chunk_count > documents.max_chunks_per_document;
@@ -285,5 +286,62 @@ pub(crate) fn process_doc(
                 },
             ),
         },
+    }
+}
+
+#[cfg(test)]
+#[path = "scanner_docs_component_fault_tests.rs"]
+mod fault_tests;
+
+#[cfg(test)]
+#[path = "scanner_docs_component_ner_tests.rs"]
+mod ner_tests;
+
+#[cfg(test)]
+#[path = "scanner_docs_component_stamp_tests.rs"]
+mod stamp_tests;
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::routes_to_documents;
+
+    #[test]
+    fn prose_routes_to_documents_on_its_language_alone() {
+        // A language with no code grammar is a document; whether the tier or the helper has to be on
+        // depends on which extractor this build links.
+        #[cfg(all(feature = "documents", feature = "intelligence"))]
+        {
+            assert!(routes_to_documents("markdown", "notes.md", false, false));
+            assert!(routes_to_documents("toml", "settings.toml", false, false));
+        }
+        #[cfg(not(all(feature = "documents", feature = "intelligence")))]
+        {
+            // The component lane reads prose only when a helper is installed and `[documents]` is on.
+            assert!(routes_to_documents("markdown", "notes.md", true, true));
+            assert!(routes_to_documents("toml", "settings.toml", true, true));
+            assert!(!routes_to_documents("markdown", "notes.md", true, false));
+            assert!(!routes_to_documents("toml", "settings.toml", false, true));
+        }
+    }
+
+    #[test]
+    fn markup_routes_by_the_tier_this_build_links() {
+        let (lang, rel) = ("html", "page.html");
+        assert!(crate::lang::is_document_markup(lang, Path::new(rel)));
+        #[cfg(all(feature = "documents", feature = "intelligence"))]
+        {
+            // The in-core extractor reads markup: `[documents]` decides.
+            assert!(routes_to_documents(lang, rel, true, false));
+            assert!(!routes_to_documents(lang, rel, false, false));
+        }
+        #[cfg(not(all(feature = "documents", feature = "intelligence")))]
+        {
+            // The component lane reads it only when the helper is installed and `[documents]` is on.
+            assert!(routes_to_documents(lang, rel, true, true));
+            assert!(!routes_to_documents(lang, rel, true, false));
+            assert!(!routes_to_documents(lang, rel, false, true));
+        }
     }
 }

@@ -36,7 +36,7 @@ const BASELINE_ENV: &[(&str, &str)] = &[
 /// Run `spec` in `root`. A non-zero exit from a grep-style command is tolerated (`git grep` exits
 /// 1 on "no match", which is a legitimate empty output); failing to spawn, or a signal/exit >1,
 /// is an error so a typo'd command cannot masquerade as a tiny baseline.
-pub fn run_baseline(root: &Path, spec: &BaselineSpec, count: fn(&str) -> u64) -> Result<BaselineRun> {
+pub fn run_baseline(root: &Path, spec: &BaselineSpec, count: impl Fn(&str) -> u64) -> Result<BaselineRun> {
     let started = std::time::Instant::now();
     let mut text = String::new();
     let mut files: Vec<(String, String)> = Vec::new();

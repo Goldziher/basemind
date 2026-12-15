@@ -60,7 +60,8 @@ pub use semantic::RerankHelperProxy;
 pub use semantic::SemanticHelperProxy;
 pub use sidecar::{AlefOpener, HelperOpener, OpenRequest, Sidecar};
 pub use supervisor::{
-    BatchInput, BatchReply, DocumentInput, EmbedReply, ExtractReply, RerankReply, Supervisor, SupervisorOptions,
+    BatchInput, BatchReply, DocumentInput, EmbedReply, ExtractReply, NerReply, RerankReply, Supervisor,
+    SupervisorOptions,
 };
 
 /// Most files one helper call carries.

@@ -275,7 +275,7 @@ fn requeue_pending_code(
 /// Mark each of `damaged` for extraction again through `mark`, and write the file map that says
 /// so: the lanes run after the pass's own flush, and a mark left in memory would be lost with a
 /// one-shot process. A failed write only logs; the debts stay, and the next pass marks again.
-#[cfg(any(feature = "code-search", feature = "documents"))]
+#[cfg(any(feature = "code-search", all(feature = "documents", feature = "intelligence")))]
 pub(crate) fn extract_again(store: &mut Store, damaged: &[String], mark: fn(&mut Store, &str)) {
     if damaged.is_empty() {
         return;
@@ -325,8 +325,9 @@ fn flush_doc_batches_if_any(
 }
 
 /// Purge `documents` LanceDB rows + `doc_files` entries for docs removed since the last scan. Called
-/// after the batch flush so it reuses an already-open LanceStore. Only referenced under `documents`.
-#[cfg(feature = "documents")]
+/// after the batch flush so it reuses an already-open LanceStore. Only referenced under the in-core
+/// document stack.
+#[cfg(all(feature = "documents", feature = "intelligence"))]
 pub(crate) fn flush_doc_removals_if_any(
     store: &mut Store,
     config: &Config,

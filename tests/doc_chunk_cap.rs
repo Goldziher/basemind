@@ -1,3 +1,4 @@
+#![cfg(all(feature = "documents", feature = "intelligence"))]
 //! `[documents] max_chunks_per_document` bounds embedding whichever chunker cut the document: a
 //! Markdown file xberg chunks past the cap is never sent to the embedder, and keeps its chunks so
 //! the lexical lane can still find it. The embedder is a stand-in that counts its calls, so no model

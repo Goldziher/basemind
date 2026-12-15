@@ -1,3 +1,4 @@
+#![cfg(feature = "intelligence")]
 //! `resources/*` through the in-process rmcp client.
 
 use rmcp::ServiceExt;

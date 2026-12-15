@@ -101,9 +101,17 @@ fn language_rule(config: &Config, filters: &Filters, abs: &Path, rel: &str) -> O
 
 /// Whether the document lane extracts `rel`: the lane is built in, its scope allows the path and
 /// its format is one the lane reads.
-#[cfg(feature = "documents")]
+#[cfg(all(feature = "documents", feature = "intelligence"))]
 fn is_indexed_document(config: &Config, filters: &Filters, abs: &Path, rel: &str) -> bool {
     filters.doc_allowed(rel) && crate::scanner_docs::should_extract_document_as(abs, &config.documents, None).is_some()
+}
+
+/// The same question for the component lane, which admits a format its helper may cover.
+#[cfg(all(feature = "documents", not(feature = "intelligence")))]
+fn is_indexed_document(config: &Config, filters: &Filters, abs: &Path, rel: &str) -> bool {
+    filters.doc_allowed(rel)
+        && crate::scanner_docs_admission::should_extract_document_unstacked(abs, &config.documents, None, true)
+            .is_some()
 }
 
 #[cfg(not(feature = "documents"))]

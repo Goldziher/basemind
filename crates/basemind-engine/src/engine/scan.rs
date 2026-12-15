@@ -225,7 +225,11 @@ impl Workspace {
         // LanceDB store: without this the scan would write locally while every search read the
         // helper, an answer with no rows (ADR-0065). Binding the backend also rewires the retrieval
         // kept for the searches that follow, so reads and the next pass agree.
-        #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+        #[cfg(any(
+            feature = "memory",
+            feature = "code-search",
+            all(feature = "documents", feature = "intelligence")
+        ))]
         let retrieval = match self.host_vector_backend() {
             Some(host) => {
                 let retrieval = retrieval.backend(host);
@@ -452,6 +456,6 @@ fn settled_documents(owed: &[PathBuf], still_owed: &std::collections::HashSet<Pa
 #[path = "scan_resume_tests.rs"]
 mod resume_tests;
 
-#[cfg(all(test, feature = "code-search", feature = "documents"))]
+#[cfg(all(test, feature = "code-search", feature = "documents", feature = "intelligence"))]
 #[path = "vector_seam_tests.rs"]
 mod seam_tests;

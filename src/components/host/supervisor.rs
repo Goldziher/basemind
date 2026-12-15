@@ -30,13 +30,18 @@ use crate::components::{InstallPolicy, Installed, Registry};
 mod documents_impl;
 #[path = "supervisor_embed.rs"]
 mod embed_impl;
+#[path = "supervisor_ner.rs"]
+mod ner_impl;
 #[path = "supervisor_rerank.rs"]
 mod rerank_impl;
+#[path = "supervisor_tokenize.rs"]
+mod tokenize_impl;
 #[path = "supervisor_vector.rs"]
 mod vector_impl;
 
 pub use documents_impl::{DocumentInput, ExtractReply};
 pub use embed_impl::EmbedReply;
+pub use ner_impl::NerReply;
 pub use rerank_impl::RerankReply;
 
 /// One module lookup a module component answers: the importer, the specifier as extracted, and

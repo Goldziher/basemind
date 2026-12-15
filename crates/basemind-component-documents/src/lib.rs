@@ -132,20 +132,23 @@ fn text_source(mime: &str, bytes: &[u8]) -> Option<String> {
 /// Whether this build's xberg features cover a document the host classified as `mime`.
 ///
 /// The host sends every document the document tier admitted, so a format this build does not link
-/// is declined per file and the core's own extractor answers it: HEIC here, because its feature
-/// carries libheif, and anything else outside the formats this build links. PDF is covered:
-/// `xberg/pdf` is the native Rust engine, not the optional pdfium renderer. An image is covered
-/// when the `ocr` feature is on; without it xberg would return metadata and no text.
+/// is declined per file and the core's own extractor answers it: HEIC without the `heic` feature,
+/// and anything else outside the formats this build links. PDF is covered: `xberg/pdf` is the
+/// native Rust engine, not the optional pdfium renderer. An image is covered when the `ocr`
+/// feature is on; without it xberg would return metadata and no text. HEIC and HEIF need the
+/// `heic` feature too, which decodes them with the pure-Rust `heifer` decoder.
 #[must_use]
 pub fn covers(mime: &str) -> bool {
     let mime = mime.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    let heif = matches!(mime.as_str(), "image/heic" | "image/heif");
     mime.starts_with("text/")
         || mime == "application/pdf"
         // An image is a document only when OCR is compiled in: without it xberg returns metadata
         // and no text, so the core's extractor (which may have the tier) should answer instead.
         || (cfg!(feature = "ocr")
             && mime.starts_with("image/")
-            && !matches!(mime.as_str(), "image/svg+xml" | "image/heic" | "image/heif"))
+            && mime != "image/svg+xml"
+            && (!heif || cfg!(feature = "heic")))
         || mime == "message/rfc822"
         || mime.contains("officedocument")
         || mime.contains("opendocument")
@@ -692,6 +695,11 @@ impl BasemindComponent for DocumentsComponent {
             Request::Rerank(_) => {
                 return Err(ComponentCallError::new(
                     "documents answers document text, not rerank batches",
+                ));
+            }
+            Request::Ner(_) | Request::Tokenize(_) => {
+                return Err(ComponentCallError::new(
+                    "documents answers document text, not NER or token counting",
                 ));
             }
             Request::VectorUpsert(_)

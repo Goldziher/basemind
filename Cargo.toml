@@ -105,7 +105,7 @@ tokenizer = ["basemind-engine/tokenizer", "dep:xberg"]
 # `analysis` umbrellas are deliberately not used: they also pull in archives, sqlite, svg
 # rasterisation, wordperfect, hwp, iwork and diff, none of which basemind reaches. HEIC is the
 # `documents-heic` tier.
-documents = ["basemind-engine/documents", "intelligence", "tokenizer"]
+documents = ["basemind-engine/documents", "tokenizer"]
 
 # Tesseract OCR for images and PDFs with no text layer. Its own tier because it compiles leptonica
 # and tesseract from source through cmake.
@@ -207,16 +207,27 @@ sql-ast = ["basemind-engine/sql-ast"]
 # check-core-size.sh` gates this set (#844).
 slim = ["comms", "code-intel-js", "code-intel-stack"]
 
+# One engine component linked in-process, for parity tests and distributors (epic #843). The shipped
+# `slim` build answers through the helper instead; `full` is the union of these bundles.
+#
+# `bundle-semantic` carries the semantic helper's in-core stack: the vector store and embedder
+# (`intelligence`), the chunk and lexical lanes, the memory collection, NER and the tokenizer (#854).
+bundle-semantic = ["intelligence", "code-search", "memory", "documents-ner", "tokenizer"]
+
+# `bundle-documents` carries the documents helper's in-core stack: extraction, OCR and HEIC (#855).
+bundle-documents = ["documents", "documents-ocr", "documents-heic", "intelligence"]
+
+# `bundle-resolver-python` carries ty's module resolver in-process, the parity baseline for
+# `resolver-python` (#853).
+bundle-resolver-python = ["code-intel-python"]
+
 full = [
-  "documents",
-  "documents-ocr",
-  "documents-heic",
-  "documents-ner",
-  "memory",
+  "bundle-semantic",
+  "bundle-documents",
+  "bundle-resolver-python",
   "comms",
   "code-intel",
   "code-intel-scip",
-  "code-search",
   "sql-ast",
 ]
 
@@ -428,16 +439,16 @@ required-features = ["code-intel-ty"]
 
 [[example]]
 name = "doc_measure"
-required-features = ["documents"]
+required-features = ["documents", "intelligence"]
 
 [[example]]
 name = "doc_isolation_bench"
-required-features = ["documents"]
+required-features = ["documents", "intelligence"]
 
 [[example]]
 name = "retrieval_bench"
 path = "examples/retrieval_bench/main.rs"
-required-features = ["documents"]
+required-features = ["documents", "intelligence"]
 
 [[bench]]
 name = "extract"
