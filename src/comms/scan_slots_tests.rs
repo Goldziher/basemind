@@ -63,10 +63,12 @@ async fn a_queued_scan_whose_caller_gave_up_never_runs() {
     assert!(outcome.is_none(), "an abandoned wait reports that nothing ran");
     assert_eq!(RAN.load(Ordering::SeqCst), 0);
     drop(held);
-    let ran = on_blocking_slot_unless(&SLOTS, std::future::pending(), || RAN.fetch_add(1, Ordering::SeqCst) + 1)
-        .await
-        .expect("a free slot runs the scan")
-        .expect("blocking work");
+    let ran = on_blocking_slot_unless(&SLOTS, std::future::pending(), || {
+        RAN.fetch_add(1, Ordering::SeqCst) + 1
+    })
+    .await
+    .expect("a free slot runs the scan")
+    .expect("blocking work");
     assert_eq!(ran, 1);
 }
 
