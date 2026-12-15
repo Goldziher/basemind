@@ -51,7 +51,14 @@ pub(super) fn resolve_intra_retrying(
     let Some(neutral) = neutralize_conditionals(src) else {
         return Err(failure);
     };
-    resolve_intra(engine, lang, &neutral).map_err(|_| failure)
+    resolve_intra(engine, lang, &neutral).map_err(|retry| failure_to_report(failure, retry))
+}
+
+/// The failure to report when the retry on the neutralised source failed too: the retry's when it
+/// parsed and gave up on a budget or an engine error, since the file then does parse and the first
+/// failure's syntax error is not why it degrades; the first failure's when the retry fails to parse.
+fn failure_to_report(first: StackgraphFailure, retry: StackgraphFailure) -> StackgraphFailure {
+    if is_parse_failure(&retry) { first } else { retry }
 }
 
 fn is_parse_failure(failure: &StackgraphFailure) -> bool {

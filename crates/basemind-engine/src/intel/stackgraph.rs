@@ -49,6 +49,8 @@ use crate::once_map::OnceMap;
 mod admission;
 #[path = "stackgraph_bash.rs"]
 mod bash;
+#[path = "stackgraph_caps.rs"]
+mod caps;
 #[path = "stackgraph_cause.rs"]
 mod cause;
 #[path = "stackgraph_go.rs"]
@@ -373,24 +375,21 @@ const STACKGRAPH_BUDGET: std::time::Duration = std::time::Duration::from_secs(3)
 /// process from ~2 GB to >11 GB on a large monorepo. Legitimate files stay orders of magnitude below.
 const MAX_PARTIAL_PATHS: usize = 50_000;
 
-/// Cap on graph-builder steps (one per executed `.tsg` statement / evaluated value) per file. A 5 s
-/// wall-clock budget alone let four parallel workers each reach several GB on files of only 3-12 KB.
+/// Default cap on graph-builder steps (one per executed `.tsg` statement) per file; see [`caps::caps_for`].
+/// A wall-clock budget alone let four parallel workers each reach several GB on files of 3-12 KB.
 const MAX_STEPS: usize = 600_000;
 
 /// Upper bound on the extension work (candidate paths appended) one stitching phase performs before
-/// it yields to the cancellation check. This is the bound that actually limits memory. The vendored
-/// stitcher polls its cancellation flag once per *phase*, and a phase used to extend every path of
-/// the previous one without limit, so on a file whose path frontier multiplies each level one phase
-/// could allocate gigabytes between two polls: [`MAX_STEPS`] and [`MAX_PARTIAL_PATHS`] were only ever
-/// compared at those boundaries and never got the chance to trip. Unfinished work stays queued for
-/// the next phase, so the paths found are unchanged. Small enough that one phase is ~100 KB of
-/// transient state, large enough that the poll cost is noise.
+/// it yields to the cancellation check, and so the bound that actually limits memory. The vendored
+/// stitcher polls its flag once per *phase*, and an unbounded phase on a file whose path frontier
+/// multiplies each level could allocate gigabytes between two polls, so [`MAX_STEPS`] and
+/// [`MAX_PARTIAL_PATHS`] never got to trip. Unfinished work stays queued for the next phase, so the
+/// paths found are unchanged. Small enough that one phase is ~100 KB of transient state.
 const STITCH_PHASE_WORK: usize = 256;
 
-/// Stitching phases one file may run (both passes together) before resolution is abandoned. With
-/// [`STITCH_PHASE_WORK`] this caps the extension work per file at about one million candidate
-/// paths, which bounds the per-file arenas to the hundreds of MB rather than the unbounded growth
-/// seen before. A file that hits it degrades to the tree-sitter `locals` fallback.
+/// Default stitching phases one file may run (both passes together) before resolution is abandoned; see
+/// [`caps::caps_for`]. With [`STITCH_PHASE_WORK`] this caps the extension work per file at about one
+/// million candidate paths, bounding the per-file arenas. A file that hits it degrades to `locals`.
 const MAX_STITCH_PHASES: usize = 4_096;
 
 /// The `at` label the vendored stitcher passes to its cancellation flag once per phase.
@@ -408,6 +407,8 @@ struct Deadline {
     steps: std::sync::atomic::AtomicUsize,
     /// Stitching phases started so far; see [`MAX_STITCH_PHASES`].
     phases: std::sync::atomic::AtomicUsize,
+    /// The step and phase caps this file runs under.
+    caps: caps::Caps,
     /// Set once the clock budget is seen spent, so later polls answer without reading the clock.
     timed_out: std::sync::atomic::AtomicBool,
 }
@@ -424,6 +425,7 @@ impl Deadline {
             paths: std::sync::atomic::AtomicUsize::new(0),
             steps: std::sync::atomic::AtomicUsize::new(0),
             phases: std::sync::atomic::AtomicUsize::new(0),
+            caps: caps::Caps::DEFAULT,
             timed_out: std::sync::atomic::AtomicBool::new(false),
         }
     }
@@ -438,10 +440,10 @@ impl Deadline {
         use std::sync::atomic::Ordering::Relaxed;
         let (seen, over_count) = if stitching {
             let seen = self.phases.fetch_add(1, Relaxed);
-            (seen, seen > MAX_STITCH_PHASES)
+            (seen, seen > self.caps.phases)
         } else {
             let seen = self.steps.fetch_add(1, Relaxed);
-            (seen, seen > MAX_STEPS)
+            (seen, seen > self.caps.steps)
         };
         over_count || self.paths.load(Relaxed) > MAX_PARTIAL_PATHS || self.clock_spent(seen)
     }
@@ -470,9 +472,9 @@ impl Deadline {
         // The counters hold the polls made, and `expired` cancels on the value before its own
         // increment, so a count-cancelled poll leaves at least `MAX + 2`; `MAX + 1` is the poll the
         // clock cancelled while the count was still within budget.
-        let (reason, cause) = if self.steps.load(Relaxed) > MAX_STEPS + 1 {
+        let (reason, cause) = if self.steps.load(Relaxed) > self.caps.steps + 1 {
             (DegradedReason::NodeCap, FailureCause::StepCap)
-        } else if self.phases.load(Relaxed) > MAX_STITCH_PHASES + 1 {
+        } else if self.phases.load(Relaxed) > self.caps.phases + 1 {
             (DegradedReason::NodeCap, FailureCause::StitchCap)
         } else if self.paths.load(Relaxed) > MAX_PARTIAL_PATHS {
             (DegradedReason::NodeCap, FailureCause::PathCap)
@@ -544,7 +546,7 @@ fn stitch_file(
     let scratch::Scratch { graph, partials, db } = scratch;
     let file = graph.get_or_create_file("<file>");
     let globals = Variables::new();
-    let deadline = Deadline::start(STACKGRAPH_BUDGET);
+    let deadline = Deadline::start_for(STACKGRAPH_BUDGET, lang);
 
     let tree = engine
         .sgl
