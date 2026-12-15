@@ -203,6 +203,9 @@ pub struct ScanStats {
     /// (`[resources] hard_footprint_percent`). The pass is partial; the daemon sheds its hosted
     /// read stacks on seeing this.
     pub footprint_ceiling_hit: bool,
+    /// Set when a rescan of named paths ran over the whole tree instead, with the reason: only the
+    /// pool's rescan sets it.
+    pub escalated_to_full: Option<crate::store::FullScanReason>,
 }
 
 impl ScanStats {

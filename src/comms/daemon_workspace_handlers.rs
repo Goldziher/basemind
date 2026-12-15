@@ -107,6 +107,7 @@ impl Broker {
                     doc_timeouts: stats.doc_timeouts,
                     removed: stats.removed,
                     elapsed_ms: started.elapsed().as_millis() as u64,
+                    escalated_to_full: stats.escalated_to_full.map(|reason| reason.explain().to_owned()),
                 }
             }
             Ok(Err(
@@ -115,6 +116,10 @@ impl Broker {
             )) => CommsResponse::Error {
                 code: "invalid_identity".to_string(),
                 message: conflict.to_string(),
+            },
+            Ok(Err(busy @ crate::comms::workspace_pool::WorkspacePoolError::Busy { .. })) => CommsResponse::Error {
+                code: "rescan_busy".to_string(),
+                message: busy.to_string(),
             },
             Ok(Err(error)) => CommsResponse::Error {
                 code: "rescan_failed".to_string(),

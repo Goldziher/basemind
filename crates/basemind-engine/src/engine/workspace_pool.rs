@@ -25,6 +25,7 @@ use std::time::{Duration, Instant};
 
 use ahash::AHashMap;
 
+use crate::blob_gc_gate::{WaitEnd, poll_acquire};
 use crate::config::{self, Config};
 use crate::engine::workspace_target::WorkspaceTarget;
 use crate::scanner::{self, EmbedMode, ScanCancel, ScanSource, ScanStats};
@@ -79,7 +80,21 @@ pub enum WorkspacePoolError {
         open_root: PathBuf,
         requested_root: PathBuf,
     },
+    /// A scan waited the pool's [`PoolConfig::scan_wait`] for something that did not finish, so it
+    /// gave up rather than hold its caller. Nothing was scanned; the request may be retried.
+    #[error("workspace busy: waited {waited:?} for {waiting_on}; retry once it finishes")]
+    Busy {
+        /// What the scan was waiting for.
+        waiting_on: &'static str,
+        /// How long it waited.
+        waited: Duration,
+    },
 }
+
+/// What a scan waits for behind the blob sweep.
+const WAIT_SWEEP: &str = "the blob sweep";
+/// What a scan waits for behind another scan of the same workspace.
+const WAIT_SCAN: &str = "another scan of this workspace";
 
 /// The host's hosted read stacks, which the engine core never builds. The core asks them only
 /// whether a workspace is pinned by a live connection, and tells them when a workspace it drops
@@ -439,7 +454,13 @@ impl WorkspacePool {
             return Ok((ScanStats::default(), true));
         }
         // Taken here, not by the callers: every way into a scan passes through this function.
-        let _scanning = self.blob_gc.scanning();
+        let _scanning = match self
+            .blob_gc
+            .scanning_within(self.config.scan_wait, || cancel.is_cancelled())
+        {
+            Ok(guard) => guard,
+            Err(end) => return self.wait_ended(end, WAIT_SWEEP),
+        };
         let entry = self.get_or_open(target)?;
         entry.touch();
         let busy_guard = entry.begin_busy();
@@ -457,6 +478,18 @@ impl WorkspacePool {
         outcome
     }
 
+    /// The outcome of a scan that stopped waiting: cancelled is a cancelled pass, a timeout is
+    /// [`WorkspacePoolError::Busy`].
+    fn wait_ended(&self, end: WaitEnd, waiting_on: &'static str) -> Result<(ScanStats, bool), WorkspacePoolError> {
+        match end {
+            WaitEnd::Cancelled => Ok((ScanStats::default(), true)),
+            WaitEnd::TimedOut => Err(WorkspacePoolError::Busy {
+                waiting_on,
+                waited: self.config.scan_wait,
+            }),
+        }
+    }
+
     /// One pass over `entry`'s tree. The caller opened the entry and holds its busy guard; the
     /// store guard is released when this returns.
     fn scan_entry(
@@ -470,7 +503,6 @@ impl WorkspacePool {
     ) -> Result<(ScanStats, bool), WorkspacePoolError> {
         let mode = if embed { EmbedMode::Inline } else { EmbedMode::Deferred };
         let config = entry.config();
-        let rebuild_pending = entry.rebuild_pending();
         let gen_before = entry.full_scan_gen();
         // The store every pass writes through: the host's when an installed component owns this
         // workspace's vectors, this build's otherwise (ADR-0065). The daemon is the main writer, so
@@ -480,8 +512,28 @@ impl WorkspacePool {
         let retrieval = crate::retrieval_wiring::backend_for(&entry.root, &entry.identity.group);
         #[cfg(not(any(feature = "memory", feature = "documents", feature = "code-search")))]
         let retrieval = crate::retrieval_wiring::backend();
-        let mut store = entry.store.lock().unwrap_or_else(PoisonError::into_inner);
-        let full = full || rebuild_pending || store.needs_full_scan();
+        let mut store = match poll_acquire(self.config.scan_wait, || cancel.is_cancelled(), || {
+            match entry.store.try_lock() {
+                Ok(guard) => Some(guard),
+                Err(std::sync::TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
+                Err(std::sync::TryLockError::WouldBlock) => None,
+            }
+        }) {
+            Ok(guard) => guard,
+            Err(end) => return self.wait_ended(end, WAIT_SCAN),
+        };
+        // Read under the lock: a full pass that finished while this scan waited has paid what the
+        // index owed, and must not be paid for again.
+        let named = matches!(&paths, Some(p) if !p.is_empty());
+        let escalation = if full {
+            None
+        } else if entry.rebuild_pending() {
+            Some(store::FullScanReason::RebuildPending)
+        } else {
+            store.full_scan_reason()
+        };
+        let escalated = escalation.filter(|_| named);
+        let full = full || escalation.is_some();
         let incremental = matches!(paths, Some(ref p) if !full && !p.is_empty());
         if !incremental {
             let last = *entry.last_full.lock().unwrap_or_else(PoisonError::into_inner);
@@ -489,7 +541,7 @@ impl WorkspacePool {
                 && generation > gen_before
                 && (last_mode == EmbedMode::Inline || mode == EmbedMode::Deferred)
             {
-                return Ok((stats, false));
+                return Ok((ScanStats { escalated_to_full: escalated, ..stats }, false));
             }
         }
         if cancel.is_cancelled() {
@@ -553,7 +605,11 @@ impl WorkspacePool {
             let generation = entry.full_scan_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
             *entry.last_full.lock().unwrap_or_else(PoisonError::into_inner) = Some((generation, mode, report.stats));
         }
-        Ok((report.stats, report.cancelled || report.cap_hit))
+        let stats = ScanStats {
+            escalated_to_full: escalated,
+            ..report.stats
+        };
+        Ok((stats, report.cancelled || report.cap_hit))
     }
 
     fn notify_cleanup(&self) {

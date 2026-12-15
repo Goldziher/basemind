@@ -42,6 +42,9 @@ pub struct RescanReport {
     pub removed: usize,
     /// Wall-clock scan time in milliseconds.
     pub elapsed_ms: u64,
+    /// Why a rescan of named paths covered the whole tree, when it did. `None` from a daemon that
+    /// predates the field.
+    pub escalated_to_full: Option<String>,
 }
 
 const READ_CHUNK: usize = 8 * 1024;

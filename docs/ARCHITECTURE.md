@@ -1358,7 +1358,9 @@ Nothing waits forever. A coordination request must be answered within
 `comms: broker unresponsive`. Forwarded work (scan, embed, memory, git-history, index reads) is
 exempt. The stdio relay answers a request the daemon has not replied to within
 `BASEMIND_RELAY_REQUEST_TIMEOUT_SECS` (default 180, `0` disables) with a retryable `-32002
-backend_timeout` and drops the late reply. The wait of `agent_inbox {wait_secs}` is capped at 40 s
+backend_timeout` (its message says the backend was told to cancel) and drops the late reply. A scan waits at
+most `BASEMIND_SCAN_WAIT_SECS` (default 60) for the blob sweep or another scan of its workspace, then
+answers `rescan_busy`. The wait of `agent_inbox {wait_secs}` is capped at 40 s
 (`MAX_WAIT_SECS`; more is refused, not clamped) and belongs to the daemon:
 `AgentHub::wait_and_read` (`src/comms/agents_hub.rs`) reads, then sleeps on the store's arrivals
 signal and reads again, and ends when a read returns messages, at the deadline, when the client

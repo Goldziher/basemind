@@ -63,6 +63,7 @@ pub(super) fn writer_rescan(
         docs_text_fallback: stats.docs_text_fallback,
         doc_timeouts: stats.doc_timeouts,
         removed: stats.removed,
+        escalated_to_full: stats.escalated_to_full.map(|reason| reason.explain().to_owned()),
         ..RescanStats::default()
     })
 }
@@ -82,6 +83,7 @@ pub(super) fn pool_error(context: &str, error: WorkspacePoolError) -> EngineErro
         conflict @ (WorkspacePoolError::IdentityConflict { .. } | WorkspacePoolError::RootConflict { .. }) => {
             EngineError::invalid_argument(conflict.to_string())
         }
+        busy @ WorkspacePoolError::Busy { .. } => EngineError::busy(busy.to_string()),
         other => EngineError::internal(other.to_string()),
     };
     wrapped.settled().in_context(context)

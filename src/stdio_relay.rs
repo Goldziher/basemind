@@ -565,7 +565,9 @@ impl SessionState {
                     "error": {
                         "code": BACKEND_TIMEOUT_CODE,
                         "message": format!(
-                            "backend_timeout: {reason}; the request may or may not have been applied"
+                            "backend_timeout: {reason}; the backend was told to cancel the request (a scan stops \
+                             at its next file and keeps what it indexed), and it may or may not have been \
+                             applied; retry with narrower `paths`, or raise {REQUEST_TIMEOUT_ENV}"
                         ),
                         "data": { "retryable": true }
                     }

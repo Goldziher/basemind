@@ -73,6 +73,7 @@ Read only by a build with the `otel` feature; `basemind manual observability` ha
 | `BASEMIND_DAEMON_MEDIUM_CONCURRENCY` | half the cores, 2 to 8 | daemon | Whole-corpus reads (`code_grep`, `code_refs` importers and cycles, the CLI's impact, cycles, deadcode and overview) run at once. |
 | `BASEMIND_DAEMON_QUEUE_WAIT_MS` | `2000` | daemon | How long a heavy or whole-corpus call waits for a slot before it is answered `server_busy`. |
 | `BASEMIND_WARM_READ_STACKS` | `3` | daemon | Workspaces whose read stacks the daemon keeps loaded at once. |
+| `BASEMIND_SCAN_WAIT_SECS` | `60` | daemon | Seconds a rescan waits for the blob sweep or another scan of the same workspace before it is answered busy (`rescan_busy`); a rescan cancelled while waiting stops at once. |
 | `BASEMIND_HTTP_ADDR` | `127.0.0.1:51786` | daemon | Address of the HTTP front-end `BASEMIND_ALLOW_HTTP` enables, `host:port`; a non-loopback address is warned about. |
 
 The three admission settings apply to the whole daemon, which serves every workspace on the

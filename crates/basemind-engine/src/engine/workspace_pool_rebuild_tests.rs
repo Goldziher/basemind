@@ -41,6 +41,11 @@ fn a_workspace_opened_over_a_wiped_index_is_marked_and_rebuilt_by_the_next_resca
         .expect("rescan");
     assert!(!cancelled);
     assert_eq!(stats.updated, 2, "both files are re-extracted into the empty index");
+    assert_eq!(
+        stats.escalated_to_full,
+        Some(store::FullScanReason::RebuildPending),
+        "the response says why named paths became a full pass"
+    );
     assert!(!entry.rebuild_pending());
     let repopulated = pool
         .with_workspace(ws.path(), |s| {
@@ -62,4 +67,65 @@ fn a_populated_workspace_with_an_intact_index_is_not_queued_for_rebuild() {
     let pool = WorkspacePool::new(DEFAULT_HOT_CAP);
     let entry = pool.get_or_open(ws.path()).expect("open");
     assert!(!entry.rebuild_pending());
+}
+
+#[test]
+fn named_paths_on_a_healthy_index_scan_only_those_paths_and_report_no_escalation() {
+    store::init_isolated_cache();
+    let ws = super::tests::workspace_with_sources();
+    let pool = WorkspacePool::new(DEFAULT_HOT_CAP);
+    pool.rescan(ws.path(), None, false, false, &ScanCancel::default())
+        .expect("initial scan");
+
+    let (stats, cancelled) = pool
+        .rescan(
+            ws.path(),
+            Some(vec![PathBuf::from("alpha.rs")]),
+            false,
+            false,
+            &ScanCancel::default(),
+        )
+        .expect("rescan");
+
+    assert!(!cancelled);
+    assert_eq!(stats.escalated_to_full, None);
+    assert!(stats.scanned <= 1, "only the named path was looked at: {}", stats.scanned);
+}
+
+#[test]
+fn a_scan_waiting_on_another_scan_of_its_workspace_reports_busy_at_the_bound() {
+    store::init_isolated_cache();
+    let ws = super::tests::workspace_with_sources();
+    let pool = WorkspacePool::with_config(PoolConfig::default().with_scan_wait(Duration::from_millis(50)));
+    let entry = pool.get_or_open(ws.path()).expect("open");
+    let _other_scan = entry.store.lock().expect("store");
+
+    let outcome = pool.rescan(ws.path(), None, false, false, &ScanCancel::default());
+
+    assert!(
+        matches!(&outcome, Err(WorkspacePoolError::Busy { waiting_on, .. }) if waiting_on.contains("another scan")),
+        "{outcome:?}"
+    );
+}
+
+#[test]
+fn a_scan_waiting_on_the_blob_sweep_reports_busy_and_stops_when_cancelled() {
+    store::init_isolated_cache();
+    let ws = super::tests::workspace_with_sources();
+    let pool = WorkspacePool::with_config(PoolConfig::default().with_scan_wait(Duration::from_millis(50)));
+    let gate = pool.blob_gc_gate();
+    let _sweeping = gate.try_sweep(Duration::ZERO).expect("nothing is scanning");
+
+    let outcome = pool.rescan(ws.path(), None, false, false, &ScanCancel::default());
+    assert!(
+        matches!(&outcome, Err(WorkspacePoolError::Busy { waiting_on, .. }) if waiting_on.contains("sweep")),
+        "{outcome:?}"
+    );
+
+    let cancel = ScanCancel::default();
+    cancel.cancel();
+    let (_, cancelled) = pool
+        .rescan(ws.path(), None, false, false, &cancel)
+        .expect("a cancelled wait is a cancelled pass, not an error");
+    assert!(cancelled);
 }

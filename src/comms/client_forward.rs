@@ -80,6 +80,7 @@ impl CommsClient {
                 doc_timeouts,
                 removed,
                 elapsed_ms,
+                escalated_to_full,
             } => Ok(RescanReport {
                 scanned,
                 updated,
@@ -89,6 +90,7 @@ impl CommsClient {
                 doc_timeouts,
                 removed,
                 elapsed_ms,
+                escalated_to_full,
             }),
             other => Err(self.shape_err(other, "rescan")),
         }

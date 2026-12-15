@@ -61,6 +61,9 @@ pub const GIT_CACHE_MAX_BYTES_ENV: &str = "BASEMIND_GIT_CACHE_LOG_MAX_BYTES";
 pub const GREP_BLOOM_ENV: &str = "BASEMIND_GREP_BLOOM";
 /// Daemon-hosted read stacks kept warm at once.
 pub const WARM_READ_STACKS_ENV: &str = "BASEMIND_WARM_READ_STACKS";
+/// Seconds a scan waits for the blob sweep or another scan of its workspace before it reports the
+/// workspace busy.
+pub const SCAN_WAIT_ENV: &str = "BASEMIND_SCAN_WAIT_SECS";
 /// `off` skips the reference-resolution warm-up during a scan; any other value keeps it.
 pub const RESOLVE_WARM_ENV: &str = "BASEMIND_RESOLVE_WARM";
 /// `thread` or `process`: where document extraction runs.
@@ -172,6 +175,7 @@ pub fn engine_config_from(
     config.admission = AdmissionLimits::from_vars(|name| text(&lookup, name));
     config.pool.warm_read_stack_cap =
         crate::pool_config::warm_read_stack_cap_from(text(&lookup, WARM_READ_STACKS_ENV).as_deref());
+    config.pool.scan_wait = crate::pool_config::scan_wait_from(text(&lookup, SCAN_WAIT_ENV).as_deref());
     check_runtime_flags(&lookup)?;
     Ok(config)
 }

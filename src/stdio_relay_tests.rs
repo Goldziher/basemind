@@ -120,6 +120,9 @@ async fn unanswered_request_gets_a_timeout_error_and_the_late_reply_is_dropped()
     assert_eq!(error["id"], serde_json::json!(5));
     assert_eq!(error["error"]["code"], BACKEND_TIMEOUT_CODE);
     assert_eq!(error["error"]["data"]["retryable"], true);
+    let message = error["error"]["message"].as_str().expect("message text");
+    assert!(message.contains("told to cancel"), "{message}");
+    assert!(message.contains(REQUEST_TIMEOUT_ENV), "{message}");
 
     // The backend is told to stop the request the host gave up on, so it frees its admission.
     line.clear();

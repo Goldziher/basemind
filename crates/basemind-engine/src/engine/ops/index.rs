@@ -30,6 +30,8 @@ pub struct RescanStats {
     pub extract_failed: usize,
     /// Per-phase wall time and peak memory; empty when the scan ran elsewhere and did not report them.
     pub phases: Vec<ScanPhase>,
+    /// Why a rescan of named paths covered the whole tree, when it did.
+    pub escalated_to_full: Option<String>,
 }
 
 impl From<&ScanStats> for RescanStats {
@@ -46,6 +48,7 @@ impl From<&ScanStats> for RescanStats {
             skipped_no_lang: stats.skipped_no_lang,
             extract_failed: stats.extract_failed,
             phases: Vec::new(),
+            escalated_to_full: stats.escalated_to_full.map(|reason| reason.explain().to_owned()),
         }
     }
 }
@@ -78,6 +81,7 @@ impl RescanResponse {
             root,
             phases: stats.phases,
             not_indexed: Vec::new(),
+            escalated_to_full: stats.escalated_to_full,
         }
     }
 }

@@ -102,6 +102,9 @@ pub(super) fn print_forwarded(out: &mut impl std::io::Write, what: &str, report:
         "{what} via daemon: {} scanned, {} updated, {} docs indexed, {} removed ({} ms)",
         report.scanned, report.updated, report.docs_indexed, report.removed, report.elapsed_ms
     );
+    if let Some(reason) = &report.escalated_to_full {
+        let _ = writeln!(out, "scanned the whole tree instead of the named paths: {reason}");
+    }
     if report.docs_degraded > 0 || report.doc_timeouts > 0 {
         let _ = writeln!(
             out,

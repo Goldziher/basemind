@@ -11,6 +11,30 @@ use std::path::Path;
 use super::{HashRefs, Index, KeyOrder, LockHolder, Store, StoreError};
 use crate::index::IndexDb;
 
+/// Why a rescan of named paths ran over the whole tree instead: each is a state in which scanning
+/// only those paths would leave the index wrong.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FullScanReason {
+    /// The index is owed a rebuild (it was wiped, or its format changed).
+    RebuildPending,
+    /// The index lists no file yet.
+    EmptyIndex,
+    /// A scan of this workspace never finished, so its blobs are to be verified, which only a
+    /// full pass does.
+    BlobsUnverified,
+}
+
+impl FullScanReason {
+    /// The reason as a sentence a rescan response carries.
+    pub fn explain(self) -> &'static str {
+        match self {
+            Self::RebuildPending => "the index is owed a rebuild",
+            Self::EmptyIndex => "the index is empty",
+            Self::BlobsUnverified => "an earlier scan never finished, so its blobs are to be verified",
+        }
+    }
+}
+
 /// Open the group index of `view` for a writer, reconciling the file map `index` with it (see
 /// [`super::group`]). Returns the handle, whether a full scan must rebuild the view (in which
 /// case `index` lists no files any more) and whether the view's per-view index of an older release
@@ -101,17 +125,28 @@ impl Store {
         self._lock.is_some()
     }
 
-    /// Whether an incremental scan would be wrong for this store: a rebuild is pending, the file
-    /// map lists nothing, or its blobs are to be verified, which only a full pass does. The pending rebuild is read from the file map itself
-    /// ([`Index::rebuild_pending`]), so it outlives a process that died between writing the emptied
-    /// map and finishing the rebuild scan, whatever else the map still lists: the rebuild empties
-    /// `files` only, and a store with documents would otherwise pass for scanned.
+    /// Whether an incremental scan would be wrong for this store: see [`Self::full_scan_reason`].
     pub fn needs_full_scan(&self) -> bool {
+        self.full_scan_reason().is_some()
+    }
+
+    /// Why an incremental scan would be wrong for this store, or `None` when it would not: a rebuild
+    /// is pending, the file map lists nothing, or its blobs are to be verified, which only a full
+    /// pass does. The pending rebuild is read from the file map itself ([`Index::rebuild_pending`]),
+    /// so it outlives a process that died between writing the emptied map and finishing the rebuild
+    /// scan, whatever else the map still lists: the rebuild empties `files` only, and a store with
+    /// documents would otherwise pass for scanned.
+    pub fn full_scan_reason(&self) -> Option<FullScanReason> {
         crate::scan_evidence::settle_dead_hosts();
-        self.index_rebuild_needed
-            || self.index.rebuild_pending
-            || (self.index.files.is_empty() && self.index.doc_files.is_empty())
-            || crate::scan_evidence::blobs_need_verifying(&self.basemind_dir)
+        if self.index_rebuild_needed || self.index.rebuild_pending {
+            Some(FullScanReason::RebuildPending)
+        } else if self.index.files.is_empty() && self.index.doc_files.is_empty() {
+            Some(FullScanReason::EmptyIndex)
+        } else if crate::scan_evidence::blobs_need_verifying(&self.basemind_dir) {
+            Some(FullScanReason::BlobsUnverified)
+        } else {
+            None
+        }
     }
 
     /// Take the workspace lock for a scan into a store opened without it, and keep it. Refused with
