@@ -562,6 +562,32 @@ fn a_hosted_rescan_reaches_the_component_install_hook() {
     );
 }
 
+/// A hosted session's rescan stops on its own call's token: the call was cancelled (the client, or
+/// the relay in front of it, gave up), so the pass ends as a cancelled one, the pool's drain token,
+/// which every other scan shares, stays untripped, and the install hook a finished pass reaches is
+/// not reached.
+#[test]
+fn a_hosted_rescan_stops_on_its_calls_own_token() {
+    store::init_isolated_cache();
+    let pool = std::sync::Arc::new(WorkspacePool::new(DEFAULT_HOT_CAP));
+    let workspace = workspace_with_sources();
+    let call = pool.scan_cancel().child();
+    call.cancel();
+
+    let (_, cancelled) = pool
+        .hosted_rescan_until(workspace.path(), None, true, false, false, &call)
+        .expect("a cancelled pass is an answer, not an error");
+
+    assert!(cancelled, "the call's token stops the pass");
+    assert!(!pool.scan_cancel().is_cancelled(), "only this call was cancelled");
+    assert_eq!(pool.install_checks(), 0, "a cancelled pass reaches no after-scan work");
+    let (stats, cancelled) = pool
+        .hosted_rescan(workspace.path(), None, true, false, false)
+        .expect("the next call scans");
+    assert!(!cancelled);
+    assert_eq!(stats.scanned, 2);
+}
+
 /// A refresh writes the import graph under a hosted session's feet: it advances the generation the
 /// stack's cached caches and cursors are keyed by, so the session rebuilds them instead of serving
 /// the edges of the engine that fell back.

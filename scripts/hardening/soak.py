@@ -77,6 +77,17 @@ time.sleep(3600)
 DIR_PARTS_DEPTH = 6
 
 FEATURE_TOOLS = ("code_search", "docs_search", "memory_save", "memory_search")
+# The CLI commands the workload itself runs as one-shots: a census that catches one mid-flight is
+# sampling the harness, not a process basemind left behind.
+WORKLOAD_COMMANDS = frozenset({"status", "code", "git", "rescan", "scan", "comms"})
+
+
+def harness_launched(role: str) -> bool:
+    """Whether a process of `role` is one the workload starts and ends itself: a session or a one-shot."""
+    if role == "serve":
+        return True
+    command = role.removeprefix("cli:").split(" ", 1)[0]
+    return role.startswith("cli:") and command in WORKLOAD_COMMANDS
 
 
 class Sampler(threading.Thread):
@@ -99,6 +110,7 @@ class Sampler(threading.Thread):
     def sample_once(self) -> dict[int, str]:
         procs = owned_processes(self.iso.root)
         census: dict[str, int] = {}
+        resident = 0
         roles: dict[int, str] = {}
         for pid, argv in procs.items():
             s = sample_pid(pid)
@@ -108,6 +120,7 @@ class Sampler(threading.Thread):
             roles[pid] = role
             key = role.split(":", 1)[0]
             census[key] = census.get(key, 0) + 1
+            resident += not harness_launched(role)
             if role == "daemon":
                 self.daemon_pids.add(pid)
             prev = self._last_cpu.get(pid)
@@ -151,7 +164,15 @@ class Sampler(threading.Thread):
                 "comms_parts": comms.parts,
             }
         )
-        self.sink.write({"kind": "census", "phase": self.phase, "counts": census, "total": sum(census.values())})
+        self.sink.write(
+            {
+                "kind": "census",
+                "phase": self.phase,
+                "counts": census,
+                "total": sum(census.values()),
+                "resident": resident,
+            }
+        )
         return roles
 
 

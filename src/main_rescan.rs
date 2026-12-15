@@ -49,7 +49,7 @@ pub(super) fn cmd_rescan(
         "rescan",
         LockHolder::Rescan,
     )?;
-    let full = full || standalone_absent || store.needs_full_scan();
+    let full = full || standalone_absent || store.named_paths_full_scan_reason().is_some();
 
     let report = if full {
         scan_streaming(

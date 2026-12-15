@@ -796,8 +796,23 @@ impl WorkspacePool {
         embed: bool,
         verify: bool,
     ) -> Result<(ScanStats, bool), WorkspacePoolError> {
+        let cancel = self.core.scan_cancel();
+        self.hosted_rescan_until(target, paths, full, embed, verify, &cancel)
+    }
+
+    /// [`Self::hosted_rescan`] stopped by `cancel` as well, which follows the pool's drain token: a
+    /// session's own request, cancelled when its client gives up on it.
+    pub(crate) fn hosted_rescan_until(
+        self: &Arc<Self>,
+        target: impl Into<WorkspaceTarget>,
+        paths: Option<Vec<PathBuf>>,
+        full: bool,
+        embed: bool,
+        verify: bool,
+        cancel: &crate::scanner::ScanCancel,
+    ) -> Result<(ScanStats, bool), WorkspacePoolError> {
         let target = target.into();
-        let (stats, cancelled) = self.core.hosted_rescan(&target, paths, full, embed, verify)?;
+        let (stats, cancelled) = self.core.rescan_as(&target, paths, full, embed, verify, cancel)?;
         // A cancelled pass may have committed part of the tree; the install keeps its claim off a
         // scan that did not finish, so the next completed one decides. ~keep
         if !cancelled {

@@ -488,15 +488,19 @@ def analyze(records: list[dict[str, Any]], args: argparse.Namespace) -> Verdict:
         thread_rule(v, f"R4 {role} {pid} threads", by_pid[pid], marks, args)
 
     # ---- R5: no process accumulation during load ----
+    # Counted over the processes the workload did not start itself (`resident`): a sample that lands
+    # on one of its own one-shots or short sessions says nothing about what basemind leaves running.
+    # A record of an older soak carries only `total`.
     census = [r for r in records if r.get("kind") == "census" and r["phase"] == "load"]
     if len(census) >= 4:  # noqa: PLR2004
         half = len(census) // 2
-        first_max = max(r["total"] for r in census[:half])
-        second_max = max(r["total"] for r in census[half:])
+        first_max = max(r.get("resident", r["total"]) for r in census[:half])
+        second_max = max(r.get("resident", r["total"]) for r in census[half:])
         v.add(
             "R5 no process accumulation under load",
             second_max <= first_max,
-            f"max live processes of the run: first half {first_max}, second half {second_max}",
+            f"max resident processes (the workload's own one-shots and sessions excluded): "
+            f"first half {first_max}, second half {second_max}",
         )
     else:
         v.add("R5 no process accumulation under load", False, f"{len(census)} census samples in load")

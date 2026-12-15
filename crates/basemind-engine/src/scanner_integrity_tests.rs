@@ -594,8 +594,8 @@ fn a_torn_chunk_sidecar_is_rebuilt_by_the_next_pass() {
     assert!(matches!(store.peek_chunk_state(&hash_hex), Ok(Some(_))));
 }
 
-/// A workspace whose blobs are to be verified is scanned in full even when only some paths were
-/// asked for: an incremental pass looks at those paths alone.
+/// A workspace whose blobs are to be verified owes a full pass, the only one that withdraws the
+/// request: an incremental pass verifies the paths it scans alone.
 #[test]
 fn a_workspace_awaiting_verification_needs_a_full_scan() {
     init_isolated_cache();

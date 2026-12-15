@@ -68,6 +68,34 @@ where
     .await
 }
 
+/// [`on_blocking_slot`] for a caller that can stop waiting: `None`, with `f` never run, when
+/// `abandoned` completes before a slot is free. Once a slot is held `f` runs to its end, as there.
+///
+/// A scan queued behind a long pass whose client has hung up would otherwise wait out that pass for
+/// a slot only to return at once, holding the daemon's work count the whole time.
+pub(crate) async fn on_blocking_slot_unless<T, F>(
+    slots: &'static AsyncGate,
+    abandoned: impl Future<Output = ()>,
+    f: F,
+) -> Option<Result<T, tokio::task::JoinError>>
+where
+    T: Send + 'static,
+    F: FnOnce() -> T + Send + 'static,
+{
+    let permit = tokio::select! {
+        biased;
+        () = abandoned => return None,
+        permit = slots.acquire() => permit,
+    };
+    Some(
+        tokio::task::spawn_blocking(crate::spans::carry(move || {
+            let _permit = permit;
+            f()
+        }))
+        .await,
+    )
+}
+
 /// Run the passes `next` yields, each on a blocking thread holding one of `slots`, until it yields
 /// none.
 ///

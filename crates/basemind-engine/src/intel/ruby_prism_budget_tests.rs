@@ -18,6 +18,7 @@ const METHODS: usize = 120;
 /// Time budget for the whole pass: the spike's 305 ms with generous headroom for a slower runner.
 const DEFAULT_BUDGET_MS: u64 = 3000;
 /// Growth of the peak resident size over the pass, in MB: the spike's 9.7 MB with headroom.
+#[cfg(unix)]
 const DEFAULT_BUDGET_RSS_MB: u64 = 128;
 
 fn synthetic_file(index: usize) -> String {

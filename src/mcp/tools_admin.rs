@@ -56,9 +56,10 @@ impl BasemindServer {
         Parameters(args): Parameters<Strict<IndexRescanParams>>,
         peer: rmcp::Peer<rmcp::RoleServer>,
         meta: rmcp::model::RequestMetaObject,
+        ct: tokio_util::sync::CancellationToken,
     ) -> Result<CallToolResult, McpError> {
         let progress = Some((&peer, meta.get_progress_token()));
-        self.answer(args, |p| self.index_rescan_with(p, progress)).await
+        self.answer(args, |p| self.index_rescan_with(p, progress, ct)).await
     }
 }
 
@@ -85,29 +86,47 @@ impl BasemindServer {
     /// Re-indexing is one of the few genuinely slow operations, so it reports MCP progress when the
     /// client supplies a token. The scan reports on a blocking thread; the notifications go out from
     /// this task, which is the one a task-capable client's `tasks/get` status mirrors.
+    ///
+    /// A hosted workspace's pass stops at its next per-file check once `ct` is cancelled (the
+    /// client, or the relay in front of it, gave up) or this call is dropped with its session: left
+    /// running, a pass nobody waits for held the workspace's writer, and every later rescan queued
+    /// behind it. The answer is then an error, never a partial pass presented as complete.
     async fn index_rescan_with(
         &self,
         p: IndexRescanParams,
         progress: Progress<'_>,
+        ct: tokio_util::sync::CancellationToken,
     ) -> Result<CallToolResult, McpError> {
         let (sender, mut events) = tokio::sync::mpsc::unbounded_channel();
         #[cfg(all(feature = "comms", any(unix, windows)))]
         let pool = self.state.pool.clone();
+        #[cfg(all(feature = "comms", any(unix, windows)))]
+        let cancel = pool.as_ref().map(|pool| CancelOnDrop(pool.scan_cancel().child()));
+        #[cfg(all(feature = "comms", any(unix, windows)))]
+        let scan_cancel = cancel.as_ref().map(|cancel| cancel.0.clone());
         let call = super::adapter::call_unpaged_custom(&self.state, "index_rescan", p, move |ws: &Workspace, p| {
             let mut progress = ChannelProgress(sender);
             #[cfg(all(feature = "comms", any(unix, windows)))]
-            if let Some(pool) = &pool {
+            if let (Some(pool), Some(cancel)) = (&pool, &scan_cancel) {
                 return ws.index_rescan(p, &mut progress, |ws, paths| {
-                    super::daemon_forward::writer_rescan(ws, pool, paths, false, true, true)
+                    super::daemon_forward::writer_rescan_until(ws, pool, paths, false, true, true, cancel)
                 });
             }
             ws.index_rescan(p, &mut progress, Workspace::rescan_own_store)
         });
         tokio::pin!(call);
+        let mut given_up = false;
         let result = loop {
             tokio::select! {
                 biased;
                 Some(event) = events.recv() => emit(&progress, event).await,
+                () = ct.cancelled(), if !given_up => {
+                    given_up = true;
+                    #[cfg(all(feature = "comms", any(unix, windows)))]
+                    if let Some(cancel) = &cancel {
+                        cancel.0.cancel();
+                    }
+                }
                 result = &mut call => break result,
             }
         };
@@ -115,6 +134,18 @@ impl BasemindServer {
             emit(&progress, event).await;
         }
         result
+    }
+}
+
+/// Trips a hosted pass's token when the call that runs it ends, however it ends: a call dropped with
+/// its session is a client that stopped waiting. Tripping it after the pass returned changes nothing.
+#[cfg(all(feature = "comms", any(unix, windows)))]
+struct CancelOnDrop(crate::scanner::ScanCancel);
+
+#[cfg(all(feature = "comms", any(unix, windows)))]
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.cancel();
     }
 }
 

@@ -525,15 +525,19 @@ impl WorkspacePool {
             Err(end) => return self.wait_ended(end, WAIT_SCAN),
         };
         // Read under the lock: a full pass that finished while this scan waited has paid what the
-        // index owed, and must not be paid for again.
+        // index owed, and must not be paid for again. Named paths over blobs owed a verification
+        // stay a scan of those paths, verifying theirs (`FullScanReason::widens_named_paths`). ~keep
         let named = matches!(&paths, Some(p) if !p.is_empty());
         let escalation = if full {
             None
         } else if entry.rebuild_pending() {
             Some(store::FullScanReason::RebuildPending)
+        } else if named {
+            store.named_paths_full_scan_reason()
         } else {
             store.full_scan_reason()
         };
+        let verify = verify || (named && escalation.is_none() && store.needs_full_scan());
         let escalated = escalation.filter(|_| named);
         let full = full || escalation.is_some();
         let incremental = matches!(paths, Some(ref p) if !full && !p.is_empty());
