@@ -24,9 +24,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import random
 import shutil
 import subprocess
+import tempfile
 import sys
 from pathlib import Path
 
@@ -88,8 +90,15 @@ def ingest(corpus: Path, basemind: str) -> list[str]:
     if wrote_config:
         config.write_text(CONFIG)
     try:
-        result = run([basemind, "scan"], corpus, SCAN_TIMEOUT_SECS, capture=True)
+        with tempfile.TemporaryDirectory(prefix="grade-external-index-") as data_home:
+            # A fresh data home, so the index is ingested rather than skipped as unchanged; the
+            # `scip ingest` line is an info event.
+            os.environ["BASEMIND_DATA_HOME"] = data_home
+            os.environ["RUST_LOG"] = "info"
+            result = run([basemind, "scan"], corpus, SCAN_TIMEOUT_SECS, capture=True)
     finally:
+        os.environ.pop("BASEMIND_DATA_HOME", None)
+        os.environ.pop("RUST_LOG", None)
         if wrote_config:
             config.unlink()
     lines = [line for line in (result.stdout or "").splitlines() if "scip ingest" in line]
@@ -106,10 +115,31 @@ def decode(scip: str, corpus: Path) -> dict:
     return json.loads(result.stdout)
 
 
+def roles(occurrence: dict) -> int:
+    """The occurrence's role bit set: `scip print --json` writes `symbol_roles` (v0.10) or `symbolRoles`."""
+    return occurrence.get("symbol_roles", occurrence.get("symbolRoles", 0))
+
+
+def document_path(document: dict) -> str:
+    """The document's repository-relative path under either spelling of the field."""
+    return document.get("relative_path", document.get("relativePath", ""))
+
+
 def span(occurrence: dict) -> tuple[int, int, int]:
-    """Line, start and end column of a SCIP range (three numbers, or four for a multi-line one)."""
-    numbers = occurrence["range"]
-    return numbers[0], numbers[1], numbers[2] if len(numbers) == 3 else numbers[3]
+    """Line, start and end column of an occurrence's range.
+
+    The range is three numbers (or four for a multi-line one) in `range`, or, from an indexer that
+    writes the typed form (scip-go), a `SingleLineRange` or `MultiLineRange` under `TypedRange`.
+    """
+    numbers = occurrence.get("range")
+    if numbers:
+        return numbers[0], numbers[1], numbers[2] if len(numbers) == 3 else numbers[3]
+    typed = occurrence.get("TypedRange") or {}
+    if "SingleLineRange" in typed:
+        single = typed["SingleLineRange"]
+        return single.get("line", 0), single.get("start_character", 0), single.get("end_character", 0)
+    multi = typed["MultiLineRange"]
+    return multi.get("start_line", 0), multi.get("start_character", 0), multi.get("end_character", 0)
 
 
 def bindings(documents: list[dict]) -> list[tuple[str, tuple, str, tuple, str]]:
@@ -118,16 +148,16 @@ def bindings(documents: list[dict]) -> list[tuple[str, tuple, str, tuple, str]]:
     for document in documents:
         for occurrence in document.get("occurrences", []):
             symbol = occurrence["symbol"]
-            if occurrence.get("symbolRoles", 0) & ROLE_DEFINITION and not symbol.startswith("local "):
-                definitions.setdefault(symbol, (document["relativePath"], span(occurrence)))
+            if roles(occurrence) & ROLE_DEFINITION and not symbol.startswith("local "):
+                definitions.setdefault(symbol, (document_path(document), span(occurrence)))
     found = []
     for document in documents:
         for occurrence in document.get("occurrences", []):
             symbol = occurrence["symbol"]
-            if occurrence.get("symbolRoles", 0) & ROLE_DEFINITION or symbol not in definitions:
+            if roles(occurrence) & ROLE_DEFINITION or symbol not in definitions:
                 continue
             def_path, def_span = definitions[symbol]
-            use_path, use_span = document["relativePath"], span(occurrence)
+            use_path, use_span = document_path(document), span(occurrence)
             if (use_path, use_span) != (def_path, def_span):
                 found.append((use_path, use_span, def_path, def_span, symbol))
     return found
