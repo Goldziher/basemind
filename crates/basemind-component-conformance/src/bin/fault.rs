@@ -248,6 +248,17 @@ impl FaultComponent {
             Request::VectorStamps(_) => Response::VectorStamped(VectorStamped { stamps: Vec::new() }),
             Request::VectorClear(_) => Response::VectorCleared(VectorCleared { deleted: 0 }),
             Request::VectorLexical(_) => Response::VectorLexed(VectorLexed { hits: Vec::new() }),
+            // Named entities and token counts are answered as emptily as the vector operations: the
+            // fault component owns no model, so these prove the wire shape travels and nothing more.
+            Request::Ner(batch) => Response::Nered(basemind_component_protocol::NerResult {
+                model: batch.model.clone(),
+                entities: Vec::new(),
+                reads: Vec::new(),
+            }),
+            Request::Tokenize(batch) => Response::Tokenized(basemind_component_protocol::TokenizeResult {
+                counts: vec![0; batch.texts.len()],
+                reads: Vec::new(),
+            }),
         }
     }
 }
