@@ -84,10 +84,23 @@ const LINES_PER_FILE: usize = 120;
 /// arena retention and rayon scheduling rather than from the corpus. That variance belongs in the
 /// intercept. Putting it in the slope instead would buy nothing here and would loosen the bound
 /// exactly where a real leak shows up first — at large N.
+///
+/// The default axis moved from ~146 MiB to ~610-650 MiB at the `locals` queries for Rust, C, C++,
+/// Kotlin, Dart and Elixir (#931): the corpus is Rust, so the resolve pass now binds every file,
+/// and its facts are held until the phase ends (the scan stays inside the footprint gate, which is
+/// why this is a higher intercept and not a leak: the peak falls back to ~250 MiB at the lanes
+/// phase). Measured by bisecting main: 277 MiB before the merge, 613 MiB at it.
+///
+/// A third axis, `code-intel` without `code-search`, runs the stack-graph resolve phase over the
+/// whole corpus: measured at ~410 MiB peak delta on a 4 000-file corpus (extract +196 MiB, resolve
+/// the rest), against ~45 MiB on the default axis. Like the `full` row, the cost is retained
+/// allocator arenas and graph state rather than per-file growth, so it lands in the intercept.
 const BASE_OVERHEAD_BYTES: u64 = if cfg!(feature = "code-search") {
     576 * 1024 * 1024
+} else if cfg!(feature = "code-intel") {
+    512 * 1024 * 1024
 } else {
-    256 * 1024 * 1024
+    640 * 1024 * 1024
 };
 
 /// Allowance per file scanned — the slope, and the half of this bound that does the work.
