@@ -211,6 +211,8 @@ const LAYERS: &[(&str, Layer)] = &[
     ("vector_backend", Core),
     ("vector_backend_memory", Core),
     ("rerank_seam", Core),
+    ("ner_seam", Core),
+    ("token_seam", Core),
     ("static_tier", Retrieval),
     ("vector_seam", Core),
     ("version", Core),
@@ -266,6 +268,13 @@ const KNOWN_VIOLATIONS: &[&str] = &[
     "crates/basemind-engine/src/store/fields.rs -> lance",
     "crates/basemind-engine/src/store.rs -> lance",
     "crates/basemind-engine/src/store_vector_tests.rs -> lance [test]",
+    // Test-only edges: the documents-component tests build their retrieval through the vector
+    // scanner's helper, and `doc_ner` reads the tiers' fixtures.
+    "crates/basemind-engine/src/extract/doc_ner.rs -> extract::doc_tiers [test]",
+    "crates/basemind-engine/src/scanner_docs_component_fault_tests.rs -> scanner_vectors [test]",
+    "crates/basemind-engine/src/scanner_docs_component_ner_tests.rs -> scanner_vectors [test]",
+    "crates/basemind-engine/src/scanner_docs_component_stamp_tests.rs -> scanner_vectors [test]",
+    "crates/basemind-engine/src/token_seam_tests.rs -> engine::tokens [test]",
 ];
 
 /// One module of the library: its path, the file holding it, whether it is test-only or a test hook

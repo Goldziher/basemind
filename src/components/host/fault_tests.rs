@@ -193,6 +193,7 @@ impl HelperOpener for FaultOpener {
             object_dir: self.object_dir.clone(),
             timeout: self.timeout,
             generation,
+            #[cfg(unix)]
             pid: AtomicU32::new(session.pid()),
             next_id: AtomicU64::new(1),
             session: Mutex::new(Some(session)),
@@ -214,6 +215,7 @@ struct FaultSidecar {
     /// How many of this component's children came before this one.
     generation: u32,
     /// Read without the session lock, so `stop` can signal a child whose call is still blocked.
+    #[cfg(unix)]
     pid: AtomicU32,
     next_id: AtomicU64,
     session: Mutex<Option<Session>>,
