@@ -792,7 +792,7 @@ impl Broker {
                 embed,
                 verify,
             } => {
-                self.on_rescan(root, workspace_id, group_id, paths, full, embed, verify)
+                self.on_rescan(root, workspace_id, group_id, paths, full, embed, verify, gone)
                     .await
             }
             CommsRequest::GitHistory { root, op } => self.on_git_history(root, op).await,
