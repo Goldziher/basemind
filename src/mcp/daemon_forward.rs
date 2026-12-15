@@ -34,15 +34,30 @@ pub(super) fn writer_rescan(
     embed: bool,
     verify: bool,
 ) -> Result<RescanStats, EngineError> {
+    writer_rescan_until(ws, pool, paths, full, embed, verify, &pool.scan_cancel())
+}
+
+/// [`writer_rescan`] that `cancel` stops too: an `index_rescan` call's own token, tripped when its
+/// client gives up on the call, so a pass nobody waits for does not hold the workspace's writer.
+pub(super) fn writer_rescan_until(
+    ws: &Workspace,
+    pool: &Arc<WorkspacePool>,
+    paths: Option<Vec<PathBuf>>,
+    full: bool,
+    embed: bool,
+    verify: bool,
+    cancel: &crate::scanner::ScanCancel,
+) -> Result<RescanStats, EngineError> {
     let target = crate::workspace_target::WorkspaceTarget::of(ws);
     let (stats, cancelled) = pool
-        .hosted_rescan(&target, paths, full, embed, verify)
+        .hosted_rescan_until(&target, paths, full, embed, verify, cancel)
         .map_err(|error| pool_error("host rescan", error))?;
     // A cancelled pass may have flushed a file map whose resolve pass never ran. The session keeps
     // its map until a completed pass, and the caller is told, as on the socket path. ~keep
     if cancelled {
         return Err(EngineError::internal(
-            "host rescan cancelled: the daemon is draining; retry against the next daemon",
+            "host rescan cancelled: the call was cancelled or the daemon is draining; files indexed before \
+             it stopped stay indexed, retry for the rest",
         ));
     }
     // A pass that changed nothing leaves the served map as it is: re-reading the index and

@@ -531,7 +531,7 @@ cache key through the ruleset stamp.
   existence, listing hash, link target) it saw. A scan re-observes exactly those paths, so a
   `tsconfig` `extends` target of any name, an ignored `package.json`, a probed file that appeared or
   vanished and an edited `.gitignore` all force the wholesale pass, whether or not the scan's own
-  walk lists them. A pass that read more than 20,000 hashed paths or 200,000 probes records nothing
+  walk lists them. A pass that read more than 200,000 hashed paths or 200,000 probes records nothing
   and leaves the scan wholesale every time (`inputs_unbounded`). The config files of the scan's
   candidate walk, chosen by name and hashed by content (`package.json`, `tsconfig*.json`,
   `pyproject.toml`, `Cargo.toml`, `go.mod`, ...), stay as a second guard for a manifest nothing has
@@ -1358,7 +1358,10 @@ Nothing waits forever. A coordination request must be answered within
 `comms: broker unresponsive`. Forwarded work (scan, embed, memory, git-history, index reads) is
 exempt. The stdio relay answers a request the daemon has not replied to within
 `BASEMIND_RELAY_REQUEST_TIMEOUT_SECS` (default 180, `0` disables) with a retryable `-32002
-backend_timeout` (its message says the backend was told to cancel) and drops the late reply. A scan waits at
+backend_timeout` (its message says the backend was told to cancel) and drops the late reply. A
+daemon-hosted `index_rescan` follows that cancellation, and the end of its session, at the scan's next
+per-file check; a forwarded rescan whose client hung up never runs if it was still queued for a scan
+slot, and no longer counts as work that refuses a `Stop`. A scan waits at
 most `BASEMIND_SCAN_WAIT_SECS` (default 60) for the blob sweep or another scan of its workspace, then
 answers `rescan_busy`. The wait of `agent_inbox {wait_secs}` is capped at 40 s
 (`MAX_WAIT_SECS`; more is refused, not clamped) and belongs to the daemon:

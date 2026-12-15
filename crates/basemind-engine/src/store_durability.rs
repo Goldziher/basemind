@@ -11,8 +11,7 @@ use std::path::Path;
 use super::{HashRefs, Index, KeyOrder, LockHolder, Store, StoreError};
 use crate::index::IndexDb;
 
-/// Why a rescan of named paths ran over the whole tree instead: each is a state in which scanning
-/// only those paths would leave the index wrong.
+/// Why a whole-tree pass is owed: each is a state an incremental pass does not repair.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FullScanReason {
     /// The index is owed a rebuild (it was wiped, or its format changed).
@@ -25,6 +24,15 @@ pub enum FullScanReason {
 }
 
 impl FullScanReason {
+    /// Whether a rescan of named paths must run over the whole tree instead: scanning only those
+    /// paths would leave the index wrong. Blobs owed a verification are not such a state: the named
+    /// paths are verified as they are scanned, and the rest wait for the next whole-tree pass.
+    /// Widening them made every named rescan of a large tree a full pass, which a client's timeout
+    /// cancelled before it could withdraw the request, so the next named rescan widened again.
+    pub fn widens_named_paths(self) -> bool {
+        !matches!(self, Self::BlobsUnverified)
+    }
+
     /// The reason as a sentence a rescan response carries.
     pub fn explain(self) -> &'static str {
         match self {
@@ -128,6 +136,12 @@ impl Store {
     /// Whether an incremental scan would be wrong for this store: see [`Self::full_scan_reason`].
     pub fn needs_full_scan(&self) -> bool {
         self.full_scan_reason().is_some()
+    }
+
+    /// Why a rescan of named paths must run over the whole tree instead, or `None` when scanning
+    /// them alone is right: [`Self::full_scan_reason`] narrowed by [`FullScanReason::widens_named_paths`].
+    pub fn named_paths_full_scan_reason(&self) -> Option<FullScanReason> {
+        self.full_scan_reason().filter(|reason| reason.widens_named_paths())
     }
 
     /// Why an incremental scan would be wrong for this store, or `None` when it would not: a rebuild

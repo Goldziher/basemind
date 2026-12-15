@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use crate::mcp::async_gate::AsyncGate;
 
-use super::{drain, on_blocking_slot};
+use super::{drain, on_blocking_slot, on_blocking_slot_unless};
 use crate::engine::scan_queue::{QueuedPass, ScanQueue};
 use crate::engine::types::index::QueuedScan;
 
@@ -32,6 +32,42 @@ async fn rescans_past_the_bound_wait_for_a_slot() {
         task.await.expect("join").expect("blocking work");
     }
     assert_eq!(PEAK.load(Ordering::SeqCst), 2, "at most the slot count run at once");
+}
+
+/// A rescan whose caller gave up while every slot was held returns at once without running, and
+/// leaves the slot to the pass holding it; one that finds a slot free runs as `on_blocking_slot`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_queued_scan_whose_caller_gave_up_never_runs() {
+    static SLOTS: LazyLock<AsyncGate> = LazyLock::new(|| AsyncGate::new(1));
+    static RAN: AtomicUsize = AtomicUsize::new(0);
+    let held = SLOTS.acquire().await;
+    let gave_up = tokio_util::sync::CancellationToken::new();
+    let queued = tokio::spawn({
+        let gave_up = gave_up.clone();
+        async move {
+            on_blocking_slot_unless(&SLOTS, gave_up.cancelled_owned(), || {
+                RAN.fetch_add(1, Ordering::SeqCst);
+            })
+            .await
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(!queued.is_finished(), "the scan waits while the only slot is held");
+
+    gave_up.cancel();
+    let outcome = tokio::time::timeout(Duration::from_secs(5), queued)
+        .await
+        .expect("an abandoned wait ends without the slot being freed")
+        .expect("join");
+
+    assert!(outcome.is_none(), "an abandoned wait reports that nothing ran");
+    assert_eq!(RAN.load(Ordering::SeqCst), 0);
+    drop(held);
+    let ran = on_blocking_slot_unless(&SLOTS, std::future::pending(), || RAN.fetch_add(1, Ordering::SeqCst) + 1)
+        .await
+        .expect("a free slot runs the scan")
+        .expect("blocking work");
+    assert_eq!(ran, 1);
 }
 
 /// Shut until the test opens it: a pass waiting on it holds its slot.
