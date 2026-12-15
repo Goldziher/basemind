@@ -153,12 +153,11 @@ pub(crate) fn resolve_with(
     }
 }
 
+/// One question put to a [`NameEngine`]: names or attributes.
+type Ask = fn(&dyn NameEngine, &[u8]) -> Result<Vec<ResolvedEdge>, DegradedReason>;
+
 /// Run the engine, turning a panic into an `error` degradation instead of a failed scan worker.
-fn contained(
-    engine: &dyn NameEngine,
-    source: &[u8],
-    ask: fn(&dyn NameEngine, &[u8]) -> Result<Vec<ResolvedEdge>, DegradedReason>,
-) -> Result<Vec<ResolvedEdge>, DegradedReason> {
+fn contained(engine: &dyn NameEngine, source: &[u8], ask: Ask) -> Result<Vec<ResolvedEdge>, DegradedReason> {
     catch_unwind(AssertUnwindSafe(|| ask(engine, source))).unwrap_or_else(|_| {
         tracing::warn!("ty name engine panicked; the file degrades");
         Err(DegradedReason::Error)

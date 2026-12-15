@@ -22,8 +22,10 @@ use crate::watch_health::WatchHealth;
 #[path = "watcher_dirs.rs"]
 mod watcher_dirs;
 
+#[cfg(test)]
+use watcher_dirs::DirRegistry;
 #[cfg(any(target_os = "linux", test))]
-use watcher_dirs::{DirRegistry, DirWatches};
+use watcher_dirs::DirWatches;
 
 #[derive(Debug, Error)]
 pub enum WatchError {

@@ -264,6 +264,7 @@ impl SpecifierResolver {
             Self::Js(_) => None,
             #[cfg(feature = "code-intel-stack")]
             Self::Python(resolver) => resolver.resolve_submodule(root, importer_rel, package, import, probes),
+            #[cfg(any(feature = "code-intel-stack", not(feature = "code-intel-js")))]
             _ => None,
         }
     }
