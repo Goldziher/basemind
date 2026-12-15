@@ -102,7 +102,7 @@ fn the_python_command_carries_the_project_name() {
 fn the_dart_indexer_runs_through_the_dart_sdk() {
     let (program, args) = family("dart").command("ignored");
     assert_eq!(program, "dart");
-    assert_eq!(args, vec!["pub", "global", "run", "scip_dart", "./"]);
+    assert_eq!(args, vec!["pub", "global", "run", "scip_dart", "."]);
 }
 
 #[test]

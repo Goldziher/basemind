@@ -237,12 +237,12 @@ mismatch (the indexer is identified by the scheme of its symbols):
 | `scip-java` | `scip-java index` (Java, Kotlin, Scala) | Kotlin operator conventions (`invoke`, `get`, `iterator`, `componentN`, ...); Scala `apply`, `unapply`, `unapplySeq`, `update` |
 | `scip-dotnet` | `scip-dotnet index <solution or project>` | `op_*`, indexer `Item`; `.ctor` and `.cctor` at definitions too |
 | `scip-ruby` | `scip-ruby --index-file index.scip` | `initialize` (a `new` call) |
-| `scip-dart` | `dart pub global run scip_dart ./` | `call` |
+| `scip-dart` | `dart pub global run scip_dart .` | `call` |
 | `scip-python` | `scip-python index . --project-name <name>` | dunder methods (`__init__` for `Foo()`) |
 
 Each indexer needs a toolchain and a build that succeeds; `doctor` lists the binaries missing from
 `PATH` per family: `go` (scip-go), `node` (scip-python, scip-typescript), `java` (scip-java), `dotnet`
-(scip-dotnet), `dart` (scip_dart, run as `dart pub global run scip_dart ./`), `ghc` (hiedb). The index
+(scip-dotnet), `dart` (scip_dart, run as `dart pub global run scip_dart .`), `ghc` (hiedb). The index
 lands in the directory the command runs in (`index.scip`); a partial index is normal when part of the
 build fails, and documents it lacks keep the per-file engines' edges.
 
