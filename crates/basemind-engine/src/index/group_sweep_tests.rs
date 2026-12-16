@@ -582,3 +582,257 @@ fn concurrent_writers_never_lose_a_content_their_file_map_names() {
         named.len()
     );
 }
+
+/// One sweep as the store runs it: the candidates the group kept, checked against `live`.
+/// Returns them, `None` for a full sweep, with the report.
+fn candidate_sweep(db: &IndexDb, live: &[&str]) -> (Option<Vec<ContentKey>>, super::group_sweep::GroupSweepReport) {
+    let live: Vec<ContentKey> = live.iter().map(|hash| key(hash)).collect();
+    let mut sweep = db.begin_group_sweep().expect("begin").expect("no other sweep");
+    let taken = sweep.take_candidates();
+    match &taken {
+        Some(candidates) => sweep.sweep_candidates(candidates, |content| live.contains(content)),
+        None => sweep.sweep_contents(|content| live.contains(content)),
+    }
+    .expect("sweep");
+    (taken, sweep.finish(true).expect("finish"))
+}
+
+#[test]
+fn a_sweep_after_the_first_checks_only_the_contents_a_file_map_stopped_naming() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let memory = dir.path().join("memory.fjall");
+    let group = GroupDb::open_shared(&dir.path().join("group"), no_lock).expect("group");
+    let a = open_view(&group, "ws-a", &memory);
+    write(&a, "x.rs", "old");
+    write(&a, "y.rs", "steady");
+    publish(&a, &[("x.rs", "old"), ("y.rs", "steady")]);
+
+    let (first, _) = candidate_sweep(&a, &["old", "steady"]);
+    assert_eq!(first, None, "a process that has not swept yet reads every content row");
+
+    write(&a, "x.rs", "new");
+    publish(&a, &[("x.rs", "new"), ("y.rs", "steady")]);
+    let (second, report) = candidate_sweep(&a, &["new", "steady"]);
+
+    assert_eq!(second, Some(vec![key("old")]), "only the replaced content is a candidate");
+    assert_eq!(report.contents_removed, 1);
+    assert_eq!(stored(&a).0, {
+        let mut kept = vec![key("new"), key("steady")];
+        kept.sort_unstable();
+        kept
+    });
+    assert!(!a.content_sweep_owed_for_test(), "the paid debt is cleared");
+}
+
+#[test]
+fn a_content_a_writer_staged_and_no_file_map_named_is_a_candidate() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let memory = dir.path().join("memory.fjall");
+    let group = GroupDb::open_shared(&dir.path().join("group"), no_lock).expect("group");
+    let a = open_view(&group, "ws-a", &memory);
+    publish(&a, &[]);
+    candidate_sweep(&a, &[]);
+
+    write(&a, "orphan.rs", "orphan");
+    publish(&a, &[]);
+    let (taken, report) = candidate_sweep(&a, &[]);
+
+    assert_eq!(taken, Some(vec![key("orphan")]));
+    assert_eq!(report.contents_removed, 1);
+    assert!(stored(&a).0.is_empty());
+}
+
+#[test]
+fn a_debt_owed_outside_a_writer_makes_the_next_sweep_read_every_content_row() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let memory = dir.path().join("memory.fjall");
+    let group = GroupDb::open_shared(&dir.path().join("group"), no_lock).expect("group");
+    let a = open_view(&group, "ws-a", &memory);
+    publish(&a, &[]);
+    candidate_sweep(&a, &[]);
+    a.owe_content_sweep().expect("owe");
+
+    let (taken, _) = candidate_sweep(&a, &[]);
+
+    assert_eq!(taken, None, "a debt owed outside a writer says the account is incomplete");
+}
+
+#[test]
+fn a_content_held_by_a_full_sweep_is_a_candidate_of_the_next_one() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let memory = dir.path().join("memory.fjall");
+    let group = GroupDb::open_shared(&dir.path().join("group"), no_lock).expect("group");
+    let (a, b) = (open_view(&group, "ws-a", &memory), open_view(&group, "ws-b", &memory));
+    publish(&a, &[]);
+    publish(&b, &[]);
+    write(&b, "new.rs", "staged");
+
+    let mut open = a.begin_group_sweep().expect("begin").expect("no other sweep");
+    // b's map, written while the sweep runs and before it takes the account, names nothing. ~keep
+    publish(&b, &[]);
+    assert_eq!(open.take_candidates(), None, "the process has not swept yet");
+    open.sweep_contents(|_| false).expect("sweep");
+    let report = open.finish(true).expect("finish");
+
+    assert_eq!(report.contents_removed, 0, "the writer's content was pending until the sweep ended");
+    assert_eq!(stored(&a).0, vec![key("staged")]);
+    let (taken, report) = candidate_sweep(&a, &[]);
+    assert_eq!(taken, Some(vec![key("staged")]), "the held content was kept as a candidate");
+    assert_eq!(report.contents_removed, 1);
+    assert!(stored(&a).0.is_empty());
+}
+
+#[test]
+fn a_candidate_a_writer_staged_again_mid_sweep_is_kept_then_swept_once_released() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let memory = dir.path().join("memory.fjall");
+    let group = GroupDb::open_shared(&dir.path().join("group"), no_lock).expect("group");
+    let (a, b) = (open_view(&group, "ws-a", &memory), open_view(&group, "ws-b", &memory));
+    write(&a, "x.rs", "c");
+    publish(&a, &[("x.rs", "c")]);
+    publish(&b, &[]);
+    candidate_sweep(&a, &["c"]);
+    publish(&a, &[]);
+
+    let mut open = a.begin_group_sweep().expect("begin").expect("no other sweep");
+    let taken = open.take_candidates().expect("an account");
+    assert_eq!(taken, vec![key("c")]);
+    write(&b, "z.rs", "c");
+    open.sweep_candidates(&taken, |_| false).expect("sweep");
+    open.finish(true).expect("finish");
+    assert_eq!(stored(&a).0, vec![key("c")], "b staged it before the delete batch");
+
+    publish(&b, &[("z.rs", "c")]);
+    let (taken, report) = candidate_sweep(&a, &["c"]);
+    assert_eq!(taken, Some(vec![key("c")]), "the candidate was re-added");
+    assert_eq!(report.contents_removed, 0, "b's map names it");
+
+    publish(&b, &[]);
+    let (taken, report) = candidate_sweep(&a, &[]);
+    assert_eq!(taken, Some(vec![key("c")]), "b's map stopped naming it");
+    assert_eq!(report.contents_removed, 1);
+    assert!(stored(&a).0.is_empty());
+}
+
+#[test]
+fn a_candidate_noted_while_a_sweep_is_deferred_lifts_the_deferral() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let memory = dir.path().join("memory.fjall");
+    let group = GroupDb::open_shared(&dir.path().join("group"), no_lock).expect("group");
+    let (a, b) = (open_view(&group, "ws-a", &memory), open_view(&group, "ws-b", &memory));
+    write(&a, "x.rs", "c");
+    publish(&a, &[("x.rs", "c")]);
+    publish(&b, &[]);
+    candidate_sweep(&a, &["c"]);
+    // b's pass failed before its file map: it stays unsettled, so a sweep leaves the debt owed. ~keep
+    write(&b, "y.rs", "stuck");
+    candidate_sweep(&a, &["c"]);
+    assert!(a.content_sweep_owed_for_test());
+    let again = a.begin_group_sweep().expect("begin").expect("sweep");
+    assert!(!again.owes_contents(), "nothing changed since the sweep that deferred");
+    drop(again);
+
+    publish(&a, &[]);
+
+    let after = a.begin_group_sweep().expect("begin").expect("sweep");
+    assert!(after.owes_contents(), "a view stopped naming a content: a new candidate");
+}
+
+#[test]
+fn a_sweep_whose_liveness_read_failed_leaves_the_next_one_a_full_walk() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let memory = dir.path().join("memory.fjall");
+    let group = GroupDb::open_shared(&dir.path().join("group"), no_lock).expect("group");
+    let a = open_view(&group, "ws-a", &memory);
+    publish(&a, &[]);
+    candidate_sweep(&a, &[]);
+
+    let mut open = a.begin_group_sweep().expect("begin").expect("sweep");
+    assert!(open.take_candidates().is_some());
+    open.finish(false).expect("finish");
+
+    let (taken, _) = candidate_sweep(&a, &[]);
+    assert_eq!(taken, None, "the taken account was lost, so every content row is read");
+    let (taken, _) = candidate_sweep(&a, &[]);
+    assert_eq!(taken, Some(Vec::new()), "a finished full walk restores the account");
+}
+
+#[test]
+fn a_retired_view_makes_the_next_sweep_a_full_walk() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let memory = dir.path().join("memory.fjall");
+    let group = GroupDb::open_shared(&dir.path().join("group"), no_lock).expect("group");
+    let a = open_view(&group, "ws-a", &memory);
+    publish(&a, &[]);
+    candidate_sweep(&a, &[]);
+    let gone_id = group.allocate_view_id("ws-gone", "working").expect("id");
+
+    let mut open = a.begin_group_sweep().expect("begin").expect("sweep");
+    assert!(open.retire_view("ws-gone", "working", gone_id).expect("retire"));
+    drop(open);
+
+    let (taken, _) = candidate_sweep(&a, &[]);
+    assert_eq!(taken, None);
+}
+
+#[test]
+fn a_restart_with_a_debt_and_no_candidates_is_a_full_walk() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let memory = dir.path().join("memory.fjall");
+    let group_dir = dir.path().join("group");
+    {
+        let group = GroupDb::open_shared(&group_dir, no_lock).expect("group");
+        let a = open_view(&group, "ws-a", &memory);
+        write(&a, "x.rs", "old");
+        assert!(a.content_sweep_owed_for_test());
+    }
+    let group = GroupDb::open_shared(&group_dir, no_lock).expect("reopen");
+    let a = open_view(&group, "ws-a", &memory);
+    assert!(a.content_sweep_owed_for_test(), "the debt row survived the restart");
+    publish(&a, &[]);
+
+    let (taken, report) = candidate_sweep(&a, &[]);
+
+    assert_eq!(taken, None, "this process has kept no account");
+    assert_eq!(report.contents_removed, 1);
+    assert!(stored(&a).0.is_empty());
+}
+
+#[test]
+fn a_view_whose_file_map_could_not_be_read_publishes_nothing_and_its_first_publish_is_a_full_walk() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let memory = dir.path().join("memory.fjall");
+    let group = GroupDb::open_shared(&dir.path().join("group"), no_lock).expect("group");
+    let a = open_view(&group, "ws-a", &memory);
+    publish(&a, &[]);
+    candidate_sweep(&a, &[]);
+    let b = open_view(&group, "ws-b", &memory);
+    b.publish_live_keys_if_unset(|| None);
+    assert!(b.live_keys().is_empty());
+
+    write(&b, "x.rs", "dropped");
+    publish(&b, &[]);
+
+    let (taken, report) = candidate_sweep(&a, &[]);
+    assert_eq!(taken, None, "a view's first publish has no previous keys to compare");
+    assert_eq!(report.contents_removed, 1);
+}
+
+#[test]
+fn a_second_publish_that_drops_a_content_makes_it_a_candidate() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let memory = dir.path().join("memory.fjall");
+    let group = GroupDb::open_shared(&dir.path().join("group"), no_lock).expect("group");
+    let a = open_view(&group, "ws-a", &memory);
+    write(&a, "x.rs", "kept");
+    write(&a, "y.rs", "dropped");
+    publish(&a, &[("x.rs", "kept"), ("y.rs", "dropped")]);
+    candidate_sweep(&a, &["kept", "dropped"]);
+
+    publish(&a, &[("x.rs", "kept")]);
+    let (taken, report) = candidate_sweep(&a, &["kept"]);
+
+    assert_eq!(taken, Some(vec![key("dropped")]));
+    assert_eq!(report.contents_removed, 1);
+    assert_eq!(stored(&a).0, vec![key("kept")]);
+}
