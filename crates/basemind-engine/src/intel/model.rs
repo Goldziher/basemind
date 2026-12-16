@@ -157,7 +157,9 @@ pub use crate::extract::SCHEMA_VER;
 ///   neutralised retry did, which were reported as syntax errors) build under per-language caps, so they gain facts.
 /// - 60: a file whose stack-graph build failed records the specific cause (`step_cap`, `syntax_error`, `other`, ...)
 ///   in [`FileResolvedRefs::degraded_cause`], so a status read and the sweep can tell the failures apart.
-pub const RESOLVE_EPOCH: u16 = 60;
+/// - 61: Swift files that import a module whole (`import Foo`) record the module and the uses no definition binds, so a
+///   use binds to the one top-level declaration of that name in the module's files.
+pub const RESOLVE_EPOCH: u16 = 61;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

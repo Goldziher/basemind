@@ -10,7 +10,7 @@
 
 use ahash::{AHashMap, AHashSet};
 
-use crate::intel::model::{ExportEdge, FileResolvedRefs, ImportEdge, ResolvedEdge};
+use crate::intel::model::{DegradedReason, ExportEdge, FileResolvedRefs, ImportEdge, ResolvedEdge, UnboundRef};
 use crate::intel::module_swift::item_import;
 use crate::lang::{LangId, ParseOutcome, parse_with_default_timeout, with_parser};
 
@@ -40,6 +40,45 @@ pub(crate) fn populate_swift(source: &[u8], out: &mut FileResolvedRefs) {
     swift_imports(source, root, out);
     swift_exports(source, root, out);
     bind_uses("swift", source, root, out);
+    record_unbound_uses(source, root, out);
+}
+
+/// Most unbound uses a Swift file records for the module-wide join before it is marked
+/// [`DegradedReason::NodeCap`].
+const MAX_UNBOUND_PER_FILE: usize = 16_384;
+
+/// Record the identifiers no definition of the file and no item import binds, for the join of a
+/// module-wide `import Foo` (which binds no name of its own) to bind to a declaration of the module.
+/// Nothing is recorded for a file without such an import.
+fn record_unbound_uses(source: &[u8], root: tree_sitter::Node<'_>, out: &mut FileResolvedRefs) {
+    if !out.imports.iter().any(|import| import.module_only) {
+        return;
+    }
+    let bound: AHashSet<u32> = out.intra.iter().map(|edge| edge.use_start).collect();
+    let kinds = use_kinds("swift");
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        if node.kind() == "import_declaration" {
+            continue;
+        }
+        let mut cursor = node.walk();
+        stack.extend(node.children(&mut cursor));
+        if !kinds.contains(&node.kind()) || is_member_or_declaration(node) || bound.contains(&(node.start_byte() as u32))
+        {
+            continue;
+        }
+        let Ok(text) = node.utf8_text(source) else { continue };
+        if out.unbound.len() >= MAX_UNBOUND_PER_FILE {
+            out.degraded_reason = Some(DegradedReason::NodeCap);
+            break;
+        }
+        out.unbound.push(UnboundRef {
+            path: vec![text.to_string()],
+            start: node.start_byte() as u32,
+            end: node.end_byte() as u32,
+        });
+    }
+    out.unbound.sort_by(|a, b| (a.start, &a.path).cmp(&(b.start, &b.path)));
 }
 
 /// Bind the uses of the names the imports of a file already recorded (Scala).
@@ -60,7 +99,10 @@ fn swift_imports(source: &[u8], root: tree_sitter::Node<'_>, out: &mut FileResol
         let Ok(raw) = declaration.utf8_text(source) else {
             continue;
         };
-        let Some(item) = item_import(raw) else { continue };
+        let Some(item) = item_import(raw) else {
+            push_module_import(declaration, source, out);
+            continue;
+        };
         let Some(last) = last_identifier(declaration) else {
             continue;
         };
@@ -73,6 +115,24 @@ fn swift_imports(source: &[u8], root: tree_sitter::Node<'_>, out: &mut FileResol
             module_only: false,
         });
     }
+}
+
+/// Record `import Foo` as a module-only import: it binds no name, and the join of the uses no file
+/// binds reads the module it names.
+fn push_module_import(declaration: tree_sitter::Node<'_>, source: &[u8], out: &mut FileResolvedRefs) {
+    let mut cursor = declaration.walk();
+    let Some(path) = declaration.children(&mut cursor).find(|node| node.kind() == "identifier") else {
+        return;
+    };
+    let Ok(module) = path.utf8_text(source) else { return };
+    out.imports.push(ImportEdge {
+        local: String::new(),
+        specifier: module.to_string(),
+        imported: None,
+        is_type: false,
+        local_start: path.start_byte() as u32,
+        module_only: true,
+    });
 }
 
 /// The last `simple_identifier` of the path of an import declaration.
@@ -205,11 +265,30 @@ mod tests {
     #[test]
     fn an_item_import_is_recorded_at_the_item_name() {
         let facts = swift(SOURCE);
-        assert_eq!(facts.imports.len(), 1);
-        let import = &facts.imports[0];
+        let items: Vec<_> = facts.imports.iter().filter(|import| !import.module_only).collect();
+        assert_eq!(items.len(), 1);
+        let import = items[0];
         assert_eq!(import.specifier, "Core");
         assert_eq!(import.imported.as_deref(), Some("Widget"));
         assert_eq!(import.local_start, start(SOURCE, "import struct", "Widget"));
+    }
+
+    #[test]
+    fn a_module_import_is_a_module_only_import_and_its_unbound_uses_are_recorded() {
+        let source = "import Foundation\nimport struct Core.Widget\n\nfinal class App {\n    let g = Gadget(Widget())\n}\n";
+        let facts = swift(source);
+        let module: Vec<_> = facts.imports.iter().filter(|import| import.module_only).collect();
+        assert_eq!(module.len(), 1);
+        assert_eq!(module[0].specifier, "Foundation");
+        assert_eq!(module[0].local_start, start(source, "import Foundation", "Foundation"));
+        let names: Vec<(&str, u32)> = facts.unbound.iter().map(|r| (r.path[0].as_str(), r.start)).collect();
+        assert_eq!(names, [("Gadget", start(source, "let g", "Gadget"))]);
+    }
+
+    #[test]
+    fn a_file_without_a_module_import_records_no_unbound_use() {
+        let facts = swift("import struct Core.Widget\nlet w = Widget()\nlet x = Other()\n");
+        assert!(facts.unbound.is_empty());
     }
 
     #[test]
