@@ -1,6 +1,6 @@
 # Spike 823: the cpp_ls crates as an embedded C/C++ resolver
 
-Desk evaluation, no measurements. Sources: the GitHub repository page and the crates.io API, read on 2026-12-12.
+Desk evaluation; the measurement harness is described under "Measured run". Sources: the GitHub repository page and the crates.io API, read on 2026-12-12.
 
 ## Facts
 
@@ -33,6 +33,31 @@ Desk evaluation, no measurements. Sources: the GitHub repository page and the cr
 ## Recommendation
 
 The best candidate of the batch for a measured spike, because the crates are published and need no build. Run the measured spike (one Rust-only and one C project, 40-edge samples) before any adoption. Until then, keep scip-clang (#813) as the precise path. Adoption, if any, must degrade to name matches for files whose includes cannot be resolved.
+
+## Measured run
+
+The harness is opt-in and outside every Cargo feature and workspace member, so it changes no `Cargo.lock`. It drives the published `cpp_ls` 0.6.1 binary (which embeds `cpp_parser`, `cpp_toolchain` and `cpp_code_analysis`) over LSP stdio instead of linking the 0.x library API, which the evaluation notes is not stable. That measures the engine plus a thin protocol layer; if the gates pass, a follow-up embeds the crates directly.
+
+```bash
+cargo install cpp_ls --version =0.6.1 --locked
+cargo build --release                      # optional: the basemind binary for the in-core baseline
+scripts/hardening/measure_cpp_spike.sh /path/to/corpus /tmp/cpp-spike-out
+scripts/hardening/cpp_ls_spike.py grade --sample /tmp/cpp-spike-out/sample.md   # after filling the grade column
+```
+
+The corpus defaults to `/tmp/tsg-corpora/cpp`; a `compile_commands.json` at its root is used by the server. Run it once on a C corpus and once on template-free C++ (the decision rule's scope). Environment: `CPP_LS_BIN`, `BASEMIND_BIN`, `CPP_SPIKE_MAX_FILES` (default 300 seeded files; 0 for all), `CPP_SPIKE_SEED`.
+
+What it does: it opens the project, waits until no progress token is open and the server has been quiet for 5 s (index time), then asks `textDocument/definition` for every identifier use in the sampled files (comments, strings, `#include` lines and keywords are skipped). Answers that land in another project file are the cross-file edges. It prints index time, query time, peak RSS of the server process (sampled every 100 ms through `common.sample_pid`) and the cross-file edge count, and writes `edges.tsv`, a seeded 60-edge `sample.md` for grading, and `summary.json`. `baseline` scans the same seeded file sample with the in-core tree-sitter and stack-graph C/C++ resolution and collects its non-`name_only` cross-file edges; `compare` reports both counts and their overlap keyed on use file, use line, name and definition file. The counts are not a precision comparison: grade the `only_*` sides by hand.
+
+### Decision gates
+
+| Gate | Pass |
+|---|---|
+| Peak RSS | at most 1 GiB (1024 MiB) of server resident set on the corpus |
+| Precision | at least 95% of the 60-edge sample graded `ok` (57 of 60) |
+| Degradation | a file whose includes cannot be resolved yields no edge rather than a wrong one (look for header-dependent names in the sample) |
+
+Report index time, query time and the edge counts next to the verdicts. A failed gate closes the spike with the numbers; a pass opens an adoption issue for an embedded integration with exact version pinning.
 
 ## Not established
 
