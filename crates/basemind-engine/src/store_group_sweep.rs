@@ -33,9 +33,20 @@ impl Store {
         if !sweep.owes_contents() {
             return sweep.finish(false).map(Some);
         }
-        match self.group_live_content_keys() {
-            Ok(live) => {
-                sweep.sweep_contents(|content| live.contains(content))?;
+        // Only the contents a view stopped naming since the last sweep can have died, when the group
+        // has kept that account: reading every content row and every sibling's map per save is the
+        // cost of a large group. ~keep
+        let swept = match sweep.take_candidates() {
+            Some(candidates) => self
+                .group_live_among(&candidates)
+                .map(|live| sweep.sweep_candidates(&candidates, |content| live.contains(content))),
+            None => self
+                .group_live_content_keys()
+                .map(|live| sweep.sweep_contents(|content| live.contains(content))),
+        };
+        match swept {
+            Ok(result) => {
+                result?;
                 sweep.finish(true).map(Some)
             }
             Err(error) => {

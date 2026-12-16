@@ -129,3 +129,39 @@ fn a_view_is_retired_only_once_its_directory_is_known_to_be_gone() {
     assert_eq!(view_id(&store, VIEW_STAGED), None);
     assert!(view_id(&store, VIEW_WORKING).is_some(), "the sweeping view stays");
 }
+
+#[test]
+fn a_content_only_a_sibling_file_map_on_disk_names_keeps_its_rows_in_a_candidate_sweep() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let (store, staged_dir) = group_of_two(tmp.path());
+    write_dead_content(&store, "seed");
+    let report = store.sweep_group().expect("sweep").expect("a group sweep");
+    assert_eq!(report.contents_removed, 1, "the first sweep reads every content row");
+
+    write_dead_content(&store, "sibling-held");
+    let mut index = crate::store::Index::empty();
+    index.files.insert(
+        RelPath::from("held.rs"),
+        crate::store::FileEntry {
+            hash_hex: "sibling-held".to_string(),
+            language: "rust".into(),
+            size_bytes: 1,
+            mtime: 0,
+            extract_epoch: 0,
+            content_key: Some(key("sibling-held")),
+            lines: 0,
+            git_oid: None,
+            chunk_stamp: None,
+        },
+    );
+    std::fs::write(
+        staged_dir.join(INDEX_FILE),
+        rmp_serde::to_vec_named(&index).expect("encode"),
+    )
+    .expect("write the sibling's map");
+
+    let report = store.sweep_group().expect("sweep").expect("a group sweep");
+
+    assert_eq!(report.contents_removed, 0, "the staged view names it");
+    assert!(holds_content(&store, "sibling-held"));
+}
