@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Reproducible gates for the ty-backed Python resolver (#772, #773, #774): `scripts/fetch_python_corpus.sh` fetches pallets/flask 3.1.0 into `target/python-corpus/flask` and the `ty_budget` tests default to it when `BASEMIND_TY_BUDGET_CORPUS` is unset; `scripts/measure_python_resolver.sh` now asserts that `hybrid` keeps 95% of `stackgraph`'s attribute uses and writes `sample.md`, the seeded 60 name + 60 attribute side-by-side sample of the three engines with disagreements flagged, for manual grading (`scripts/python_resolver_sample.py`); the opt-in `ty-gates` workflow (manual dispatch) runs the goldens, budgets, measurement and, on request, the binary-size check. The attribute goldens gain instance, inherited and class-method access and two cross-file chains (`pkg.mod.f()`, an imported class's member) that pin the single-module database's limit; they stay `#[ignore]`d until run against ty.
 - Golden fixtures for the hiedb and index-store adapters (#819, #820): `tests/fixtures/external_index/hiedb/project.sql` (a `HieDb.Create`-schema database of a two-module project) and `tests/fixtures/external_index/indexstore/dump.txt` (a `c-index-test core -print-record` dump of a Swift and Objective-C store) pin the edges the ingest yields. Both formats were already wired into the family table, `scan --external-indexes`, `doctor` and the coverage rows; neither is verified against a real `hiedb` or toolchain output.
 
 ### Changed

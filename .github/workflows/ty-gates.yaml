@@ -1,0 +1,81 @@
+name: ty-gates
+
+# The opt-in gates of the ty-backed Python resolver (docs/hardening.md, "Python resolver gate"):
+# the attribute goldens, the per-worker budget tests, the three-engine measurement over pallets/flask
+# with its sample file for manual grading, and the binary-size check. On demand only: the budgets need
+# a quiet machine and `code-intel-ty` is outside the default features, so no pull request runs this.
+
+on:
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: Seed of the 60 + 60 sample draw
+        type: number
+        default: 11
+      binary_size:
+        description: Also run scripts/check_ty_binary_size.sh (two full release builds)
+        type: boolean
+        default: false
+
+concurrency:
+  group: ty-gates-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  gates:
+    name: ty gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/setup-rust
+
+      - name: Install system dependencies
+        uses: ./.github/actions/install-system-deps
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ty-gates
+
+      - name: Fetch the corpus
+        run: bash scripts/fetch_python_corpus.sh
+
+      - name: Golden edges, including the attribute cases
+        run: >
+          cargo test --release --locked -p basemind-engine --features code-intel-ty
+          ty_ -- --include-ignored --skip ty_budget
+
+      - name: Per-worker budgets
+        run: >
+          cargo test --release --locked -p basemind-engine --features code-intel-ty
+          -- --ignored ty_budget
+
+      - name: Three-engine measurement and sample
+        env:
+          SEED: ${{ inputs.seed }}
+        run: |
+          set -euo pipefail
+          cargo build --release --locked --example python_resolver_dump --features code-intel-ty
+          bash scripts/measure_python_resolver.sh target/python-corpus/flask "$RUNNER_TEMP/measure" \
+            --sample 60 --seed "$SEED" | tee "$RUNNER_TEMP/measure.txt"
+          cat "$RUNNER_TEMP/measure.txt" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Binary size
+        if: ${{ inputs.binary_size }}
+        run: bash scripts/check_ty_binary_size.sh
+
+      - name: Upload the measurement and the sample
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ty-gates
+          path: ${{ runner.temp }}/measure
+          if-no-files-found: warn
