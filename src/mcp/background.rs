@@ -189,9 +189,9 @@ impl Writer {
             if cancelled {
                 return Ok(None);
             }
-            let store = pool
-                .read_store(&target)
-                .map_err(|error| TreePassFailure::of(super::daemon_forward::pool_error("reopen read-only store", error)))?;
+            let store = pool.read_store(&target).map_err(|error| {
+                TreePassFailure::of(super::daemon_forward::pool_error("reopen read-only store", error))
+            })?;
             if let Some(cache) = self.ws.publish_store_if_changed(store) {
                 warm_terms(&cache);
             }
@@ -207,7 +207,10 @@ struct TreePassFailure {
     /// Files the pass indexed or removed before it failed.
     #[cfg_attr(
         not(all(feature = "comms", any(unix, windows))),
-        allow(dead_code, reason = "only a daemon-hosted pass is resumed, so only it fails after writing")
+        allow(
+            dead_code,
+            reason = "only a daemon-hosted pass is resumed, so only it fails after writing"
+        )
     )]
     wrote: bool,
 }

@@ -320,7 +320,7 @@ fn resume_background(
             }
             Err(error) if ran => {
                 return Err(WorkspacePoolError::AfterPartialPass {
-                    partial: total,
+                    partial: Box::new(total),
                     source: Box::new(error),
                 });
             }

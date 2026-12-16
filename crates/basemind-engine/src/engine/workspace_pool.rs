@@ -96,7 +96,7 @@ pub enum WorkspacePoolError {
     #[error("{source}")]
     AfterPartialPass {
         /// What the attempts before the failure did.
-        partial: ScanStats,
+        partial: Box<ScanStats>,
         /// The failure.
         source: Box<WorkspacePoolError>,
     },

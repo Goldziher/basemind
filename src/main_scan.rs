@@ -74,7 +74,10 @@ impl ScanOutput {
             let value = basemind::cli::rescan::nothing_to_rescan_json(started.elapsed(), root)?;
             return basemind::cli::render::render_json(&value, &mut std::io::stdout().lock());
         }
-        let _ = writeln!(out, "rescan: nothing to do, the named paths are not on disk and not indexed");
+        let _ = writeln!(
+            out,
+            "rescan: nothing to do, the named paths are not on disk and not indexed"
+        );
         Ok(())
     }
 

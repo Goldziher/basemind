@@ -70,7 +70,11 @@ async fn index_rescan_of_a_path_missing_from_disk_and_index_is_a_no_op() {
     let (dir, client) = started().await;
     let touched = dir.path().join("src/outline.rs");
     let source = std::fs::read_to_string(&touched).unwrap();
-    std::fs::write(&touched, format!("{source}\npub fn unseen_edit() -> u32 {{\n    4\n}}\n")).unwrap();
+    std::fs::write(
+        &touched,
+        format!("{source}\npub fn unseen_edit() -> u32 {{\n    4\n}}\n"),
+    )
+    .unwrap();
 
     let report = call(&client, "index_rescan", json!({ "paths": ["src/typo.rs"] })).await;
     assert_eq!(report["scanned"], 0, "{report}");
@@ -78,8 +82,17 @@ async fn index_rescan_of_a_path_missing_from_disk_and_index_is_a_no_op() {
     assert_eq!(report["removed"], 0, "{report}");
 
     let unseen = call(&client, "code_symbols", json!({ "name": "unseen_edit" })).await;
-    assert_eq!(symbol_rows(&unseen), Vec::<String>::new(), "a no-op did not scan the tree: {unseen}");
+    assert_eq!(
+        symbol_rows(&unseen),
+        Vec::<String>::new(),
+        "a no-op did not scan the tree: {unseen}"
+    );
 
-    let mixed = call(&client, "index_rescan", json!({ "paths": ["src/typo.rs", "src/outline.rs"] })).await;
+    let mixed = call(
+        &client,
+        "index_rescan",
+        json!({ "paths": ["src/typo.rs", "src/outline.rs"] }),
+    )
+    .await;
     assert_eq!(mixed["updated"], 1, "{mixed}");
 }

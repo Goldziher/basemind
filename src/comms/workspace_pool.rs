@@ -799,7 +799,9 @@ impl WorkspacePool {
     ) -> Result<(ScanStats, bool), WorkspacePoolError> {
         let target = target.into();
         let cancel = self.core.scan_cancel();
-        let outcome = self.core.rescan_background(&target, paths, full, embed, verify, &cancel)?;
+        let outcome = self
+            .core
+            .rescan_background(&target, paths, full, embed, verify, &cancel)?;
         Ok(self.after_hosted_scan(&target, outcome))
     }
 

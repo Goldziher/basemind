@@ -182,7 +182,9 @@ async fn stop_cancels_client_less_passes_and_waits_for_them_to_end() {
     let stop = broker.handle(CommsRequest::Stop, &mut session, &tx);
     tokio::pin!(stop);
     assert!(
-        tokio::time::timeout(Duration::from_millis(200), &mut stop).await.is_err(),
+        tokio::time::timeout(Duration::from_millis(200), &mut stop)
+            .await
+            .is_err(),
         "the stop waits for the pass it cancelled"
     );
     assert!(broker.scan_cancel.is_cancelled(), "the stop cancels the passes");
@@ -214,7 +216,9 @@ async fn stop_is_refused_for_work_a_client_waits_on_but_not_for_a_history_sync()
     let stop = broker.handle(CommsRequest::Stop, &mut session, &tx);
     tokio::pin!(stop);
     assert!(
-        tokio::time::timeout(Duration::from_millis(100), &mut stop).await.is_err(),
+        tokio::time::timeout(Duration::from_millis(100), &mut stop)
+            .await
+            .is_err(),
         "a history sync is waited for, not a reason to refuse"
     );
     drop(sync);
@@ -234,13 +238,20 @@ async fn stop_signals_shutdown_only_after_the_passive_work_ended() {
 
     let stop = broker.handle(CommsRequest::Stop, &mut session, &tx);
     tokio::pin!(stop);
-    assert!(tokio::time::timeout(Duration::from_millis(200), &mut stop).await.is_err());
+    assert!(
+        tokio::time::timeout(Duration::from_millis(200), &mut stop)
+            .await
+            .is_err()
+    );
     assert!(broker.scan_cancel.is_cancelled());
     assert!(!*signal.borrow_and_update(), "no shutdown while a pass still runs");
 
     drop(pass);
     assert_eq!(stop.await, CommsResponse::Ok);
-    assert!(*signal.borrow_and_update(), "the signal follows the reply's precondition");
+    assert!(
+        *signal.borrow_and_update(),
+        "the signal follows the reply's precondition"
+    );
 }
 
 /// A client-requested git-history sync waits on its reply, so it is blocking work: a `Stop` is
@@ -271,9 +282,23 @@ fn the_blocking_count_is_independent_of_the_passive_count() {
     let first = broker.begin_work();
     let passive = broker.begin_passive_work();
     let second = broker.begin_work();
-    assert_eq!((broker.blocking_work(), broker.passive_inflight(), broker.work_inflight()), (2, 1, 3));
+    assert_eq!(
+        (
+            broker.blocking_work(),
+            broker.passive_inflight(),
+            broker.work_inflight()
+        ),
+        (2, 1, 3)
+    );
     drop(passive);
-    assert_eq!((broker.blocking_work(), broker.passive_inflight(), broker.work_inflight()), (2, 0, 2));
+    assert_eq!(
+        (
+            broker.blocking_work(),
+            broker.passive_inflight(),
+            broker.work_inflight()
+        ),
+        (2, 0, 2)
+    );
     drop(first);
     drop(second);
     assert_eq!((broker.blocking_work(), broker.work_inflight()), (0, 0));
