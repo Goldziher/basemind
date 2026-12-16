@@ -715,6 +715,15 @@ without changing a single result:
   and extract epoch). A whole-tree rescan rewrites it once the index has been built; an incremental
   one only patches the resident index, so the next process rebuilds and rewrites it. A format bump
   of the file touches nothing else, and `cache clear --component views` removes it with the view.
+  Beside it sits a sorted list of the distinct symbol names (`engine/name_index.rs`,
+  `views/<view>/term_names.bin`, `NAME_INDEX_FORMAT`), stamped and sealed the same way. A
+  `code_symbols` call whose exact rank does not fill the page reads it, when the term index is not
+  resident, instead of sweeping every file: one `memmem` pass over distinct names finds the matching
+  names, the persisted `symbols_by_name` rows name the files that define them, and only those
+  outlines are decoded. Ranks, order, total and cursors are the sweep's. It falls back to the sweep
+  when the list is missing, stale or damaged, when a needle matches more than 2,048 names or 4,096
+  files, when the store is busy and for `fuzzy`. A rescan leaves the next map without a list; it is
+  derived from that map's term index on first use and rewritten.
 
 Both are memory only: nothing is persisted or migrated.
 

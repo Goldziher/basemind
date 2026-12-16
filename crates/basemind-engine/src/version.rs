@@ -54,6 +54,11 @@ pub const INDEX_FORMAT: u32 = 42;
 /// and touches nothing else: the sidecar is a cache of the file map, never read as the index.
 pub const TERM_INDEX_FORMAT: u32 = 1;
 
+/// Version of the distinct-name sidecar (`views/<view>/term_names.bin`, `engine::name_index`). A file
+/// of another version is ignored and rewritten from the term index, so a change to its layout bumps
+/// this and touches nothing else: like the term index it is a cache of the file map.
+pub const NAME_INDEX_FORMAT: u32 = 1;
+
 /// Version of the git-cache payloads. A mismatch on read is a cache miss: the value is recomputed
 /// from `gix` and rewritten, so this rebuilds lazily and cheaply with no destructive wipe.
 ///
