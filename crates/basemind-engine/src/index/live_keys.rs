@@ -247,10 +247,11 @@ impl LiveKeysCell {
     }
 
     /// Publish `build()` unless a writer already has: for a reader that loaded the file map itself.
-    pub(crate) fn publish_if_unset(&self, build: impl FnOnce() -> LiveKeys) {
+    /// A `build` that returns none leaves the cell unset.
+    pub(crate) fn publish_if_unset(&self, build: impl FnOnce() -> Option<LiveKeys>) {
         let mut cell = self.0.write();
         if cell.is_none() {
-            *cell = Some(Arc::new(build()));
+            *cell = build().map(Arc::new);
         }
     }
 }
@@ -265,9 +266,12 @@ impl super::IndexDb {
         }
     }
 
-    /// [`Self::publish_live_keys`] unless the view's keys are already published, by a writer of
-    /// this process.
-    pub fn publish_live_keys_if_unset(&self, build: impl FnOnce() -> LiveKeys) {
+    /// Set the view's keys to `build()` unless they are already published, by a writer of this
+    /// process. A `build` that returns none (the file map could not be read) leaves them unset, so
+    /// the view's first publication has no previous keys and the group sweep reads every content
+    /// row; an empty set in their place would make that publication look like every content was
+    /// dropped by the previous map, or none.
+    pub fn publish_live_keys_if_unset(&self, build: impl FnOnce() -> Option<LiveKeys>) {
         self.live.publish_if_unset(build);
     }
 

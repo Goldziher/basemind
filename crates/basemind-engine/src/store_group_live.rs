@@ -311,18 +311,18 @@ impl Store {
     /// already published the view's.
     pub(crate) fn publish_live_keys_if_unset(&self) {
         if let Some(db) = self.index_db.as_ref() {
-            db.publish_live_keys_if_unset(|| live_keys_of(&self.index));
+            db.publish_live_keys_if_unset(|| Some(live_keys_of(&self.index)));
         }
     }
 
     /// Publish the live keys of the file map on disk, unless the view's are already published: for
     /// a reopened handle, whose store may hold entries not yet flushed. Those name rows a reader must
-    /// not see before the map that lists them is written. A map that cannot be read publishes none.
+    /// not see before the map that lists them is written. A map that cannot be read leaves them unset.
     pub(crate) fn publish_written_live_keys_if_unset(&self) {
         if let Some(db) = self.index_db.as_ref() {
             db.publish_live_keys_if_unset(|| match crate::store::read_index(&self.view_dir) {
-                Ok(Some(written)) => live_keys_of(&written),
-                _ => LiveKeys::default(),
+                Ok(Some(written)) => Some(live_keys_of(&written)),
+                _ => None,
             });
         }
     }

@@ -24,6 +24,14 @@
 //!   unsettled for as long as a handle holds it open, and would otherwise cost every full pass of
 //!   the group the whole content sweep.
 //!
+//! Which contents to check is kept as an account of candidates (`PendingContents::candidates`): the
+//! contents a published file map stopped naming, and the ones a writer staged that no map named. A
+//! sweep checks only those once the process has swept before. The account is incomplete, and the
+//! next sweep reads every content row, when a view's first publication has no previous keys (every
+//! first publish of a view in this process, so each costs one full walk), a view is retired or its
+//! writes abandoned, a debt is owed outside a writer, or a sweep took the account and did not
+//! finish.
+//!
 //! A view is retired when its view directory is gone (the workspace reaper or the cache budget
 //! removed it) and no handle of this process has it open or claimed. Its record is replaced by a
 //! tombstone in one synced commit that also owes the content sweep, so no open allocates its id
@@ -137,13 +145,24 @@ impl PendingContents {
                     if let Some(staged) = self.by_view.get(&view_id) {
                         dead.extend(staged.keys.keys().filter(|key| live.holders(key).is_empty()));
                     }
-                    if let Some(candidates) = self.candidates.as_mut() {
-                        candidates.extend(dead);
-                    }
+                    self.add_candidates(dead);
                 }
             }
         }
         self.settle(view_id);
+    }
+
+    /// Note `dead` as contents that may be dead. A candidate that was not one yet bumps
+    /// [`Self::changes`], so a sweep deferred for an unsettled view runs again to check it.
+    fn add_candidates(&mut self, dead: impl IntoIterator<Item = ContentKey>) {
+        let Some(candidates) = self.candidates.as_mut() else {
+            return;
+        };
+        let before = candidates.len();
+        candidates.extend(dead);
+        if candidates.len() != before {
+            self.changes += 1;
+        }
     }
 
     /// The candidates for a sweep to check, leaving an empty account behind; `None` when the account
@@ -429,6 +448,7 @@ impl GroupSweep<'_> {
     }
 
     /// Delete the symbol and call rows of every content `is_live` rejects and no writer has pending.
+    /// A content a writer holds pending stays a candidate for the next sweep.
     pub(crate) fn sweep_contents(&mut self, is_live: impl Fn(&ContentKey) -> bool) -> Result<(), IndexError> {
         let mut dead: Vec<ContentKey> = Vec::new();
         for rows in [&self.db.symbols_by_path, &self.db.calls_by_path] {
@@ -439,7 +459,8 @@ impl GroupSweep<'_> {
                 }
             }
         }
-        self.remove_dead(dead)?;
+        let held = self.remove_dead(dead)?;
+        self.group.pending().add_candidates(held);
         Ok(())
     }
 
@@ -461,9 +482,7 @@ impl GroupSweep<'_> {
     ) -> Result<(), IndexError> {
         let dead: Vec<ContentKey> = candidates.iter().filter(|content| !is_live(content)).copied().collect();
         let held = self.remove_dead(dead)?;
-        if let Some(account) = self.group.pending().candidates.as_mut() {
-            account.extend(held);
-        }
+        self.group.pending().add_candidates(held);
         Ok(())
     }
 
