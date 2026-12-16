@@ -74,3 +74,20 @@ fn a_file_the_preferred_engine_resolved_gets_no_note() {
     assert_eq!(degraded_note(Some(ResolveEngine::Stackgraph), None), None);
     assert_eq!(degraded_note(None, None), None);
 }
+
+#[test]
+fn a_component_fallback_is_appended_to_the_definition_note() {
+    let fallback = "component `resolver-python` is not installed; run `basemind component install resolver-python`";
+    let cases = [
+        (None, None, None),
+        (Some("a"), None, Some("a".to_owned())),
+        (None, Some(fallback), Some(fallback.to_owned())),
+        (Some("a"), Some(fallback), Some(format!("a; {fallback}"))),
+    ];
+    for (note, component, expected) in cases {
+        assert_eq!(
+            with_component_fallback(note.map(str::to_owned), component.map(str::to_owned)),
+            expected
+        );
+    }
+}

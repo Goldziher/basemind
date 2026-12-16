@@ -231,6 +231,14 @@ pub enum HostError {
     Refused(String),
 }
 
+/// The fix a notice names when a helper passed its memory ceiling.
+pub(crate) const RAISE_MEMORY_FIX: &str =
+    "raise `memory_mb` under `[components.limits]` in basemind.toml to let it run";
+
+/// The fix a notice names when a helper missed its deadline.
+pub(crate) const RAISE_DEADLINE_FIX: &str =
+    "raise `deadline_secs` under `[components.limits]` in basemind.toml to let it finish";
+
 impl HostError {
     /// Whether the failure killed the child, so the next call must spawn a fresh one.
     ///
@@ -240,6 +248,19 @@ impl HostError {
     #[must_use]
     pub fn is_crash(&self) -> bool {
         matches!(self, Self::Transport { .. })
+    }
+
+    /// This failure worded for the answer that fell back to the built-in engine: the failure, then
+    /// the fix when it is not an install. A spent budget is cured by raising the limit, not by
+    /// installing again, so its notice names `[components.limits]` and never the install command
+    /// (the daemon reads that command as the cue to install in the background).
+    #[must_use]
+    pub fn notice(&self) -> String {
+        match self {
+            Self::MemoryCeiling { .. } => format!("{self}; {RAISE_MEMORY_FIX}"),
+            Self::Timeout { .. } => format!("{self}; {RAISE_DEADLINE_FIX}"),
+            _ => self.to_string(),
+        }
     }
 
     /// The `degraded` reason this failure records, in the wire's vocabulary.
