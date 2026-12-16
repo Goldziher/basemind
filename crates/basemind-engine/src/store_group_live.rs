@@ -282,6 +282,24 @@ impl Store {
         Ok(keys)
     }
 
+    /// Which of `candidates` any view of this store's group names: this store's own file map in
+    /// memory and every other view's on disk (see [`for_each_map`]). Fails, and the group sweep must
+    /// then delete nothing, when a sibling's file map cannot be read.
+    pub(crate) fn group_live_among(&self, candidates: &[ContentKey]) -> Result<AHashSet<ContentKey>, LivenessUnknown> {
+        let wanted: AHashSet<ContentKey> = candidates.iter().copied().collect();
+        let mut live: AHashSet<ContentKey> = self
+            .index
+            .files
+            .values()
+            .filter_map(|entry| entry.content_key)
+            .filter(|key| wanted.contains(key))
+            .collect();
+        for view in holds_of_all(self.sibling_view_dirs()?)? {
+            live.extend(wanted.iter().filter(|key| view.content_keys.contains(*key)).copied());
+        }
+        Ok(live)
+    }
+
     /// Publish the live keys of the file map just written, so the view's reads follow it.
     pub(crate) fn publish_live_keys(&self) {
         if let Some(db) = self.index_db.as_ref() {

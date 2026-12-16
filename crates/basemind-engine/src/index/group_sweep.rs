@@ -32,11 +32,12 @@
 
 use std::sync::Arc;
 
-use ahash::AHashMap;
+use ahash::{AHashMap, AHashSet};
 use fjall::PersistMode;
 
 use super::group::{GroupDb, SHARED_PARTS, view_record};
 use super::keys::{CONTENT_KEY_LEN, ContentKey};
+use super::live_keys::LiveKeys;
 use super::scoped::Scoped;
 use super::view::Part;
 use super::{IndexDb, IndexError};
@@ -77,6 +78,11 @@ pub struct PendingContents {
     changes: u64,
     /// The debt token a sweep kept only because a view was unsettled, with [`Self::changes`] then.
     deferred: Option<(u64, u64)>,
+    /// The contents that may be dead: each one a view's file map stopped naming, or a writer staged
+    /// and no map named, since the sweep that last emptied this set. `None` when that account is
+    /// incomplete (the process has not swept yet, a view was retired or abandoned), so the next sweep
+    /// reads every content row instead of only these.
+    candidates: Option<AHashSet<ContentKey>>,
 }
 
 impl PendingContents {
@@ -106,13 +112,44 @@ impl PendingContents {
         }
     }
 
-    /// Drop the writes of every view `keep` rejects.
+    /// Drop the writes of every view `keep` rejects. A dropped view's staged rows may name no file
+    /// map, so the candidates no longer account for every dead content.
     fn drop_views(&mut self, keep: impl Fn(u32) -> bool) {
         let before = self.by_view.len();
         self.by_view.retain(|view_id, _| keep(*view_id));
         if self.by_view.len() != before {
             self.changes += 1;
+            self.candidates = None;
         }
+    }
+
+    /// The view wrote the file map `live`, which replaced `previous`: the contents it stopped
+    /// naming, and the ones its writer staged that the map never named, may now be dead.
+    fn note_published(&mut self, view_id: u32, previous: Option<&LiveKeys>, live: &LiveKeys) {
+        if self.candidates.is_some() {
+            match previous {
+                None => self.candidates = None,
+                Some(previous) => {
+                    let mut dead: Vec<ContentKey> = Vec::new();
+                    if previous.fingerprint() != live.fingerprint() {
+                        dead.extend(previous.keys().filter(|key| live.holders(key).is_empty()));
+                    }
+                    if let Some(staged) = self.by_view.get(&view_id) {
+                        dead.extend(staged.keys.keys().filter(|key| live.holders(key).is_empty()));
+                    }
+                    if let Some(candidates) = self.candidates.as_mut() {
+                        candidates.extend(dead);
+                    }
+                }
+            }
+        }
+        self.settle(view_id);
+    }
+
+    /// The candidates for a sweep to check, leaving an empty account behind; `None` when the account
+    /// was incomplete and the sweep must read every content row.
+    fn take_candidates(&mut self) -> Option<AHashSet<ContentKey>> {
+        self.candidates.replace(AHashSet::new())
     }
 
     fn holds(&self, key: &ContentKey) -> bool {
@@ -176,9 +213,14 @@ impl GroupDb {
         self.pending().write(view_id);
     }
 
-    /// View `view_id` wrote its file map.
-    pub(crate) fn settle_pending(&self, view_id: u32) {
-        self.pending().settle(view_id);
+    /// View `view_id` wrote its file map, `live`, replacing `previous`.
+    pub(crate) fn settle_published(&self, view_id: u32, previous: Option<&LiveKeys>, live: &LiveKeys) {
+        self.pending().note_published(view_id, previous, live);
+    }
+
+    /// Forget which contents may be dead: the next sweep reads every content row.
+    pub(crate) fn invalidate_candidates(&self) {
+        self.pending().candidates = None;
     }
 
     /// Open the sweep window, or `None` while another sweep holds it. Pending keys of views no
@@ -233,6 +275,19 @@ pub struct GroupSweep<'a> {
     report: GroupSweepReport,
     /// A retired view held a BM25 forward row that did not decode, so the posting list owes a sweep.
     postings_owed: bool,
+    /// The sweep took the group's candidate account ([`Self::take_candidates`]).
+    took_candidates: bool,
+    /// The content sweep ran to its end, so the account it took is settled.
+    contents_swept: bool,
+}
+
+impl Drop for GroupSweep<'_> {
+    /// A sweep that took the candidates and did not finish them leaves the account incomplete.
+    fn drop(&mut self) {
+        if self.took_candidates && !self.contents_swept {
+            self.group.invalidate_candidates();
+        }
+    }
 }
 
 /// A token no earlier one in this process equals and no other process plausibly picks, so a row
@@ -290,6 +345,8 @@ impl IndexDb {
             deferred,
             report: GroupSweepReport::default(),
             postings_owed: false,
+            took_candidates: false,
+            contents_swept: false,
         };
         let mut leftovers = Vec::new();
         for guard in sweep.group.meta().prefix(META_RETIRED_VIEW) {
@@ -347,6 +404,8 @@ impl GroupSweep<'_> {
             batch.insert(meta, retired_view_key(view_id), Vec::<u8>::new());
             batch.insert(meta, META_CONTENT_SWEEP_OWED, token.to_be_bytes());
             batch.commit()?;
+            // The view's file map is gone, so what it named is dead without any publication saying so. ~keep
+            self.group.invalidate_candidates();
             // This sweep reads the file maps after the retirement, so it may pay the debt. ~keep
             self.owed = Some(token);
         }
@@ -380,14 +439,50 @@ impl GroupSweep<'_> {
                 }
             }
         }
+        self.remove_dead(dead)?;
+        Ok(())
+    }
+
+    /// The contents that may be dead since the last sweep, taken from the group; `None` when the
+    /// account is incomplete and [`Self::sweep_contents`] must read every content row. The caller
+    /// then runs [`Self::sweep_candidates`] or [`Self::sweep_contents`] accordingly.
+    pub(crate) fn take_candidates(&mut self) -> Option<Vec<ContentKey>> {
+        self.took_candidates = true;
+        let taken = self.group.pending().take_candidates();
+        taken.map(|candidates| candidates.into_iter().collect())
+    }
+
+    /// [`Self::sweep_contents`] for the `candidates` of [`Self::take_candidates`] alone: no walk of
+    /// the content rows. A candidate a writer has pending stays a candidate for the next sweep.
+    pub(crate) fn sweep_candidates(
+        &mut self,
+        candidates: &[ContentKey],
+        is_live: impl Fn(&ContentKey) -> bool,
+    ) -> Result<(), IndexError> {
+        let dead: Vec<ContentKey> = candidates.iter().filter(|content| !is_live(content)).copied().collect();
+        let held = self.remove_dead(dead)?;
+        if let Some(account) = self.group.pending().candidates.as_mut() {
+            account.extend(held);
+        }
+        Ok(())
+    }
+
+    /// Delete the rows of `dead`, in batches, and return the contents a writer holds pending, whose
+    /// rows stay.
+    fn remove_dead(&mut self, mut dead: Vec<ContentKey>) -> Result<Vec<ContentKey>, IndexError> {
         dead.sort_unstable();
         dead.dedup();
+        let mut held = Vec::new();
         for batch in dead.chunks(SWEEP_BATCH_CONTENTS) {
             let _exclusive = self.db.bm25_gate.write();
             let pending = self.group.pending();
             let mut writer = self.db.writer();
             let mut removed = 0;
-            for content in batch.iter().filter(|content| !pending.holds(content)) {
+            for content in batch {
+                if pending.holds(content) {
+                    held.push(*content);
+                    continue;
+                }
                 writer.remove_content(content)?;
                 removed += 1;
             }
@@ -395,17 +490,19 @@ impl GroupSweep<'_> {
             writer.commit()?;
             self.report.contents_removed += removed;
         }
-        Ok(())
+        Ok(held)
     }
 
     /// Clear the debt this sweep paid, sweep the posting list when a retirement left it owed, and
     /// report.
     pub(crate) fn finish(mut self, contents_swept: bool) -> Result<GroupSweepReport, IndexError> {
+        self.contents_swept = contents_swept;
         if contents_swept && let Some(owed) = self.owed {
             let _exclusive = self.db.bm25_gate.write();
             if self.db.content_sweep_owed()? == Some(owed) {
                 let mut pending = self.group.pending();
-                if pending.is_empty() {
+                // A candidate noted since the sweep took the account is owed to the next one. ~keep
+                if pending.is_empty() && pending.candidates.as_ref().is_none_or(AHashSet::is_empty) {
                     self.db.meta.raw().remove(META_CONTENT_SWEEP_OWED)?;
                     pending.deferred = None;
                 } else {
@@ -539,6 +636,9 @@ impl IndexDb {
     /// Owe the group's content sweep outside a writer batch, under the gate a sweep clears the debt
     /// under, so the clear cannot drop it.
     pub(crate) fn owe_content_sweep(&self) -> Result<(), IndexError> {
+        if let Some(own) = &self.group {
+            own.group.invalidate_candidates();
+        }
         let _shared = self.bm25_gate.read();
         self.meta
             .raw()

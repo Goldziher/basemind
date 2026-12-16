@@ -582,3 +582,77 @@ fn concurrent_writers_never_lose_a_content_their_file_map_names() {
         named.len()
     );
 }
+
+/// One sweep as the store runs it: the candidates the group kept, checked against `live`.
+/// Returns them, `None` for a full sweep, with the report.
+fn candidate_sweep(db: &IndexDb, live: &[&str]) -> (Option<Vec<ContentKey>>, super::group_sweep::GroupSweepReport) {
+    let live: Vec<ContentKey> = live.iter().map(|hash| key(hash)).collect();
+    let mut sweep = db.begin_group_sweep().expect("begin").expect("no other sweep");
+    let taken = sweep.take_candidates();
+    match &taken {
+        Some(candidates) => sweep.sweep_candidates(candidates, |content| live.contains(content)),
+        None => sweep.sweep_contents(|content| live.contains(content)),
+    }
+    .expect("sweep");
+    (taken, sweep.finish(true).expect("finish"))
+}
+
+#[test]
+fn a_sweep_after_the_first_checks_only_the_contents_a_file_map_stopped_naming() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let memory = dir.path().join("memory.fjall");
+    let group = GroupDb::open_shared(&dir.path().join("group"), no_lock).expect("group");
+    let a = open_view(&group, "ws-a", &memory);
+    write(&a, "x.rs", "old");
+    write(&a, "y.rs", "steady");
+    publish(&a, &[("x.rs", "old"), ("y.rs", "steady")]);
+
+    let (first, _) = candidate_sweep(&a, &["old", "steady"]);
+    assert_eq!(first, None, "a process that has not swept yet reads every content row");
+
+    write(&a, "x.rs", "new");
+    publish(&a, &[("x.rs", "new"), ("y.rs", "steady")]);
+    let (second, report) = candidate_sweep(&a, &["new", "steady"]);
+
+    assert_eq!(second, Some(vec![key("old")]), "only the replaced content is a candidate");
+    assert_eq!(report.contents_removed, 1);
+    assert_eq!(stored(&a).0, {
+        let mut kept = vec![key("new"), key("steady")];
+        kept.sort_unstable();
+        kept
+    });
+    assert!(!a.content_sweep_owed_for_test(), "the paid debt is cleared");
+}
+
+#[test]
+fn a_content_a_writer_staged_and_no_file_map_named_is_a_candidate() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let memory = dir.path().join("memory.fjall");
+    let group = GroupDb::open_shared(&dir.path().join("group"), no_lock).expect("group");
+    let a = open_view(&group, "ws-a", &memory);
+    publish(&a, &[]);
+    candidate_sweep(&a, &[]);
+
+    write(&a, "orphan.rs", "orphan");
+    publish(&a, &[]);
+    let (taken, report) = candidate_sweep(&a, &[]);
+
+    assert_eq!(taken, Some(vec![key("orphan")]));
+    assert_eq!(report.contents_removed, 1);
+    assert!(stored(&a).0.is_empty());
+}
+
+#[test]
+fn a_debt_owed_outside_a_writer_makes_the_next_sweep_read_every_content_row() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let memory = dir.path().join("memory.fjall");
+    let group = GroupDb::open_shared(&dir.path().join("group"), no_lock).expect("group");
+    let a = open_view(&group, "ws-a", &memory);
+    publish(&a, &[]);
+    candidate_sweep(&a, &[]);
+    a.owe_content_sweep().expect("owe");
+
+    let (taken, _) = candidate_sweep(&a, &[]);
+
+    assert_eq!(taken, None, "a debt owed outside a writer says the account is incomplete");
+}

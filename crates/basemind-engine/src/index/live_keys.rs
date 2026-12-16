@@ -240,9 +240,10 @@ impl LiveKeysCell {
         self.0.read().clone().unwrap_or_default()
     }
 
-    /// Replace the published keys: the view's file map was just written.
-    pub(crate) fn publish(&self, live: LiveKeys) {
-        *self.0.write() = Some(Arc::new(live));
+    /// Replace the published keys: the view's file map was just written. Returns the keys it
+    /// replaced, none before the first publication.
+    pub(crate) fn publish(&self, live: LiveKeys) -> Option<Arc<LiveKeys>> {
+        self.0.write().replace(Arc::new(live))
     }
 
     /// Publish `build()` unless a writer already has: for a reader that loaded the file map itself.
@@ -257,9 +258,10 @@ impl LiveKeysCell {
 impl super::IndexDb {
     /// Publish this view's live keys. The store calls it whenever it writes the view's file map.
     pub fn publish_live_keys(&self, live: LiveKeys) {
-        self.live.publish(live);
+        let previous = self.live.publish(live);
         if let Some(own) = &self.group {
-            own.group.settle_pending(own.view_id);
+            own.group
+                .settle_published(own.view_id, previous.as_deref(), &self.live.get());
         }
     }
 
