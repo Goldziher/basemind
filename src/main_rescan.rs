@@ -23,6 +23,12 @@ pub(super) fn cmd_rescan(
     };
     let verbosity = output.verbosity;
     let mut out = output.human();
+    if !full && abs.is_empty() {
+        // ~keep Every path named is gone and was never indexed: nothing to rescan, and an empty
+        // ~keep list must not fall through to a whole-tree scan.
+        let _ = writeln!(out, "rescan: nothing to do, the named paths are not on disk and not indexed");
+        return Ok(());
+    }
     // ~keep A running daemon is the sole index writer: hand it the scan instead of opening a second,
     // ~keep unlocked-by-it writer. Never fall through to a local scan after a daemon failure.
     #[cfg(all(feature = "comms", any(unix, windows)))]

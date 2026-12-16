@@ -2,11 +2,19 @@
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use super::daemon::{Broker, LifecycleState, RelayGuard};
 use super::daemon_guards::HandshakeGuard;
 use super::daemon_http::HttpActivityGuard;
 use super::protocol::CommsResponse;
+
+/// How long an accepted `Stop` waits for the passive work it cancelled (see
+/// [`Broker::begin_passive_work`]) to end before it answers; the drain goes on past it.
+const PASSIVE_DRAIN_GRACE: Duration = Duration::from_secs(10);
+
+/// How often an accepted `Stop` looks whether the passive work has ended.
+const PASSIVE_DRAIN_POLL: Duration = Duration::from_millis(25);
 
 impl Broker {
     /// Register an established MCP relay unless shutdown has already started.
@@ -39,13 +47,17 @@ impl Broker {
         Some(self.begin_http_request())
     }
 
-    /// Refuse a user-requested stop while it would disconnect another persistent client.
+    /// Refuse a user-requested stop while it would disconnect another persistent client or cut off
+    /// work a client waits on (a forwarded rescan, a blob sweep). Work no client waits on (a hosted
+    /// workspace's catch-up and embedding passes, its git-history syncs) never refuses it: the drain
+    /// a stop starts cancels those passes, and the answer waits, up to [`PASSIVE_DRAIN_GRACE`], for
+    /// them to end.
     pub(super) async fn on_stop(&self) -> CommsResponse {
         {
             let mut registry = self.registry.lock().await;
             let relays = self.relay_count.load(Ordering::SeqCst) + self.relay_handshakes.load(Ordering::SeqCst);
             let http = self.http_inflight.load(Ordering::SeqCst);
-            let work = self.work_inflight.load(Ordering::SeqCst);
+            let work = self.blocking_work();
             if relays + http + work != 0 {
                 return CommsResponse::Error {
                     code: "daemon_busy".to_string(),
@@ -58,7 +70,16 @@ impl Broker {
             registry.state = LifecycleState::Draining;
         }
         self.finish_drain().await;
+        self.await_passive_work(PASSIVE_DRAIN_GRACE).await;
         CommsResponse::Ok
+    }
+
+    /// Wait until no passive work is in flight, at most `grace`.
+    async fn await_passive_work(&self, grace: Duration) {
+        let deadline = tokio::time::Instant::now() + grace;
+        while self.passive_inflight() != 0 && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(PASSIVE_DRAIN_POLL).await;
+        }
     }
 
     /// Enter the Draining state and fire the accept-loop

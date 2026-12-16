@@ -783,11 +783,12 @@ impl WorkspacePool {
         self.install_checks.load(Ordering::Relaxed)
     }
 
-    /// A hosted session's scan of `target`: the engine's [`EnginePool::hosted_rescan`], then the same
-    /// after-scan work a socket rescan does — a component the pass fell back from is installed and
-    /// re-resolved in the background. The MCP paths that scan a daemon-hosted workspace
-    /// (`mcp::background`, `mcp::daemon_forward`) hold an `Arc` of this type, so this inherent method
-    /// shadows the one `Deref` would find.
+    /// A hosted workspace's own scan of `target` (catch-up, watcher, embedding follow-up): nobody
+    /// waits for it, so it yields the workspace's store to a client-waited rescan and resumes
+    /// afterwards ([`EnginePool::rescan_background`]). Then the same after-scan work a socket rescan
+    /// does: a component the pass fell back from is installed and re-resolved in the background.
+    /// The MCP paths that scan a daemon-hosted workspace (`mcp::background`, `mcp::daemon_forward`)
+    /// hold an `Arc` of this type, so this inherent method shadows the one `Deref` would find.
     pub(crate) fn hosted_rescan(
         self: &Arc<Self>,
         target: impl Into<WorkspaceTarget>,
@@ -796,12 +797,14 @@ impl WorkspacePool {
         embed: bool,
         verify: bool,
     ) -> Result<(ScanStats, bool), WorkspacePoolError> {
+        let target = target.into();
         let cancel = self.core.scan_cancel();
-        self.hosted_rescan_until(target, paths, full, embed, verify, &cancel)
+        let outcome = self.core.rescan_background(&target, paths, full, embed, verify, &cancel)?;
+        Ok(self.after_hosted_scan(&target, outcome))
     }
 
-    /// [`Self::hosted_rescan`] stopped by `cancel` as well, which follows the pool's drain token: a
-    /// session's own request, cancelled when its client gives up on it.
+    /// A session's scan of `target` that a client waits for, stopped by `cancel` as well as the
+    /// pool's drain token: the session's own request, cancelled when its client gives up on it.
     pub(crate) fn hosted_rescan_until(
         self: &Arc<Self>,
         target: impl Into<WorkspaceTarget>,
@@ -812,13 +815,21 @@ impl WorkspacePool {
         cancel: &crate::scanner::ScanCancel,
     ) -> Result<(ScanStats, bool), WorkspacePoolError> {
         let target = target.into();
-        let (stats, cancelled) = self.core.rescan_as(&target, paths, full, embed, verify, cancel)?;
-        // A cancelled pass may have committed part of the tree; the install keeps its claim off a
-        // scan that did not finish, so the next completed one decides. ~keep
+        let outcome = self.core.rescan_as(&target, paths, full, embed, verify, cancel)?;
+        Ok(self.after_hosted_scan(&target, outcome))
+    }
+
+    /// A cancelled pass may have committed part of the tree; the install keeps its claim off a scan
+    /// that did not finish, so the next completed one decides. ~keep
+    fn after_hosted_scan(
+        self: &Arc<Self>,
+        target: &WorkspaceTarget,
+        (stats, cancelled): (ScanStats, bool),
+    ) -> (ScanStats, bool) {
         if !cancelled {
-            self.spawn_component_install(&target);
+            self.spawn_component_install(target);
         }
-        Ok((stats, cancelled))
+        (stats, cancelled)
     }
 }
 

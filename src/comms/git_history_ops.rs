@@ -116,7 +116,7 @@ impl Broker {
         // ~keep the idle reaper cannot tear the process down mid-write to `git-history.fjall/` — the same
         // ~keep guard `run_blob_gc_with_lock_timeout` takes for the other long client-less task. A hosted
         // ~keep workspace's own syncs pin through `HostedHistory::pin`.
-        let _working = matches!(op, GitHistoryOp::Sync).then(|| self.begin_work());
+        let _working = matches!(op, GitHistoryOp::Sync).then(|| self.begin_passive_work());
         let index = Arc::clone(&entry.index);
         let err_dir = dir.clone();
         let name = if matches!(op, GitHistoryOp::Sync) {

@@ -25,8 +25,9 @@ use std::time::{Duration, Instant};
 
 use ahash::AHashMap;
 
-use crate::blob_gc_gate::{WaitEnd, poll_acquire};
+use crate::blob_gc_gate::WaitEnd;
 use crate::config::{self, Config};
+use crate::engine::scan_preempt::{Preemption, ScanClass};
 use crate::engine::workspace_target::WorkspaceTarget;
 use crate::scanner::{self, EmbedMode, ScanCancel, ScanSource, ScanStats};
 use crate::store::{self, LockHolder, Store, VIEW_WORKING};
@@ -173,6 +174,9 @@ pub struct WorkspaceEntry {
     /// while the in-flight store's lock is still held, so a concurrent open would fail `Locked`
     /// instead of reopening.
     evict_after_scan: std::sync::atomic::AtomicBool,
+    /// Who holds or waits for the store lock, so a client-waited rescan can preempt a background
+    /// pass ([`crate::engine::scan_preempt`]).
+    pub(super) preemption: Preemption,
 }
 
 /// RAII marker for one in-flight operation on a [`WorkspaceEntry`]; see [`WorkspaceEntry::busy`].
@@ -424,29 +428,18 @@ impl WorkspacePool {
         verify: bool,
         cancel: &ScanCancel,
     ) -> Result<(ScanStats, bool), WorkspacePoolError> {
-        let target = target.into();
-        let _span =
-            crate::spans::op_in_view_of("rescan", &target.identity.workspace, crate::store::VIEW_WORKING).entered();
-        let outcome = self.scan_workspace(&target, paths, full, embed, verify, cancel);
-        // The scan stopped itself at the footprint hard ceiling: shed every hosted read stack with
-        // no live connection too, then hand the pages back below. A rebuild reads the same blobs.
-        if let Ok((stats, _)) = &outcome
-            && stats.footprint_ceiling_hit
-        {
-            let dropped = self.evict_idle_read_stacks(Duration::ZERO);
-            tracing::warn!(dropped, "footprint hard ceiling hit: shed idle hosted read stacks");
-        }
-        crate::allocator::release_unused_memory();
-        outcome
+        self.rescan_classed(target, paths, full, embed, verify, ScanClass::Client, cancel)
     }
 
-    fn scan_workspace(
+    #[allow(clippy::too_many_arguments, reason = "a rescan's switches plus the pass's class and token")]
+    pub(super) fn scan_workspace(
         &self,
         target: &WorkspaceTarget,
         paths: Option<Vec<PathBuf>>,
         full: bool,
         embed: bool,
         verify: bool,
+        class: ScanClass,
         cancel: &ScanCancel,
     ) -> Result<(ScanStats, bool), WorkspacePoolError> {
         // A pass nobody waits for any more (the client hung up, the daemon drains) opens nothing.
@@ -464,7 +457,7 @@ impl WorkspacePool {
         let entry = self.get_or_open(target)?;
         entry.touch();
         let busy_guard = entry.begin_busy();
-        let outcome = self.scan_entry(&entry, paths, full, embed, verify, cancel);
+        let outcome = self.scan_entry(&entry, paths, full, embed, verify, class, cancel);
         if entry.evict_after_scan.swap(false, std::sync::atomic::Ordering::AcqRel) {
             // The scan is over and its store guard is gone. Drop this scan's own handles so the
             // entry's `Store` is released with the eviction, then retire it through the same path
@@ -492,6 +485,7 @@ impl WorkspacePool {
 
     /// One pass over `entry`'s tree. The caller opened the entry and holds its busy guard; the
     /// store guard is released when this returns.
+    #[allow(clippy::too_many_arguments, reason = "a rescan's switches plus the pass's class and token")]
     fn scan_entry(
         &self,
         entry: &std::sync::Arc<WorkspaceEntry>,
@@ -499,6 +493,7 @@ impl WorkspacePool {
         full: bool,
         embed: bool,
         verify: bool,
+        class: ScanClass,
         cancel: &ScanCancel,
     ) -> Result<(ScanStats, bool), WorkspacePoolError> {
         let mode = if embed { EmbedMode::Inline } else { EmbedMode::Deferred };
@@ -512,18 +507,13 @@ impl WorkspacePool {
         let retrieval = crate::retrieval_wiring::backend_for(&entry.root, &entry.identity.group);
         #[cfg(not(any(feature = "memory", feature = "documents", feature = "code-search")))]
         let retrieval = crate::retrieval_wiring::backend();
-        let mut store = match poll_acquire(
-            self.config.scan_wait,
-            || cancel.is_cancelled(),
-            || match entry.store.try_lock() {
-                Ok(guard) => Some(guard),
-                Err(std::sync::TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
-                Err(std::sync::TryLockError::WouldBlock) => None,
-            },
-        ) {
+        // A client's named-path rescan stops the background pass holding the lock; see `scan_preempt`.
+        let preempts = class == ScanClass::Client && !full && matches!(&paths, Some(p) if !p.is_empty());
+        let mut store = match entry.lock_store(class, preempts, self.config.scan_wait, || cancel.is_cancelled()) {
             Ok(guard) => guard,
             Err(end) => return self.wait_ended(end, WAIT_SCAN),
         };
+        let _holding = entry.preemption.hold(class, cancel);
         // Read under the lock: a full pass that finished while this scan waited has paid what the
         // index owed, and must not be paid for again. Named paths over blobs owed a verification
         // stay a scan of those paths, verifying theirs (`FullScanReason::widens_named_paths`). ~keep
@@ -829,6 +819,7 @@ impl WorkspacePool {
             last_full: Mutex::new(None),
             busy: std::sync::atomic::AtomicUsize::new(0),
             evict_after_scan: std::sync::atomic::AtomicBool::new(false),
+            preemption: Preemption::default(),
         });
 
         // Victims are dropped AFTER the map lock is released: the last `Arc` to an entry closes its

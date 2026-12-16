@@ -168,3 +168,55 @@ async fn a_relay_handshake_that_loses_to_a_stop_is_declined_as_draining() {
     );
     serving.await.expect("the relay task ends");
 }
+
+/// Work no client waits on (a hosted workspace's catch-up or embedding pass, a git-history sync)
+/// does not refuse a `Stop`: the stop cancels the passes and answers once they have ended.
+#[tokio::test]
+async fn stop_cancels_client_less_passes_and_waits_for_them_to_end() {
+    let (_dir, broker) = temp_broker();
+    let tx = CancellationToken::new();
+    let mut session = Session::default();
+    let pass = broker.begin_owned_work();
+    assert_eq!(broker.work_inflight(), 1);
+
+    let stop = broker.handle(CommsRequest::Stop, &mut session, &tx);
+    tokio::pin!(stop);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(200), &mut stop).await.is_err(),
+        "the stop waits for the pass it cancelled"
+    );
+    assert!(broker.scan_cancel.is_cancelled(), "the stop cancels the passes");
+    assert_eq!(broker.state().await, LifecycleState::Draining);
+
+    drop(pass);
+    assert_eq!(stop.await, CommsResponse::Ok);
+    assert_eq!(broker.work_inflight(), 0);
+}
+
+/// A git-history sync no client waits on is passive work too, and a sweep or a rescan a client
+/// waits on is not: only the latter refuses the stop.
+#[tokio::test]
+async fn stop_is_refused_for_work_a_client_waits_on_but_not_for_a_history_sync() {
+    let (_dir, broker) = temp_broker();
+    let tx = CancellationToken::new();
+    let mut session = Session::default();
+
+    let sync = broker.begin_passive_work();
+    let waited_on = broker.begin_work();
+    let refused = broker.handle(CommsRequest::Stop, &mut session, &tx).await;
+    assert!(
+        matches!(refused, CommsResponse::Error { ref code, ref message } if code == "daemon_busy" && message.contains("work=1")),
+        "only the work a client waits on is counted: {refused:?}"
+    );
+    assert!(!broker.scan_cancel.is_cancelled());
+
+    drop(waited_on);
+    let stop = broker.handle(CommsRequest::Stop, &mut session, &tx);
+    tokio::pin!(stop);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), &mut stop).await.is_err(),
+        "a history sync is waited for, not a reason to refuse"
+    );
+    drop(sync);
+    assert_eq!(stop.await, CommsResponse::Ok);
+}

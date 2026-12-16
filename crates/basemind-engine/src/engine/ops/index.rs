@@ -335,13 +335,24 @@ impl Workspace {
                      to rescan everything.",
                 ));
             }
-            Some(requested) => Some(crate::engine::scan::resolve_rescan_paths(&self.root, &requested).map_err(
-                |e| {
+            Some(requested) => {
+                let resolved = crate::engine::scan::resolve_rescan_paths(&self.root, &requested).map_err(|e| {
                     EngineError::invalid_argument(format!(
                         "`index_rescan`: {e}\nName files or directories inside the repository; locate one with `find_files`."
                     ))
-                },
-            )?),
+                })?;
+                // Every path named is gone and was never indexed: nothing to do. An empty list must
+                // not reach the scan, where it would read as "the whole tree".
+                if resolved.is_empty() {
+                    let root = self.root.display().to_string();
+                    return Ok(RescanResponse::new(
+                        RescanStats::default(),
+                        started.elapsed().as_millis(),
+                        root,
+                    ));
+                }
+                Some(resolved)
+            }
         };
         let root = self.root.display().to_string();
         progress.started();
