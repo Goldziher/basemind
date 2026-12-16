@@ -112,12 +112,13 @@ pub fn install() {
 /// The embedding seam asks it in every build, and the vector store seam where that tier is
 /// compiled. The resolver and document seams still build their own supervisor.
 fn supervisor_for(root: &Path, config: &ConfigV1) -> Option<Arc<Supervisor>> {
-    static SUPERVISORS: OnceLock<Mutex<AHashMap<PathBuf, Arc<Supervisor>>>> = OnceLock::new();
-    let cache = SUPERVISORS.get_or_init(Default::default);
-    let mut cache = cache.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut cache = supervisors();
     if let Some(supervisor) = cache.get(root) {
         return Some(Arc::clone(supervisor));
     }
+    // A worktree that was removed since can never ask again; its supervisor would otherwise keep its
+    // monitor thread, and a helper child between calls, for the life of the process.
+    forget_vanished(&mut cache, |supervisor| supervisor.stop_all());
     let registry = match Registry::embedded(&RegistryOptions::from_config()) {
         Ok(Some(registry)) => registry,
         Ok(None) => return None,
@@ -129,6 +130,43 @@ fn supervisor_for(root: &Path, config: &ConfigV1) -> Option<Arc<Supervisor>> {
     let supervisor = Supervisor::new(Arc::new(registry), supervisor_options(root, config));
     cache.insert(root.to_path_buf(), Arc::clone(&supervisor));
     Some(supervisor)
+}
+
+/// The per-root supervisors of this process. A static is never dropped, so the supervisors in it
+/// are stopped by [`stop_helpers`] or [`forget_vanished`], never by `Drop`.
+fn supervisors() -> std::sync::MutexGuard<'static, AHashMap<PathBuf, Arc<Supervisor>>> {
+    static SUPERVISORS: OnceLock<Mutex<AHashMap<PathBuf, Arc<Supervisor>>>> = OnceLock::new();
+    SUPERVISORS
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Stop every helper child this process supervises and forget the supervisors. The daemon calls it
+/// as it exits: the supervisors live in a static, which Rust never drops, so without this a helper
+/// outlives the daemon until it notices its closed pipe. A later call spawns its helper again.
+pub fn stop_helpers() {
+    let drained: Vec<Arc<Supervisor>> = supervisors().drain().map(|(_, supervisor)| supervisor).collect();
+    for supervisor in drained {
+        supervisor.stop_all();
+    }
+}
+
+/// Remove the entries of `cache` whose root no longer exists on disk, handing each to `retire`.
+/// Returns how many were removed.
+fn forget_vanished<V>(cache: &mut AHashMap<PathBuf, V>, mut retire: impl FnMut(V)) -> usize {
+    let vanished: Vec<PathBuf> = cache
+        .keys()
+        .filter(|root| !matches!(root.try_exists(), Ok(true)))
+        .cloned()
+        .collect();
+    let removed = vanished.len();
+    for root in vanished {
+        if let Some(value) = cache.remove(&root) {
+            retire(value);
+        }
+    }
+    removed
 }
 
 /// Whether this process routes a workspace's searches and scan writes through the `semantic`
@@ -584,5 +622,24 @@ mod tests {
             InstallPolicy::Background
         );
         set_background_installs(false);
+    }
+
+    #[test]
+    fn should_forget_only_the_supervisors_whose_root_is_gone() {
+        let kept = tempfile::tempdir().expect("tempdir");
+        let gone = tempfile::tempdir().expect("tempdir");
+        let gone_root = gone.path().to_path_buf();
+        let mut cache: AHashMap<PathBuf, &str> = AHashMap::new();
+        cache.insert(kept.path().to_path_buf(), "kept");
+        cache.insert(gone_root.clone(), "gone");
+        drop(gone);
+
+        let mut retired = Vec::new();
+        let removed = forget_vanished(&mut cache, |value| retired.push(value));
+
+        assert_eq!(removed, 1);
+        assert_eq!(retired, ["gone"], "only the vanished root's supervisor is stopped");
+        assert!(cache.contains_key(kept.path()));
+        assert!(!cache.contains_key(&gone_root));
     }
 }
