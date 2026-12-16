@@ -282,6 +282,24 @@ impl Store {
         Ok(keys)
     }
 
+    /// Which of `candidates` any view of this store's group names: this store's own file map in
+    /// memory and every other view's on disk (see [`for_each_map`]). Fails, and the group sweep must
+    /// then delete nothing, when a sibling's file map cannot be read.
+    pub(crate) fn group_live_among(&self, candidates: &[ContentKey]) -> Result<AHashSet<ContentKey>, LivenessUnknown> {
+        let wanted: AHashSet<ContentKey> = candidates.iter().copied().collect();
+        let mut live: AHashSet<ContentKey> = self
+            .index
+            .files
+            .values()
+            .filter_map(|entry| entry.content_key)
+            .filter(|key| wanted.contains(key))
+            .collect();
+        for view in holds_of_all(self.sibling_view_dirs()?)? {
+            live.extend(wanted.iter().filter(|key| view.content_keys.contains(*key)).copied());
+        }
+        Ok(live)
+    }
+
     /// Publish the live keys of the file map just written, so the view's reads follow it.
     pub(crate) fn publish_live_keys(&self) {
         if let Some(db) = self.index_db.as_ref() {
@@ -293,18 +311,18 @@ impl Store {
     /// already published the view's.
     pub(crate) fn publish_live_keys_if_unset(&self) {
         if let Some(db) = self.index_db.as_ref() {
-            db.publish_live_keys_if_unset(|| live_keys_of(&self.index));
+            db.publish_live_keys_if_unset(|| Some(live_keys_of(&self.index)));
         }
     }
 
     /// Publish the live keys of the file map on disk, unless the view's are already published: for
     /// a reopened handle, whose store may hold entries not yet flushed. Those name rows a reader must
-    /// not see before the map that lists them is written. A map that cannot be read publishes none.
+    /// not see before the map that lists them is written. A map that cannot be read leaves them unset.
     pub(crate) fn publish_written_live_keys_if_unset(&self) {
         if let Some(db) = self.index_db.as_ref() {
             db.publish_live_keys_if_unset(|| match crate::store::read_index(&self.view_dir) {
-                Ok(Some(written)) => live_keys_of(&written),
-                _ => LiveKeys::default(),
+                Ok(Some(written)) => Some(live_keys_of(&written)),
+                _ => None,
             });
         }
     }

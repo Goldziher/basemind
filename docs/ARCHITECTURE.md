@@ -1372,7 +1372,27 @@ daemon-hosted `index_rescan` follows that cancellation, and the end of its sessi
 per-file check; a forwarded rescan whose client hung up never runs if it was still queued for a scan
 slot, and no longer counts as work that refuses a `Stop`. A scan waits at
 most `BASEMIND_SCAN_WAIT_SECS` (default 60) for the blob sweep or another scan of its workspace, then
-answers `rescan_busy`. The wait of `agent_inbox {wait_secs}` is capped at 40 s
+answers `rescan_busy`.
+
+A pass nobody waits for (the boot catch-up, a watcher's whole-tree pass, the embedding follow-up)
+is a background pass and gives way to a client: a client-waited rescan of named paths asks the
+background pass holding its workspace's store lock to stop at its next per-file check
+(`engine/scan_preempt.rs`), takes the lock, and the background pass resumes once no client waits for
+that workspace, with the counts of every attempt added up (a pass coalesced with a client's whole-tree
+result adds nothing). Resumes are not counted against a limit; only the drain ends a background pass
+early, and a background pass that times out on the lock retries with a growing wait instead of
+failing. Only background passes are preempted; a client-waited scan queues behind another as before,
+and a whole-tree client rescan does not preempt: it coalesces with the background pass's result, and
+when it cannot get the lock within the scan wait its `rescan_busy` names the background pass holding
+it and for how long.
+The catch-up's embedding follow-up runs in batches of owed documents, one scoped scan each, so the
+store lock is released between batches. A `Stop` is refused (`daemon_busy`) for live relays, HTTP
+requests and work a client waits on (a forwarded rescan, a blob sweep, a git-history sync a client
+requested); a hosted workspace's catch-up and embedding passes and its own git-history syncs are
+passive work: the stop cancels the passes through the drain token and answers once they ended, at
+most ten seconds on, and only then signals the daemon to shut down (a sync cannot be cancelled and
+is waited for only that long). A rescan naming only paths that are missing on disk and not in the
+index does nothing and reports no error. The wait of `agent_inbox {wait_secs}` is capped at 40 s
 (`MAX_WAIT_SECS`; more is refused, not clamped) and belongs to the daemon:
 `AgentHub::wait_and_read` (`src/comms/agents_hub.rs`) reads, then sleeps on the store's arrivals
 signal and reads again, and ends when a read returns messages, at the deadline, when the client

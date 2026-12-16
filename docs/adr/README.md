@@ -133,7 +133,7 @@ them.
 | [0042](0042-hosted-workspaces-share-the-writers-handles.md) | Hosted workspaces share the writer's handles; no in-RAM reference fallback | Accepted |
 | [0043](0043-packed-call-name-rows-and-cheaper-hit-expansion.md) | Packed call name rows and cheaper hit expansion | Accepted |
 | [0044](0044-launched-agent-comms-and-user-mcp-isolation.md) | Launched agents use their comms thread, and start none of the user's MCP servers | Accepted |
-| [0045](0045-daemon-stop-and-idle-rules-as-built.md) | Daemon stop and idle rules as built after the comms v2 cutover | Accepted |
+| [0045](0045-daemon-stop-and-idle-rules-as-built.md) | Daemon stop and idle rules as built after the comms v2 cutover | Accepted (amended by ADR-0066) |
 | [0046](0046-release-commit-reaches-main-after-its-release.md) | The release commit reaches main only after its release is public | Accepted |
 | [0047](0047-analysis-commands-and-the-import-graph.md) | Analyses ship as daemon-answered CLI commands; the file-level import graph | Accepted (amended by ADR-0052, ADR-0057) |
 | [0048](0048-http-routes-and-client-calls.md) | HTTP routes as symbols, client calls as call rows, linked by path | Accepted |
@@ -154,3 +154,4 @@ them.
 | [0063](0063-components-are-alef-helpers.md) | Components are alef helpers, built and verified out of process | Accepted |
 | [0064](0064-document-and-semantic-stacks-move-in-slices.md) | The document and semantic stacks move out of the core in slices | Proposed |
 | [0065](0065-the-semantic-helper-owns-the-vector-store.md) | The semantic helper owns the vector store | Accepted |
+| [0066](0066-client-waited-rescans-preempt-background-passes.md) | Client-waited rescans preempt background passes, and a stop cancels them | Accepted (amends ADR-0045) |

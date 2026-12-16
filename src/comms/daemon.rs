@@ -204,6 +204,13 @@ pub struct Broker {
     /// `link_count`: this covers work NO client is attached to — the blob GC above all — which the
     /// idle reaper would otherwise be free to tear down mid-sweep.
     pub(super) work_inflight: AtomicUsize,
+    /// The part of `work_inflight` no client waits on and a `Stop` may cancel and drain: a hosted
+    /// workspace's catch-up and embedding passes and its git-history syncs (see
+    /// [`Broker::begin_passive_work`]).
+    pub(super) passive_inflight: AtomicUsize,
+    /// The rest of `work_inflight`: work a client waits on, for which a `Stop` is refused. Counted
+    /// on its own so the refusal reads one value, not the difference of two racing loads.
+    pub(super) blocking_inflight: AtomicUsize,
     last_activity_ms: AtomicU64,
     /// In-flight streamable-HTTP requests (see [`Broker::begin_http_request`]). The HTTP front-end
     /// is stateless — nothing holds a link between requests — so `link_count` cannot represent an
@@ -274,6 +281,8 @@ impl Broker {
             relay_handshakes: AtomicUsize::new(0),
             ever_linked: AtomicBool::new(false),
             work_inflight: AtomicUsize::new(0),
+            passive_inflight: AtomicUsize::new(0),
+            blocking_inflight: AtomicUsize::new(0),
             last_activity_ms: AtomicU64::new(0),
             http_inflight: AtomicUsize::new(0),
             serves_http: AtomicBool::new(false),
@@ -487,23 +496,56 @@ impl Broker {
     }
 
     /// Mark a unit of daemon-internal work as running for as long as the returned guard lives, so
-    /// the idle reaper cannot mistake it for idleness. See [`WorkGuard`].
+    /// the idle reaper cannot mistake it for idleness, and a `Stop` is refused meanwhile. See
+    /// [`WorkGuard`].
     pub fn begin_work(&self) -> WorkGuard<'_> {
+        self.blocking_inflight.fetch_add(1, Ordering::SeqCst);
         self.work_inflight.fetch_add(1, Ordering::SeqCst);
-        WorkGuard { broker: self }
+        WorkGuard {
+            broker: self,
+            passive: false,
+        }
     }
 
-    /// [`Self::begin_work`] for work that runs detached from the caller. See [`OwnedWorkGuard`].
+    /// [`Self::begin_work`] for work no client waits on and a `Stop` may cancel and drain: it keeps
+    /// the idle reaper off but does not refuse a `Stop` (see [`Broker::on_stop`]).
+    pub fn begin_passive_work(&self) -> WorkGuard<'_> {
+        self.passive_inflight.fetch_add(1, Ordering::SeqCst);
+        self.work_inflight.fetch_add(1, Ordering::SeqCst);
+        WorkGuard {
+            broker: self,
+            passive: true,
+        }
+    }
+
+    /// [`Self::begin_passive_work`] for work that runs detached from the caller. See
+    /// [`OwnedWorkGuard`].
     pub(crate) fn begin_owned_work(self: &Arc<Self>) -> super::daemon_guards::OwnedWorkGuard {
+        self.passive_inflight.fetch_add(1, Ordering::SeqCst);
         self.work_inflight.fetch_add(1, Ordering::SeqCst);
         super::daemon_guards::OwnedWorkGuard(Arc::clone(self))
     }
 
     /// Note a client-less work unit finished: drop the in-flight count and stamp activity. The
     /// counterpart to [`begin_work`](Self::begin_work), called by [`WorkGuard`]'s `Drop`.
-    pub(super) fn end_work(&self) {
+    pub(super) fn end_work(&self, passive: bool) {
+        if passive {
+            self.passive_inflight.fetch_sub(1, Ordering::SeqCst);
+        } else {
+            self.blocking_inflight.fetch_sub(1, Ordering::SeqCst);
+        }
         self.work_inflight.fetch_sub(1, Ordering::SeqCst);
         self.touch();
+    }
+
+    /// Work in flight that a `Stop` is refused for: everything but the passive units.
+    pub(super) fn blocking_work(&self) -> usize {
+        self.blocking_inflight.load(Ordering::SeqCst)
+    }
+
+    /// Number of passive work units currently running. Exposed for tests.
+    pub fn passive_inflight(&self) -> usize {
+        self.passive_inflight.load(Ordering::SeqCst)
     }
 
     /// Number of daemon-internal work units currently running. Exposed for tests.

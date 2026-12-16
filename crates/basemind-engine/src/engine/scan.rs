@@ -16,7 +16,7 @@ use crate::store::Store;
 /// Owed documents a resumed embedding pass embeds per scoped scan: few enough that a read waiting
 /// on the store write lock waits seconds, not the whole pass.
 #[cfg(feature = "documents")]
-const RESUME_BATCH_DOCUMENTS: usize = 32;
+pub const RESUME_BATCH_DOCUMENTS: usize = 32;
 
 /// The only thing a rescan wants out of a scan's per-file outcomes: which paths to fold into
 /// the cache delta, and which to drop from it. A restamped path is folded in like an updated one:
@@ -158,6 +158,21 @@ impl Workspace {
         batch_documents: usize,
         after_batch: &mut dyn FnMut(usize),
     ) -> Result<(), EngineError> {
+        self.embed_owed_documents_through(batch_documents, after_batch, &mut |batch| {
+            self.rescan(Some(batch), EmbedMode::Inline, false).map(drop)
+        })
+    }
+
+    /// [`embed_owed_documents`](Self::embed_owed_documents) with the scan of each batch supplied by
+    /// the caller: a daemon-hosted workspace, whose writer is the daemon's pool, runs it there, so
+    /// the pool's store lock is released between batches as this process's own is.
+    #[cfg(feature = "documents")]
+    pub fn embed_owed_documents_through(
+        &self,
+        batch_documents: usize,
+        after_batch: &mut dyn FnMut(usize),
+        scan_batch: &mut dyn FnMut(Vec<PathBuf>) -> Result<(), EngineError>,
+    ) -> Result<(), EngineError> {
         let owed = crate::embed_progress::owed_doc_paths(&self.store_read());
         let owed: Vec<PathBuf> = owed
             .into_iter()
@@ -171,7 +186,7 @@ impl Workspace {
         let embedded = std::sync::atomic::AtomicUsize::new(0);
         let reporter = crate::embed_progress::EmbedReporter::begin(self.cache_dir(), owed.len(), &embedded);
         for batch in owed.chunks(batch_documents.max(1)) {
-            self.rescan(Some(batch.to_vec()), EmbedMode::Inline, false)?;
+            scan_batch(batch.to_vec())?;
             let still_owed: std::collections::HashSet<PathBuf> =
                 crate::embed_progress::owed_doc_paths(&self.store_read())
                     .into_iter()
@@ -372,10 +387,11 @@ impl Workspace {
 
 /// Normalize and validate `raw` rescan targets against `root`, returning absolute paths.
 ///
-/// A target that no longer exists on disk is accepted only when the index still knows it (or, for a
-/// deleted directory, anything under it): rescanning a deleted file is how its entry is pruned,
-/// whereas a typo should fail loudly instead of reporting a green no-op. Every problem is collected
-/// into one message so the caller fixes them in a single pass.
+/// A target that no longer exists on disk is kept only when the index still knows it (or, for a
+/// deleted directory, anything under it): rescanning a deleted file is how its entry is pruned. One
+/// that is neither on disk nor indexed has nothing to rescan and is left out, so naming only such
+/// paths yields an empty list, which a caller must treat as a no-op and never as "scan everything".
+/// Every other problem is collected into one message so the caller fixes them in a single pass.
 pub fn resolve_rescan_paths(root: &Path, raw: &[String]) -> Result<Vec<PathBuf>, String> {
     let mut resolved = Vec::with_capacity(raw.len());
     let mut problems = Vec::new();
@@ -394,17 +410,14 @@ pub fn resolve_rescan_paths(root: &Path, raw: &[String]) -> Result<Vec<PathBuf>,
         // ~keep in the index under its absolute key; anything else outside the root is not a target.
         let external = is_external_key(rel.as_bytes());
         if (external || !abs.exists()) && !is_indexed(root, &mut indexed, &rel) {
-            problems.push(if external {
-                format!(
+            if external {
+                problems.push(format!(
                     "`{}` is outside the repository and not an indexed extra root",
                     crate::quote::excerpt(spelling)
-                )
-            } else {
-                format!(
-                    "`{}` does not exist and is not in the index",
-                    crate::quote::excerpt(spelling)
-                )
-            });
+                ));
+            }
+            // Missing and never indexed: there is nothing to prune and nothing to add, as when a
+            // file created and deleted again between two edits is named.
             continue;
         }
         resolved.push(abs);

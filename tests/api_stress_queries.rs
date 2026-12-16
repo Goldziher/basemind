@@ -506,7 +506,11 @@ fn rescan_path_resolution_refuses_bad_spellings_without_panicking() {
             basemind::engine::scan::resolve_rescan_paths(dir.path(), &raw)
         });
         if raw.iter().any(|spelling| spelling == "nope.rs") {
-            assert!(outcome.is_err(), "a typo is refused loudly");
+            assert_eq!(
+                outcome.as_ref().unwrap(),
+                &vec![dir.path().join("m0.rs")],
+                "a path missing from disk and index is left out"
+            );
         }
         if raw.is_empty() {
             assert_eq!(outcome.unwrap(), Vec::<std::path::PathBuf>::new());

@@ -87,6 +87,23 @@ mod scanned {
         );
     }
 
+    /// A daemon-hosted workspace supplies the scan of each batch (its writer is the daemon's pool):
+    /// the owed documents reach it in batches of the requested size, none of them in one pass.
+    #[test]
+    fn owed_documents_reach_a_supplied_scan_in_bounded_batches() {
+        let (tmp, git_cache) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let ws = workspace_owing_vectors(tmp.path(), git_cache.path());
+
+        let mut batch_sizes = Vec::new();
+        ws.embed_owed_documents_through(2, &mut |_| {}, &mut |batch| {
+            batch_sizes.push(batch.len());
+            Ok(())
+        })
+        .expect("resume");
+
+        assert_eq!(batch_sizes, vec![2, 1]);
+    }
+
     /// The whole-tree pass that ends a resume settles the record: nothing is owed, so it is removed.
     #[test]
     fn a_completed_resume_removes_the_progress_record() {
