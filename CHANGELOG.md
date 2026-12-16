@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Golden fixtures for the hiedb and index-store adapters (#819, #820): `tests/fixtures/external_index/hiedb/project.sql` (a `HieDb.Create`-schema database of a two-module project) and `tests/fixtures/external_index/indexstore/dump.txt` (a `c-index-test core -print-record` dump of a Swift and Objective-C store) pin the edges the ingest yields. Both formats were already wired into the family table, `scan --external-indexes`, `doctor` and the coverage rows; neither is verified against a real `hiedb` or toolchain output.
+
 ### Changed
 
 - C# and Java files of 40-130 KB no longer degrade on the stack-graph step and stitch-phase caps (#836, #837, #862): the two languages run under 2.5 times the default caps, `RESOLVE_EPOCH` is 58, and a C# file whose neutralised retry spends a budget reports that cause instead of the first parse error.
