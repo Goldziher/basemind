@@ -114,8 +114,10 @@ impl Broker {
         // ~keep A first-build `Sync` on a deep repo runs for minutes in `spawn_blocking`, and a client that
         // ~keep gives up leaves it running with no link to keep the daemon busy. Pin it as in-flight work so
         // ~keep the idle reaper cannot tear the process down mid-write to `git-history.fjall/` — the same
-        // ~keep guard `run_blob_gc_with_lock_timeout` takes for the other long client-less task. A hosted
-        // ~keep workspace's own syncs pin through `HostedHistory::pin`.
+        // ~keep guard `run_blob_gc_with_lock_timeout` takes for the other long client-less task. This sync
+        // ~keep is requested by a client that waits on the reply, so it is blocking work: a `Stop` is refused
+        // ~keep while it runs (ADR-0045 rule 1). A hosted workspace's own syncs pin through
+        // ~keep `HostedHistory::pin`, which is passive.
         let _working = matches!(op, GitHistoryOp::Sync).then(|| self.begin_work());
         let index = Arc::clone(&entry.index);
         let err_dir = dir.clone();

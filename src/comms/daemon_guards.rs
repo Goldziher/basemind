@@ -60,20 +60,22 @@ impl Drop for HandshakeGuard {
 /// avoid). Dropping the guard stamps activity, so a sweep that finishes also restarts the idle clock.
 pub struct WorkGuard<'a> {
     pub(super) broker: &'a Broker,
+    /// Work a `Stop` may cancel and drain: it is counted apart from the work that refuses one.
+    pub(super) passive: bool,
 }
 
 impl Drop for WorkGuard<'_> {
     fn drop(&mut self) {
-        self.broker.end_work();
+        self.broker.end_work(self.passive);
     }
 }
 
-/// A [`WorkGuard`] that owns its broker, for work a hosted workspace starts on a detached thread
+/// A passive [`WorkGuard`] that owns its broker, for work a hosted workspace starts on a detached thread
 /// (its git-history sync), which no borrow of the broker can outlive.
 pub(crate) struct OwnedWorkGuard(pub(super) std::sync::Arc<Broker>);
 
 impl Drop for OwnedWorkGuard {
     fn drop(&mut self) {
-        self.0.end_work();
+        self.0.end_work(true);
     }
 }

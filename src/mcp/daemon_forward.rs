@@ -34,11 +34,15 @@ pub(super) fn writer_rescan(
     embed: bool,
     verify: bool,
 ) -> Result<RescanStats, EngineError> {
-    writer_rescan_until(ws, pool, paths, full, embed, verify, &pool.scan_cancel())
+    let target = crate::workspace_target::WorkspaceTarget::of(ws);
+    let outcome = pool.hosted_rescan(&target, paths, full, embed, verify);
+    served_after(ws, pool, &target, outcome)
 }
 
-/// [`writer_rescan`] that `cancel` stops too: an `index_rescan` call's own token, tripped when its
-/// client gives up on the call, so a pass nobody waits for does not hold the workspace's writer.
+/// [`writer_rescan`] for a call a client waits on, that `cancel` stops too: an `index_rescan` call's
+/// own token, tripped when its client gives up on the call, so a pass nobody waits for does not hold
+/// the workspace's writer. It preempts the workspace's background passes rather than queueing behind
+/// them.
 pub(super) fn writer_rescan_until(
     ws: &Workspace,
     pool: &Arc<WorkspacePool>,
@@ -49,9 +53,30 @@ pub(super) fn writer_rescan_until(
     cancel: &crate::scanner::ScanCancel,
 ) -> Result<RescanStats, EngineError> {
     let target = crate::workspace_target::WorkspaceTarget::of(ws);
-    let (stats, cancelled) = pool
-        .hosted_rescan_until(&target, paths, full, embed, verify, cancel)
-        .map_err(|error| pool_error("host rescan", error))?;
+    let outcome = pool.hosted_rescan_until(&target, paths, full, embed, verify, cancel);
+    served_after(ws, pool, &target, outcome)
+}
+
+/// Serve the index a hosted pass wrote, and report its counts.
+fn served_after(
+    ws: &Workspace,
+    pool: &Arc<WorkspacePool>,
+    target: &crate::workspace_target::WorkspaceTarget,
+    outcome: Result<(crate::scanner::ScanStats, bool), WorkspacePoolError>,
+) -> Result<RescanStats, EngineError> {
+    let (stats, cancelled) = match outcome {
+        Err(WorkspacePoolError::AfterPartialPass { partial, source }) => {
+            // Earlier attempts of the pass committed files before it failed: serve them. ~keep
+            if changed_the_index(&partial)
+                && let Ok(store) = pool.read_store(target)
+                && let Some(cache) = ws.publish_store(store)
+            {
+                super::background::warm_terms(&cache);
+            }
+            return Err(pool_error("host rescan", *source));
+        }
+        other => other.map_err(|error| pool_error("host rescan", error))?,
+    };
     // A cancelled pass may have flushed a file map whose resolve pass never ran. The session keeps
     // its map until a completed pass, and the caller is told, as on the socket path. ~keep
     if cancelled {
@@ -64,7 +89,7 @@ pub(super) fn writer_rescan_until(
     // publishing it would bump the generations, which invalidates every cursor and cached graph.
     if changed_the_index(&stats) {
         let store = pool
-            .read_store(&target)
+            .read_store(target)
             .map_err(|error| pool_error("reopen read-only store", error))?;
         if let Some(cache) = ws.publish_store(store) {
             super::background::warm_terms(&cache);
@@ -99,6 +124,7 @@ pub(super) fn pool_error(context: &str, error: WorkspacePoolError) -> EngineErro
             EngineError::invalid_argument(conflict.to_string())
         }
         busy @ WorkspacePoolError::Busy { .. } => EngineError::busy(busy.to_string()),
+        WorkspacePoolError::AfterPartialPass { source, .. } => return pool_error(context, *source),
         other => EngineError::internal(other.to_string()),
     };
     wrapped.settled().in_context(context)

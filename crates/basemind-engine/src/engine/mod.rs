@@ -60,6 +60,7 @@ mod retrieval;
 pub(crate) mod rev_source;
 pub mod savings;
 pub mod scan;
+pub mod scan_preempt;
 pub mod scan_queue;
 pub mod scope;
 pub(crate) mod skip_reason;
