@@ -84,6 +84,15 @@ the rows per grade, before any filter.
   with it; without them every mode resolves as `stackgraph`, and a build that has the feature but no
   engine records the reason `unsupported` on each Python file. Switching modes re-resolves the Python
   files at the next scan and leaves every other language's facts as they are.
+  `hybrid` and `ty` are opt-ins and `stackgraph` stays the default, because the opt-in modes cost
+  memory or coverage. Measured on pallets/flask (83 files, one process per engine): `stackgraph` 1.03 s
+  and 326 MB peak RSS; `hybrid` 1.19 s and 379 MB (+16% memory, 1.16x time, because ty's resident state
+  sits beside the stack graph; the pool size does not change it); `ty` 0.22 s and 77 MB, with plain names
+  only. Attribute resolution through ty (`ty` mode, #774) is implemented but unverified: its golden cases
+  are ignored until measured and no sampled precision judgement is recorded, so treat `module.attr` and
+  `Class.method` edges from ty as unproven. Across files the stack-graph path resolves a module
+  attribute chain only within one file (`import pkg.mod` then `pkg.mod.f()` stops at the import), which
+  is the gap ty's attribute resolution is meant to close.
 - **HTTP routes.** A route is a `route` symbol named `METHOD /path`, parameters written `:param`;
   a call with a literal URL is a call site of the same shape. The callers of a route (its name, or
   `path` pinning it) are the calls it matches best, graded `path_match`: the methods agree (a route
