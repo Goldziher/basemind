@@ -991,16 +991,7 @@
         },
         "external_indexes": {
           "description": "Opt-in use of indexes built by a language's own indexer (SCIP). Off by default; see\n[`ExternalIndexesConfig`].",
-          "$ref": "#/$defs/ExternalIndexesConfig",
-          "default": {
-            "enabled": false,
-            "auto_detect": false,
-            "run_indexers": false,
-            "max_commits_behind": 50,
-            "stage_timeout_secs": 300,
-            "indexer_timeout_secs": 1800,
-            "index": []
-          }
+          "$ref": "#/$defs/ExternalIndexesConfig"
         },
         "rust_analyzer": {
           "description": "The opt-in rust-analyzer deep mode for Rust `use` paths (`resolver-rust` component).",
@@ -1061,6 +1052,21 @@
         }
       },
       "additionalProperties": false
+    },
+    "StarlarkResolver": {
+      "description": "The engine behind `[code_intel] starlark_resolver`.",
+      "oneOf": [
+        {
+          "description": "`starlark_syntax` scopes (needs the `code-intel-starlark` feature, else the stack graph).",
+          "type": "string",
+          "const": "starlark"
+        },
+        {
+          "description": "The `starlark.tsg` stack-graph rules.",
+          "type": "string",
+          "const": "stackgraph"
+        }
+      ]
     },
     "ExternalIndexesConfig": {
       "description": "`[code_intel.external_indexes]`.",
@@ -1184,6 +1190,49 @@
         }
       ]
     },
+    "RustAnalyzerConfig": {
+      "description": "`[code_intel.rust_analyzer]` table.",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "description": "Resolve Rust `use` paths with rust-analyzer, through the `resolver-rust` component. Default\n`false`: the deep mode follows `pub use` re-exports and macro-generated items, at the cost of\nloading the Cargo workspace into a helper process.",
+          "type": "boolean",
+          "default": false
+        },
+        "max_files": {
+          "description": "Repositories with more indexed Rust files than this keep the built-in resolution.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 1,
+          "default": 20000
+        },
+        "load_timeout_secs": {
+          "description": "Seconds the Cargo workspace load may take before the built-in resolution answers instead.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 1,
+          "default": 300
+        },
+        "batch_timeout_secs": {
+          "description": "Seconds one batch of lookups may take; the lookups left when it passes use the built-in\nresolution.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 1,
+          "default": 60
+        },
+        "build_scripts": {
+          "description": "Run `cargo check` for build scripts so generated modules resolve. Executes repository code.",
+          "type": "boolean",
+          "default": false
+        },
+        "proc_macros": {
+          "description": "Expand procedural macros. Executes repository code.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    },
     "PhpResolver": {
       "description": "The engine that resolves PHP names; see [`CodeIntelConfig::php_resolver`].",
       "oneOf": [
@@ -1229,64 +1278,6 @@
         }
       ]
     },
-    "StarlarkResolver": {
-      "description": "The engine behind `[code_intel] starlark_resolver`.",
-      "oneOf": [
-        {
-          "description": "`starlark_syntax` scopes (needs the `code-intel-starlark` feature, else the stack graph).",
-          "type": "string",
-          "const": "starlark"
-        },
-        {
-          "description": "The `starlark.tsg` stack-graph rules.",
-          "type": "string",
-          "const": "stackgraph"
-        }
-      ]
-    },
-    "RustAnalyzerConfig": {
-      "description": "`[code_intel.rust_analyzer]` table.",
-      "type": "object",
-      "properties": {
-        "enabled": {
-          "description": "Resolve Rust `use` paths with rust-analyzer, through the `resolver-rust` component. Default\n`false`: the deep mode follows `pub use` re-exports and macro-generated items, at the cost of\nloading the Cargo workspace into a helper process.",
-          "type": "boolean",
-          "default": false
-        },
-        "max_files": {
-          "description": "Repositories with more indexed Rust files than this keep the built-in resolution.",
-          "type": "integer",
-          "format": "uint64",
-          "minimum": 1,
-          "default": 20000
-        },
-        "load_timeout_secs": {
-          "description": "Seconds the Cargo workspace load may take before the built-in resolution answers instead.",
-          "type": "integer",
-          "format": "uint64",
-          "minimum": 1,
-          "default": 300
-        },
-        "batch_timeout_secs": {
-          "description": "Seconds one batch of lookups may take; the lookups left when it passes use the built-in\nresolution.",
-          "type": "integer",
-          "format": "uint64",
-          "minimum": 1,
-          "default": 60
-        },
-        "build_scripts": {
-          "description": "Run `cargo check` for build scripts so generated modules resolve. Executes repository code.",
-          "type": "boolean",
-          "default": false
-        },
-        "proc_macros": {
-          "description": "Expand procedural macros. Executes repository code.",
-          "type": "boolean",
-          "default": false
-        }
-      },
-      "additionalProperties": false
-    },
     "ProtoResolver": {
       "description": "The engine that resolves Protocol Buffers type references.",
       "oneOf": [
@@ -1318,10 +1309,18 @@
       ]
     },
     "SolidityResolver": {
-      "type": "string",
-      "enum": [
-        "slang",
-        "tree-sitter"
+      "description": "The engine behind Solidity reference resolution.",
+      "oneOf": [
+        {
+          "description": "Slang's binding graph, with tree-sitter name matching as the fallback for a file it cannot parse.",
+          "type": "string",
+          "const": "slang"
+        },
+        {
+          "description": "Tree-sitter name matching only.",
+          "type": "string",
+          "const": "tree-sitter"
+        }
       ]
     },
     "RubyResolver": {
