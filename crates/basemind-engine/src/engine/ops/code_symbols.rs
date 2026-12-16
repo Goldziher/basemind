@@ -10,6 +10,12 @@
 //! the files that define the name, and only their outlines are decoded. The term index is then
 //! never built, which is what a process without a warm map would otherwise pay for on every call.
 //! The total is then a lower bound (`truncated`), since the lower ranks were not counted.
+//!
+//! A page the exact rank does not fill is answered from the persisted distinct-name list when the
+//! term index is not resident: the names that hold the needle are found without a per-file sweep,
+//! and only the outlines of the files that define them are decoded. The ranks, their order, the
+//! total and the cursors are the sweep's. Any doubt (no list for this file view, a needle matching
+//! too many names or files, a busy store) falls back to the sweep.
 
 use std::collections::HashSet;
 use std::sync::atomic::Ordering;
@@ -43,6 +49,9 @@ const FUZZY_SCORE_FLOOR_PCT: u32 = 85;
 /// Files the persisted name index may list for one exact name before the term sweep answers
 /// instead.
 const EXACT_FILES_MAX: usize = 4_096;
+
+/// Distinct names the name list may match before the term sweep answers instead.
+const NAME_MATCHES_MAX: usize = 2_048;
 
 /// One symbol that matched, before its outline is decoded.
 struct Candidate<'a> {
@@ -127,6 +136,53 @@ fn exact_candidates<'a>(
         );
     }
     Some(found)
+}
+
+/// The literal ranks and the number of matching symbols, from the distinct-name list and the
+/// persisted name rows: the names holding the needle, the files that define any of them, and only
+/// those outlines. `None` when the list or the index cannot answer (see the module documentation).
+fn named_literals<'a>(
+    ws: &Workspace,
+    cache: &'a MapCache,
+    finder: &memchr::memmem::Finder<'_>,
+    kind: Option<SymbolKind>,
+    want: usize,
+    selected: &impl Fn(&RelPath) -> bool,
+) -> Option<(LiteralRanks<'a>, usize)> {
+    let needle = finder.needle();
+    let names = cache.names()?;
+    let matched = names.matching(finder, NAME_MATCHES_MAX)?;
+    let mut literal: LiteralRanks<'a> = [Vec::new(), Vec::new(), Vec::new()];
+    if matched.is_empty() {
+        return Some((literal, 0));
+    }
+    let index = ws.try_store_read().ok()?.read_index_view()?;
+    let mut holders: HashSet<RelPath> = HashSet::new();
+    for name in &matched {
+        let rows = index.symbols_by_name_lookup(std::str::from_utf8(name).ok()?, EXACT_FILES_MAX);
+        holders.extend(rows.into_iter().map(|(_, _, path, _)| path));
+        if holders.len() >= EXACT_FILES_MAX {
+            return None;
+        }
+    }
+    let matched: HashSet<&[u8]> = matched.into_iter().collect();
+    let mut found = 0usize;
+    for path in cache.paths().filter(|path| holders.contains(path) && selected(path)) {
+        let Some(outline) = cache.get(path) else {
+            continue;
+        };
+        for (symbol, def) in outline.symbols.iter().enumerate() {
+            if kind.is_some_and(|k| def.kind != k) || !matched.contains(def.name.as_bytes()) {
+                continue;
+            }
+            let rank = literal_rank(def.name.as_bytes(), needle);
+            found += 1;
+            if literal[rank].len() < want {
+                literal[rank].push(Candidate { path, symbol });
+            }
+        }
+    }
+    Some((literal, found))
 }
 
 impl Workspace {
@@ -231,7 +287,11 @@ fn search_symbols(
                 ([exact, Vec::new(), Vec::new()], found, true)
             }
             None => {
-                let (literal, found) = sweep_literals(&cache, &finder, needle, kind, want, &selected);
+                let named = (!params.fuzzy)
+                    .then(|| named_literals(ws, &cache, &finder, kind, want, &selected))
+                    .flatten();
+                let (literal, found) =
+                    named.unwrap_or_else(|| sweep_literals(&cache, &finder, needle, kind, want, &selected));
                 (literal, found, false)
             }
         };

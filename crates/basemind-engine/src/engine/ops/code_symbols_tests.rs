@@ -162,3 +162,54 @@ fn pages_through_the_fast_path_and_the_sweep_list_every_match_once_in_rank_order
         ]
     );
 }
+
+type Ranked = (Vec<Vec<(RelPath, usize)>>, usize);
+
+fn ranked(literal: LiteralRanks<'_>, found: usize) -> Ranked {
+    let ranks = literal
+        .iter()
+        .map(|rank| rank.iter().map(|c| (c.path.clone(), c.symbol)).collect())
+        .collect();
+    (ranks, found)
+}
+
+/// The name list answers every rank, order and count the term sweep does, for exact, prefix,
+/// substring and absent needles, a kind filter and a path filter, and for a `want` that cuts a rank.
+#[test]
+fn the_name_list_ranks_exactly_as_the_term_sweep() {
+    let tmp = tempfile::tempdir().unwrap();
+    corpus(tmp.path());
+    let ws = workspace(tmp.path());
+    let cache = ws.cache.load_full();
+    cache.terms();
+    assert!(cache.names().is_some(), "building the term index makes the name list");
+
+    let functions = Some(SymbolKind::Function);
+    let needles = [
+        NAME,
+        "exact_lane_probe_",
+        "lane_probe",
+        "exact_lane_filler_0",
+        "Holder",
+        "zzz_absent",
+    ];
+    for needle in needles {
+        let finder = memchr::memmem::Finder::new(needle.as_bytes());
+        for (kind, skip_c, want) in [
+            (None, false, usize::MAX),
+            (functions, false, usize::MAX),
+            (functions, true, usize::MAX),
+            (None, false, 1),
+        ] {
+            let selected = |path: &RelPath| !(skip_c && path.as_bytes() == b"c_three.rs");
+            let (swept, found) = sweep_literals(&cache, &finder, needle.as_bytes(), kind, want, &selected);
+            let (named, named_found) =
+                named_literals(&ws, &cache, &finder, kind, want, &selected).expect("the name list answers");
+            assert_eq!(
+                ranked(named, named_found),
+                ranked(swept, found),
+                "needle {needle:?} kind {kind:?} skip_c {skip_c} want {want}"
+            );
+        }
+    }
+}
