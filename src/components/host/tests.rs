@@ -903,3 +903,60 @@ fn a_crash_in_one_component_leaves_another_serving() {
     assert!(facts(&served.items[0]), "the second helper must keep serving");
     assert_eq!(control.alive(), 1);
 }
+
+/// A fallback reason names the component and ends with the fix that cures it: the install command
+/// for a missing, corrupt or crashing helper, the limit to raise for a spent budget.
+#[test]
+fn should_word_every_fallback_with_its_component_and_its_fix() {
+    let memory = HostError::MemoryCeiling {
+        component: COMPONENT.to_owned(),
+        used_mb: 900,
+        limit_mb: 512,
+    };
+    let deadline = HostError::Timeout {
+        component: COMPONENT.to_owned(),
+        timeout: Duration::from_secs(30),
+    };
+    let crash = HostError::Transport {
+        component: COMPONENT.to_owned(),
+        detail: "broken pipe".to_owned(),
+    };
+    let cases = [
+        (memory.notice(), "memory_mb"),
+        (deadline.notice(), "deadline_secs"),
+        (crash.notice(), "basemind component install"),
+        (HostError::Refused("no helper".to_owned()).notice(), "no helper"),
+    ];
+    for (reason, fix) in cases {
+        let notice = super::proxy::fallback_notice(COMPONENT, reason);
+        assert!(notice.contains(&format!("`{COMPONENT}`")), "names the component: {notice}");
+        assert!(notice.contains(fix), "names the fix `{fix}`: {notice}");
+    }
+}
+
+/// A spent budget is not cured by installing, so its notice must not carry the install command:
+/// the daemon reads that command as the cue to install in the background.
+#[test]
+fn should_not_name_the_install_command_for_a_spent_budget() {
+    let memory = HostError::MemoryCeiling {
+        component: COMPONENT.to_owned(),
+        used_mb: 900,
+        limit_mb: 512,
+    };
+    let notice = super::proxy::fallback_notice(COMPONENT, memory.notice());
+    assert!(notice.contains("[components.limits]"), "{notice}");
+    assert!(!notice.contains("basemind component install"), "{notice}");
+    assert_eq!(super::proxy::component_in_reason(&notice), None);
+}
+
+/// A reason that does not name the component is prefixed with it, and one that already names the
+/// install command is left alone.
+#[test]
+fn should_name_the_component_once_and_keep_an_existing_install_command() {
+    let bare = super::proxy::fallback_notice(COMPONENT, "helper returned 1 targets for 2 lookups".to_owned());
+    assert!(bare.starts_with(&format!("component `{COMPONENT}`: ")), "{bare}");
+    assert_eq!(super::proxy::component_in_reason(&bare).as_deref(), Some(COMPONENT));
+
+    let named = format!("component `{COMPONENT}` is not installed; run `basemind component install {COMPONENT}`");
+    assert_eq!(super::proxy::fallback_notice(COMPONENT, named.clone()), named);
+}

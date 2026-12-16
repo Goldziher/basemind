@@ -125,6 +125,14 @@ under `components`, with a `hint` naming the install command, and the scan summa
 precise engine fell back. `on_missing = "fail"` turns that into a nonzero exit instead, for CI that
 must not silently lose precision.
 
+Every answer that depends on the fallback says so. The note names the component, the reason and the
+fix, and appears wherever the resolution facts are read: `resolution_note` of `code_refs` (callers,
+implementations and definition), the coverage of the graph commands, `index_status.resolution_degraded`
+and the scan summary. A missing, corrupt or crashed helper ends with
+`basemind component install <name>`; a helper killed for passing its memory ceiling or its deadline
+ends with the `[components.limits]` key to raise (`memory_mb` or `deadline_secs`) instead, because
+installing again would not help.
+
 A scan the daemon serves never waits on a download. Under `install = "auto"` with
 `on_missing = "fallback"` the daemon answers that scan from the built-in engine, records the
 fallback, installs the component in the background (on its own slot, so it never holds the slot a

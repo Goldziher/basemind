@@ -43,6 +43,26 @@ pub(crate) fn component_in_reason(reason: &str) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
+/// The reason a lookup fell back to the built-in engine, worded for the answer that carries it: it
+/// names the component, and ends with the fix. A reason that already names one (the install
+/// command, or a limit to raise) keeps it; any other failure gets the install command, which
+/// repairs a missing or corrupt copy and is how the daemon learns what to install.
+pub(crate) fn fallback_notice(component: &str, reason: String) -> String {
+    let named = if reason.contains(&format!("`{component}`")) {
+        reason
+    } else {
+        format!("component `{component}`: {reason}")
+    };
+    let fixed = named.contains(INSTALL_HINT)
+        || named.contains(super::RAISE_MEMORY_FIX)
+        || named.contains(super::RAISE_DEADLINE_FIX);
+    if fixed {
+        named
+    } else {
+        format!("{named}; install it with `{INSTALL_HINT}{component}`")
+    }
+}
+
 /// A component helper as a [`FileResolver`].
 pub struct HelperProxy {
     supervisor: Arc<Supervisor>,
@@ -301,11 +321,7 @@ impl ModuleHelperProxy {
             tracing::debug!(component = %self.component, %reason, "module helper fell back");
             // Recorded even when a fallback is allowed: the scan reports it either way, and only
             // `required` decides whether it is fatal. ~keep
-            let reason = if reason.contains("component install") {
-                reason
-            } else {
-                format!("{reason}; install it with `{INSTALL_HINT}{}`", self.component)
-            };
+            let reason = fallback_notice(&self.component, reason);
             if let Ok(mut failure) = self.failure.lock()
                 && failure.is_none()
             {
