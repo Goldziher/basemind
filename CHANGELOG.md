@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- scip-clang and scip-ruby end to end (#813, #816, #798): `intel::external_index::prepare` finds the compilation database `scip-clang` needs (root, else `build/`), has `scan --external-indexes` write one with a CMake configure step when the project can and skips the entry with the fix (`cmake -DCMAKE_EXPORT_COMPILE_COMMANDS=ON`, `bear -- <build>`, `--compdb-path`) when it cannot, and picks the `scip-ruby` command shape from `sorbet/config`; `doctor` warns about both prerequisites. `intel::external_index::release` pins scip-clang v0.4.3 and scip-ruby v0.5.1 with per-platform asset names and SHA-256 slots, and plans a download under `BASEMIND_OFFLINE` and a mirror (an unpinned digest is never fetched). `scripts/hardening/measure_external_index.sh` reports coverage, edges, wall time, RSS and a 60-edge precision sample for an indexer on a corpus. `RESOLVE_EPOCH` is unchanged
 - Golden fixtures for the hiedb and index-store adapters (#819, #820): `tests/fixtures/external_index/hiedb/project.sql` (a `HieDb.Create`-schema database of a two-module project) and `tests/fixtures/external_index/indexstore/dump.txt` (a `c-index-test core -print-record` dump of a Swift and Objective-C store) pin the edges the ingest yields. Both formats were already wired into the family table, `scan --external-indexes`, `doctor` and the coverage rows; neither is verified against a real `hiedb` or toolchain output.
 
 ### Changed
