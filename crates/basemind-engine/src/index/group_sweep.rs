@@ -521,7 +521,7 @@ impl GroupSweep<'_> {
             if self.db.content_sweep_owed()? == Some(owed) {
                 let mut pending = self.group.pending();
                 // A candidate noted since the sweep took the account is owed to the next one. ~keep
-                if pending.is_empty() && pending.candidates.as_ref().is_none_or(AHashSet::is_empty) {
+                if pending.is_empty() && pending.candidates.as_ref().is_none_or(|set| set.is_empty()) {
                     self.db.meta.raw().remove(META_CONTENT_SWEEP_OWED)?;
                     pending.deferred = None;
                 } else {
