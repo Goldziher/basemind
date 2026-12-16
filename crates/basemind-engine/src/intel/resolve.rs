@@ -191,9 +191,9 @@ fn resolve_with_engine(
     }
     #[cfg(feature = "code-intel-stack")]
     if precise && crate::intel::stackgraph::has_tsg_ruleset(lang) {
-        match crate::intel::stackgraph::resolve_stackgraph_detailed(lang, source) {
+        match crate::intel::stackgraph::resolve_stackgraph_diagnosed(lang, source) {
             Ok(refs) => return refs,
-            Err(reason) => return degraded(resolve_via_locals(lang, source), reason),
+            Err(failure) => return degraded_with(resolve_via_locals(lang, source), failure.give_up()),
         }
     }
     #[cfg(feature = "code-intel-lua")]
@@ -305,6 +305,14 @@ pub fn configure_engines(config: &crate::config::CodeIntelConfig) {
 ))]
 pub(crate) fn degraded(mut facts: FileResolvedRefs, reason: DegradedReason) -> FileResolvedRefs {
     facts.degraded_reason = Some(reason);
+    facts
+}
+
+/// [`degraded`] with the specific cause the engine reported, for the sweep to count.
+#[cfg(feature = "code-intel-stack")]
+pub(crate) fn degraded_with(facts: FileResolvedRefs, give_up: crate::intel::model::GiveUp) -> FileResolvedRefs {
+    let mut facts = degraded(facts, give_up.reason);
+    facts.degraded_cause = give_up.cause.map(str::to_owned);
     facts
 }
 

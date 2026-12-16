@@ -146,3 +146,28 @@ fn the_relation_lines_under_an_occurrence_are_not_malformed_occurrences() {
     );
     assert_eq!(dump.malformed, 0);
 }
+
+#[test]
+fn the_checked_in_store_dump_yields_the_swift_and_objective_c_edges() {
+    let dump = parse_dump(include_str!(
+        "../../../../../tests/fixtures/external_index/indexstore/dump.txt"
+    ));
+    assert_eq!(dump.malformed, 0);
+    assert_eq!(
+        dump.edges,
+        [
+            SiteEdge {
+                use_site: site("/repo/Sources/App/main.swift", 3, 9),
+                def_site: site("/repo/Sources/Lib/Greeter.swift", 3, 8),
+            },
+            SiteEdge {
+                use_site: site("/repo/Sources/App/main.swift", 4, 7),
+                def_site: site("/repo/Sources/Lib/Greeter.swift", 4, 10),
+            },
+            SiteEdge {
+                use_site: site("/repo/Sources/ObjC/use.m", 6, 3),
+                def_site: site("/repo/Sources/ObjC/Widget.h", 2, 12),
+            },
+        ]
+    );
+}

@@ -229,7 +229,15 @@ async fn an_index_whose_resolve_pass_did_not_finish_says_so() {
     let definition = json!({ "name": "print", "relation": "definition", "path": "plain.py", "line": 1 });
     let callers = json!({ "name": "helper", "path": "worker.rb" });
 
-    let finished = call(&client, "code_refs", callers.clone()).await;
+    // The Ruby fixture's call binds where the build links its resolver, so its file has facts; the
+    // Python one has none in every build.
+    let without_facts = if cfg!(feature = "code-intel-ruby") {
+        vec![definition]
+    } else {
+        vec![definition, callers]
+    };
+
+    let finished = call(&client, "code_refs", without_facts[without_facts.len() - 1].clone()).await;
     assert_eq!(
         finished["resolution_note"], "no resolution facts for this file",
         "{finished}"
@@ -244,7 +252,7 @@ async fn an_index_whose_resolve_pass_did_not_finish_says_so() {
     );
     basemind::store::write_status_sidecar(&cache, 5, 5, &basemind::store::ScanHealth::resolving());
 
-    for arguments in [definition, callers] {
+    for arguments in without_facts {
         let body = call(&client, "code_refs", arguments).await;
         assert_eq!(
             body["resolution_note"],

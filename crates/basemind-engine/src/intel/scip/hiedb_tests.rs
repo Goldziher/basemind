@@ -118,3 +118,37 @@ fn a_generated_use_and_a_use_of_a_name_defined_outside_the_database_yield_no_edg
     ));
     assert_eq!(rows, Rows::default());
 }
+
+#[test]
+fn the_checked_in_project_database_yields_its_two_cross_module_edges() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db = dir.path().join("project.hiedb");
+    let sql = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/fixtures/external_index/hiedb/project.sql"
+    );
+    let status = std::process::Command::new(SQLITE)
+        .arg(&db)
+        .arg(format!(".read {sql}"))
+        .status()
+        .expect("sqlite3 is on PATH");
+    assert!(status.success(), "loading the fixture database");
+    let mut edges = read_edges(&db, Duration::from_secs(30)).expect("read").edges;
+    edges.sort_by_key(|edge| (edge.use_site.line, edge.use_site.column));
+    let pair = |use_line, use_col, def_path: &str, def_line, def_col| SiteEdge {
+        use_site: Site {
+            path: "app/Main.hs".to_string(),
+            line: use_line,
+            column: use_col,
+        },
+        def_site: Site {
+            path: def_path.to_string(),
+            line: def_line,
+            column: def_col,
+        },
+    };
+    assert_eq!(
+        edges,
+        vec![pair(7, 12, "src/Lib.hs", 5, 1), pair(8, 20, "src/Lib.hs", 9, 6)]
+    );
+}

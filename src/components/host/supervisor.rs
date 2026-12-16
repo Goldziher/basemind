@@ -374,7 +374,7 @@ impl Supervisor {
         let session = match self.session(component) {
             Ok(session) => session,
             Err(error) => {
-                reply.failed = Some(error.to_string());
+                reply.failed = Some(error.notice());
                 return reply;
             }
         };
@@ -394,7 +394,7 @@ impl Supervisor {
                         chunk.len()
                     ));
                 }
-                Err(error) => reply.failed = Some(error.to_string()),
+                Err(error) => reply.failed = Some(error.notice()),
             }
         }
         reply

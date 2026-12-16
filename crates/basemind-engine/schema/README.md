@@ -16,7 +16,7 @@ Hand-editing the schema file is forbidden. To update the snapshot after a
 config change, run:
 
 ```sh
-cargo test --test config_schema -- --ignored regenerate_schema
+cargo test --features intelligence --test config_schema -- --ignored regenerate_schema
 ```
 
 ## Versioning policy

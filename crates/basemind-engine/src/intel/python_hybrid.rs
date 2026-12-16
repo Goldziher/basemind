@@ -22,8 +22,8 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, RwLock};
 
 use crate::config::PythonResolver;
-use crate::intel::model::{DegradedReason, FileResolvedRefs, ResolveEngine, ResolvedEdge};
-use crate::intel::resolve::degraded;
+use crate::intel::model::{DegradedReason, FileResolvedRefs, GiveUp, ResolveEngine, ResolvedEdge};
+use crate::intel::resolve::{degraded, degraded_with};
 use crate::lang::{ParseOutcome, parse_with_default_timeout, with_parser};
 
 /// The `(start, end)` byte spans of the attribute accesses of a file.
@@ -92,7 +92,7 @@ fn registered() -> Option<Arc<dyn NameEngine>> {
 /// policy with canned output.
 pub(crate) struct Sides {
     /// The stack-graph facts of the file.
-    pub stackgraph: fn(&[u8]) -> Result<FileResolvedRefs, DegradedReason>,
+    pub stackgraph: fn(&[u8]) -> Result<FileResolvedRefs, GiveUp>,
     /// The imports, exports and re-exports of the file, without any edge.
     pub imports: fn(&[u8]) -> FileResolvedRefs,
     /// The tree-sitter `locals` facts of the file.
@@ -103,7 +103,9 @@ pub(crate) struct Sides {
 
 /// The engines compiled into the core.
 const BUILT_IN: Sides = Sides {
-    stackgraph: |source| crate::intel::stackgraph::resolve_stackgraph_detailed(PYTHON, source),
+    stackgraph: |source| {
+        crate::intel::stackgraph::resolve_stackgraph_diagnosed(PYTHON, source).map_err(|failure| failure.give_up())
+    },
     imports: |source| {
         let mut out = FileResolvedRefs::new(PYTHON);
         crate::intel::stackgraph::populate_imports_exports(PYTHON, source, &mut out);
@@ -126,7 +128,7 @@ pub(crate) fn resolve_with(
     sides: &Sides,
 ) -> FileResolvedRefs {
     if matches!(mode, PythonResolver::Stackgraph | PythonResolver::Ruff) {
-        return (sides.stackgraph)(source).unwrap_or_else(|reason| degraded((sides.locals)(source), reason));
+        return (sides.stackgraph)(source).unwrap_or_else(|give_up| degraded_with((sides.locals)(source), give_up));
     }
     let names = engine.map_or(Err(DegradedReason::Unsupported), |engine| {
         let mut names = contained(engine, source, |engine, source| engine.resolve_names(source));
@@ -186,7 +188,8 @@ fn hybrid_facts(edges: Vec<ResolvedEdge>, source: &[u8], sides: &Sides) -> FileR
             facts.engine = Some(ResolveEngine::TyStackgraph);
             facts
         }
-        (Err(reason), _) | (_, Err(reason)) => degraded(ty_facts(edges, source, sides), reason),
+        (Err(give_up), _) => degraded_with(ty_facts(edges, source, sides), give_up),
+        (_, Err(reason)) => degraded(ty_facts(edges, source, sides), reason),
     }
 }
 

@@ -294,8 +294,9 @@ fn embed_pass_reprocesses_the_chunk_only_sidecar_the_deferred_pass_left() {
 /// embedded and not attempted, so nothing lands in LanceDB. The `embed` (Inline) pass persists the
 /// `DocEntry` that says the embedding was attempted, the marker that the document is reachable via
 /// `search_documents`. Embedder-independent: the `DocEntry` is written purely on the strength of the
-/// embed mode, not on a vector being produced.
-#[cfg(feature = "documents")]
+/// embed mode, not on a vector being produced. A build extracts the document in-core only with
+/// `intelligence`; without it that takes the `documents` component.
+#[cfg(all(feature = "documents", feature = "intelligence"))]
 #[test]
 fn embed_pass_indexes_a_document_the_deferred_pass_tracks_as_owing_vectors() {
     store::init_isolated_cache();

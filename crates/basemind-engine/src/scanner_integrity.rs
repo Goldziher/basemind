@@ -381,6 +381,10 @@ mod tests;
 mod blob_tests;
 
 #[cfg(test)]
+#[path = "scanner_integrity_io_tests.rs"]
+mod io_tests;
+
+#[cfg(test)]
 #[path = "scanner_integrity_settle_tests.rs"]
 mod settle_tests;
 

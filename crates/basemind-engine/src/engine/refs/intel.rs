@@ -88,6 +88,10 @@ pub(crate) fn run_goto_definition(
         None if !resolution_ran => resolution_gap(Some(&entry.language), pass_complete),
         None => None,
     };
+    let resolution_note = with_component_fallback(
+        resolution_note,
+        crate::intel::degraded::from_store(&store).and_then(|summary| summary.component),
+    );
     Ok(GotoDefinitionResponse {
         path: params.path,
         line,
@@ -143,6 +147,15 @@ pub(crate) fn merge_degraded_note(
     parts.extend(this_file);
     parts.extend(base);
     parts.extend(summary.map(|summary| summary.note()));
+    (!parts.is_empty()).then(|| parts.join("; "))
+}
+
+/// `note` followed by the component fallback the last scan recorded (which component, why, and the
+/// fix), joined with `; `. A cross-file edge came from the built-in engine when the component could
+/// not answer, so the definition says so even when the file itself resolved cleanly. `None` when
+/// neither applies.
+pub(crate) fn with_component_fallback(note: Option<String>, component: Option<String>) -> Option<String> {
+    let parts: Vec<String> = note.into_iter().chain(component).collect();
     (!parts.is_empty()).then(|| parts.join("; "))
 }
 

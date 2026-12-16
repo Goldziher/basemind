@@ -40,6 +40,17 @@ mod unix {
         );
     }
 
+    /// The shell's `sleep` is a child of its own that keeps the output pipe open (dash, Ubuntu's
+    /// `sh`, does not exec a lone command): the limit holds only if that child dies too.
+    #[test]
+    fn a_helper_past_the_limit_is_killed_with_the_processes_it_started() {
+        let (program, args) = sh("sleep 30; true");
+        let started = Instant::now();
+        let error = capture(&program, &args, Duration::from_millis(200), 1024).expect_err("timeout");
+        assert!(matches!(error, CaptureError::Timeout { .. }), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(10), "{:?}", started.elapsed());
+    }
+
     #[test]
     fn a_helper_past_the_limit_is_killed() {
         let (program, args) = sh("sleep 30");

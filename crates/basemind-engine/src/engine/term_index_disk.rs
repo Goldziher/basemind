@@ -24,7 +24,7 @@ use crate::extract::SymbolKind;
 use crate::version::TERM_INDEX_FORMAT;
 
 const MAGIC: &[u8; 8] = b"BMTERMS\0";
-const DIGEST_LEN: usize = 32;
+pub(crate) const DIGEST_LEN: usize = 32;
 const HEADER_LEN: usize = MAGIC.len() + size_of::<u32>() + DIGEST_LEN + size_of::<u64>();
 
 /// Where [`TERM_INDEX_FORMAT`] 1 stores each kind. Written as an exhaustive match so a new
@@ -132,21 +132,21 @@ fn encode(stamp: &[u8; DIGEST_LEN], terms: &TermIndex) -> Vec<u8> {
 }
 
 /// A forward-only reader that refuses to run past the end.
-struct Cursor<'a>(&'a [u8]);
+pub(crate) struct Cursor<'a>(pub(crate) &'a [u8]);
 
 impl<'a> Cursor<'a> {
-    fn take(&mut self, len: usize) -> Option<&'a [u8]> {
+    pub(crate) fn take(&mut self, len: usize) -> Option<&'a [u8]> {
         let (head, rest) = self.0.split_at_checked(len)?;
         self.0 = rest;
         Some(head)
     }
 
-    fn u32(&mut self) -> Option<u32> {
+    pub(crate) fn u32(&mut self) -> Option<u32> {
         Some(u32::from_le_bytes(self.take(4)?.try_into().ok()?))
     }
 
     /// A length-prefixed run of `unit` bytes per element.
-    fn counted(&mut self, unit: usize) -> Option<(usize, &'a [u8])> {
+    pub(crate) fn counted(&mut self, unit: usize) -> Option<(usize, &'a [u8])> {
         let count = self.u32()? as usize;
         Some((count, self.take(count.checked_mul(unit)?)?))
     }
@@ -239,7 +239,12 @@ pub(crate) fn write(path: &Path, files: &FileIndexView, terms: &TermIndex) -> st
     if terms.len() != files.len() {
         return Ok(());
     }
-    let bytes = encode(&stamp(files), terms);
+    write_atomic(path, &encode(&stamp(files), terms))
+}
+
+/// Write `bytes` to `path` through a temp file of a name unique to this call and rename it over
+/// `path`, so a reader sees the old file or the new one, never a torn one.
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let seq = WRITE_SEQ.fetch_add(1, Ordering::Relaxed);
     let tmp = path.with_extension(format!("{}.{seq}.tmp", std::process::id()));
     std::fs::write(&tmp, bytes)?;

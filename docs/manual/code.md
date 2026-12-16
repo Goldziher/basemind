@@ -268,6 +268,10 @@ format = "indexstore"   # a directory, printed with `c-index-test core -print-re
   .build/default/index/store`, or point `path` at Xcode's `DerivedData/.../Index.noindex/DataStore`.
   A reference binds to the definition occurrences of its USR (the declarations when none is indexed);
   columns are bytes.
+
+The adapters' tests run on synthetic fixtures under `tests/fixtures/external_index/`; the `hiedb`
+schema and the `c-index-test` text format are taken from the tools' sources and are not yet checked
+against a database or dump from a real toolchain.
 - Both follow the freshness rule of SCIP documents: a file modified after the index was built
   contributes nothing, so an edit never leaves an edge on a wrong span. A name defined outside the
   indexed files (a package or framework) yields no edge. The `languages` of an entry decide which

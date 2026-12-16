@@ -374,6 +374,9 @@ async fn hosted_keyword_search_reads_the_daemon_index_without_self_forwarding() 
         .current_dir(&repo)
         .env("BASEMIND_NO_AUTOSPAWN", "1")
         .env("BASEMIND_DATA_HOME", &comms_dir)
+        // Without it the scan forwards to whatever daemon serves the default comms dir, which
+        // indexes the fixture under its own data home and leaves this one empty.
+        .env("BASEMIND_COMMS_DIR", &comms_dir)
         .arg("scan")
         .output()
         .expect("scan hosted keyword fixture");
@@ -1369,6 +1372,9 @@ async fn daemon_backed_references_and_implementations_equal_the_writer_session()
         .current_dir(&repo)
         .env("BASEMIND_NO_AUTOSPAWN", "1")
         .env("BASEMIND_DATA_HOME", &comms_dir)
+        // Without it the scan forwards to whatever daemon serves the default comms dir, which
+        // indexes the fixture under its own data home and leaves this one empty.
+        .env("BASEMIND_COMMS_DIR", &comms_dir)
         .arg("scan")
         .output()
         .expect("scan fixture");

@@ -663,8 +663,11 @@ pub(crate) fn extract(path: &Path, mime_type: Option<&str>, config: &DocConfig) 
         }
     };
     match decode::<Response>(&answer) {
-        Ok(Response::Extracted(extracted)) => {
+        Ok(Response::Extracted(mut extracted)) => {
             pool.checkin(worker);
+            if let Some(staged) = &staged {
+                staged.unstage(path, &mut extracted.doc);
+            }
             Ok(*extracted)
         }
         Ok(Response::Failed(failure)) => {
