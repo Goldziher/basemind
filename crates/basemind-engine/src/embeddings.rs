@@ -2,6 +2,7 @@
 
 #[cfg(test)]
 mod component_seam_tests;
+mod budget;
 mod failure;
 mod load_failure;
 #[cfg(test)]
@@ -18,6 +19,7 @@ use pool::auto_embed_threads;
 pub use pool::resolve_embed_threads;
 pub(crate) use pool::{build_embed_pool, embed_pool};
 
+pub use budget::memory_plan;
 pub use windows::DEFAULT_BATCH_TOKENS;
 
 pub use crate::rerank_seam::{NoReranker, RerankControl, Reranker, RerankerFactory, host_reranker, install_host};
@@ -205,6 +207,8 @@ pub struct SharedEmbedder {
     /// Padded-token budget of one model call (`[resources] embed_batch_tokens`); see
     /// [`windows::plan_windows`].
     batch_tokens: usize,
+    /// Resident-memory ceiling the window budget backs off under (`[resources] embed_memory_mb`).
+    memory_ceiling: Option<u64>,
     /// The in-process backend of a static-tier preset; `None` for an ONNX preset.
     static_backend: Option<std::sync::Arc<dyn static_tier::StaticVectorBackend>>,
     /// The `semantic` component's embedder, when a host installed one
@@ -273,6 +277,7 @@ impl SharedEmbedder {
             model_name: preset.to_string(),
             max_embed_threads,
             batch_tokens: DEFAULT_BATCH_TOKENS,
+            memory_ceiling: None,
             static_backend: static_tier::backend_for(preset),
             #[cfg(any(test, feature = "test-support"))]
             fake: None,
@@ -298,6 +303,14 @@ impl SharedEmbedder {
     /// embed_batch_tokens`; `0` counts as `1`) in place of [`DEFAULT_BATCH_TOKENS`].
     pub fn with_batch_tokens(mut self, batch_tokens: usize) -> Self {
         self.batch_tokens = batch_tokens.max(1);
+        self
+    }
+
+    /// This embedder backing off under a resident-memory `ceiling_bytes` (`None`: unbounded): near
+    /// it the next window's padded-token budget halves, down to one text; it regrows with room.
+    #[must_use]
+    pub fn with_memory_ceiling(mut self, ceiling_bytes: Option<u64>) -> Self {
+        self.memory_ceiling = ceiling_bytes;
         self
     }
 
@@ -427,7 +440,8 @@ impl SharedEmbedder {
         }
         load_failure::recent(&self.model_name).map_err(|error| embed_failure(&error))?;
         self.require_cached()?;
-        embed_in_windows(texts, self.config.batch_size, self.batch_tokens, |window| {
+        let window_tokens = || budget::GOVERNOR.window_tokens(self.batch_tokens, self.memory_ceiling);
+        embed_in_windows_with(texts, self.config.batch_size, window_tokens, |window| {
             let (config, model) = (self.config.clone(), self.model_name.clone());
             let owned: Vec<String> = window.iter().map(|t| (*t).to_string()).collect();
             let outcome = self.run_tracked(Use::Pass, move || {
@@ -541,23 +555,27 @@ impl SharedEmbedder {
     }
 }
 
-/// Embed `texts` through `embed_window` one [`windows::plan_windows`] window at a time (at most
-/// `batch_size` texts, `0` counting as `1`, and `batch_tokens` padded token positions each),
+/// Embed `texts` through `embed_window` one [`windows::next_window`] window at a time (at most
+/// `batch_size` texts, `0` counting as `1`, and the padded token positions `window_tokens` returns
+/// before each window, so a budget that shrinks under memory pressure applies to the next one),
 /// concatenating the vectors in input order. A caller handing over every chunk of a file at once
 /// therefore never makes the model hold more than one window's activations, and each window is a
 /// separate call on the embed pool, so memory is returned between windows. The first failing
 /// window fails the whole call.
-fn embed_in_windows<F>(
+fn embed_in_windows_with<F>(
     texts: &[&str],
     batch_size: usize,
-    batch_tokens: usize,
+    mut window_tokens: impl FnMut() -> usize,
     mut embed_window: F,
 ) -> Result<Vec<Vec<f32>>>
 where
     F: FnMut(&[&str]) -> Result<Vec<Vec<f32>>>,
 {
     let mut vectors = Vec::with_capacity(texts.len());
-    for window in windows::plan_windows(texts, batch_size, batch_tokens) {
+    let mut start = 0;
+    while start < texts.len() {
+        let window = windows::next_window(texts, start, batch_size, window_tokens());
+        start = window.end;
         vectors.extend(embed_window(&texts[window])?);
     }
     Ok(vectors)
@@ -778,6 +796,18 @@ mod tests {
     fn an_explicit_embed_thread_setting_wins_outside_the_daemon() {
         assert_eq!(ort_intra_threads(EmbedProcess::OneShotScan, 3, 16), 3);
         assert_eq!(ort_intra_threads(EmbedProcess::Interactive, 6, 4), 6);
+    }
+
+    fn embed_in_windows<F>(
+        texts: &[&str],
+        batch_size: usize,
+        batch_tokens: usize,
+        embed_window: F,
+    ) -> Result<Vec<Vec<f32>>>
+    where
+        F: FnMut(&[&str]) -> Result<Vec<Vec<f32>>>,
+    {
+        embed_in_windows_with(texts, batch_size, || batch_tokens, embed_window)
     }
 
     fn windowed(texts: &[&str], batch_size: usize) -> (Vec<usize>, Result<Vec<Vec<f32>>>) {

@@ -453,6 +453,7 @@
         "max_concurrent_documents": 0,
         "embed_batch_size": 32,
         "embed_batch_tokens": 4096,
+        "embed_memory_mb": 0,
         "max_footprint_mb": 0,
         "hard_footprint_percent": 0,
         "max_map_cache_mb": 256,
@@ -2092,6 +2093,13 @@
           "format": "uint",
           "minimum": 1,
           "default": 4096
+        },
+        "embed_memory_mb": {
+          "description": "Ceiling on the memory the embedding may hold resident, in mebibytes, covering the model and\nevery call in flight. `0` (auto, the default) uses the resolved `max_footprint_mb`, and no\nbound when that is `\"off\"` or underivable. The ceiling never fails an embedding: it sizes\n`embed_batch_tokens` and the number of concurrent calls down to what fits (a call is at\nleast one full-length chunk, on at least one call), and while the process is near it the\nnext window halves, regrowing once there is room. A ceiling the model alone exceeds still\nembeds, one chunk at a time. Applies to the code-search embedder.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "default": 0
         },
         "max_footprint_mb": {
           "description": "Ceiling on process memory footprint, in mebibytes. Accepts a positive\ninteger (an explicit ceiling), `0` or `\"auto\"` (derive one from the\nenvironment — the default), or `\"off\"` (no ceiling at all).\n\nThe best-effort backpressure gate\n([`crate::backpressure::FootprintGate`]) samples\n[`crate::sysres::phys_footprint`] at each admit point and parks the\nworker while the process is over the ceiling, shaving the scan's peak.\nIt stays best-effort: an unreadable sample or a sustained overshoot\nadmits anyway to guarantee forward progress, so the ceiling shapes the\npeak rather than enforcing a hard invariant; `hard_footprint_percent` opts in to one.\n\n**`0` used to mean \"disabled\" and now means \"auto\".** A config carrying\nthe old default therefore gains a ceiling on upgrade; `\"off\"` restores\nthe previous behaviour. See [`MaxFootprint::auto_ceiling_bytes`] for the\narithmetic.",
