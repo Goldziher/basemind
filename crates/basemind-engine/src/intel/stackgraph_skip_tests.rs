@@ -186,6 +186,25 @@ fn files_the_engine_skips_report_why() {
 }
 
 #[test]
+fn a_degraded_file_records_the_cause_the_build_failed_with() {
+    use crate::intel::resolve::resolve_file;
+
+    if grammar_missing("java") {
+        return;
+    }
+    let large = many_short_lines(MAX_STACKGRAPH_BYTES + 6);
+    let refs = resolve_file("java", std::path::Path::new("Big.java"), large.as_bytes(), true);
+    assert_eq!(refs.degraded_reason, Some(DegradedReason::NodeCap));
+    assert_eq!(refs.degraded_cause.as_deref(), Some("too_large"));
+
+    let refs = resolve_file("java", std::path::Path::new("Bad.java"), &[0xff, 0xfe, 0x00], true);
+    assert_eq!(refs.degraded_cause.as_deref(), Some("non_utf8"));
+
+    let refs = resolve_file("java", std::path::Path::new("Ok.java"), b"class A { int x; int y() { return x; } }", true);
+    assert_eq!((refs.degraded_reason, refs.degraded_cause), (None, None));
+}
+
+#[test]
 fn diagnosed_failures_carry_the_detail_behind_the_reason() {
     let non_utf8 = resolve_stackgraph_diagnosed("python", &[0xff, 0xfe, 0x00]).unwrap_err();
     assert_eq!(non_utf8.reason, DegradedReason::NonUtf8);

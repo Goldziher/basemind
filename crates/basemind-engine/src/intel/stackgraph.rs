@@ -302,8 +302,8 @@ pub fn resolve_stackgraph_detailed(lang: LangId, source: &[u8]) -> Result<FileRe
 }
 
 /// [`resolve_stackgraph_detailed`], with the failure's [`StackgraphFailure::detail`] too. Nothing
-/// is stored: the detail exists for the robustness sweep (`tests/tsg_sweep.rs`) and the debug log,
-/// so default behaviour and the cache layout are unchanged.
+/// of the failure is stored beyond its [`FailureCause`] (see [`StackgraphFailure::give_up`]); the
+/// detail itself is for the robustness sweep (`tests/tsg_sweep.rs`) and the debug log.
 pub fn resolve_stackgraph_diagnosed(lang: LangId, source: &[u8]) -> Result<FileResolvedRefs, StackgraphFailure> {
     let src = std::str::from_utf8(source).map_err(|e| StackgraphFailure {
         reason: DegradedReason::NonUtf8,
@@ -363,6 +363,16 @@ pub struct StackgraphFailure {
     pub cause: FailureCause,
     /// Free text: the build or stitch error, the budget counters, or the first syntax error.
     pub detail: String,
+}
+
+impl StackgraphFailure {
+    /// The reason and the specific cause, as the resolve pass records them on the degraded file.
+    pub fn give_up(&self) -> crate::intel::model::GiveUp {
+        crate::intel::model::GiveUp {
+            reason: self.reason,
+            cause: Some(self.cause.as_str()),
+        }
+    }
 }
 
 /// Per-file wall-clock budget shared by the stack-graph build and both partial-path stitcher

@@ -155,7 +155,9 @@ pub use crate::extract::SCHEMA_VER;
 ///   member call of a struct (`s.member(...)`, `s = struct(member = fn)`) binds to `fn`, also through a loaded `s`.
 /// - 59: C# and Java files of 40-130 KB that spent the stack-graph step or stitch-phase cap (and C# files whose
 ///   neutralised retry did, which were reported as syntax errors) build under per-language caps, so they gain facts.
-pub const RESOLVE_EPOCH: u16 = 59;
+/// - 60: a file whose stack-graph build failed records the specific cause (`step_cap`, `syntax_error`, `other`, ...)
+///   in [`FileResolvedRefs::degraded_cause`], so a status read and the sweep can tell the failures apart.
+pub const RESOLVE_EPOCH: u16 = 60;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -212,6 +214,22 @@ pub enum DegradedReason {
     /// The component that would have produced the facts is missing or incompatible, so the
     /// built-in engine answered instead.
     Unavailable,
+}
+
+/// An engine giving up on a file: the [`DegradedReason`] and, when the engine can name one, the
+/// specific cause behind it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GiveUp {
+    /// The reason recorded for the file.
+    pub reason: DegradedReason,
+    /// The snake_case cause behind `reason`, when known.
+    pub cause: Option<&'static str>,
+}
+
+impl From<DegradedReason> for GiveUp {
+    fn from(reason: DegradedReason) -> Self {
+        Self { reason, cause: None }
+    }
 }
 
 impl DegradedReason {
@@ -401,6 +419,10 @@ pub struct FileResolvedRefs {
     /// Why the preferred engine did not produce these facts; absent when it did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub degraded_reason: Option<DegradedReason>,
+    /// The specific cause behind [`Self::degraded_reason`] when the engine reports one (a stack-graph
+    /// build's `step_cap`, `syntax_error`, `other`, ...); absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub degraded_cause: Option<String>,
     /// Intra-file resolved reference edges (use span → in-file definition span).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub intra: Vec<ResolvedEdge>,
@@ -450,6 +472,7 @@ impl FileResolvedRefs {
             dialect: String::new(),
             engine: None,
             degraded_reason: None,
+            degraded_cause: None,
             intra: Vec::new(),
             import_bound: Vec::new(),
             imports: Vec::new(),

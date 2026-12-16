@@ -11,11 +11,13 @@ fn summary(files: usize, reasons: &[(&str, usize)], examples: &[(&str, &str)]) -
             .iter()
             .map(|(reason, count)| ((*reason).to_string(), *count))
             .collect::<BTreeMap<_, _>>(),
+        by_cause: BTreeMap::new(),
         examples: examples
             .iter()
             .map(|(path, reason)| DegradedFile {
                 path: RelPath::from(*path),
                 reason: (*reason).to_string(),
+                cause: None,
             })
             .collect(),
         component: None,
@@ -150,6 +152,32 @@ fn a_healthy_scan_records_no_degraded_resolution() {
     assert_eq!(sidecar.resolution_degraded, None);
     let json = serde_json::to_value(&sidecar).expect("json");
     assert!(json.get("resolution_degraded").is_none(), "{json}");
+}
+
+#[test]
+fn a_recorded_cause_is_counted_and_named_on_its_example() {
+    let files = vec![
+        (RelPath::from("a.py"), "node_cap:step_cap".to_string()),
+        (RelPath::from("b.py"), "error:syntax_error".to_string()),
+        (RelPath::from("c.py"), "node_cap:step_cap".to_string()),
+        (RelPath::from("d.py"), "timeout".to_string()),
+    ];
+    let degraded = DegradedResolution::from_files(files).expect("summary");
+    assert_eq!(
+        degraded.by_reason,
+        BTreeMap::from([
+            ("error".to_string(), 1),
+            ("node_cap".to_string(), 2),
+            ("timeout".to_string(), 1)
+        ])
+    );
+    assert_eq!(
+        degraded.by_cause,
+        BTreeMap::from([("step_cap".to_string(), 2), ("syntax_error".to_string(), 1)])
+    );
+    assert_eq!(degraded.examples[0].cause.as_deref(), Some("step_cap"));
+    assert!(degraded.note().contains("a.py (node_cap: step_cap)"), "{}", degraded.note());
+    assert!(degraded.note().contains("syntax_error 1"), "{}", degraded.note());
 }
 
 /// The fixture over the stack-graph node cap reports `node_cap` in the scan report, the sidecar a
