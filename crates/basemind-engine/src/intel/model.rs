@@ -155,7 +155,9 @@ pub use crate::extract::SCHEMA_VER;
 ///   member call of a struct (`s.member(...)`, `s = struct(member = fn)`) binds to `fn`, also through a loaded `s`.
 /// - 59: C# and Java files of 40-130 KB that spent the stack-graph step or stitch-phase cap (and C# files whose
 ///   neutralised retry did, which were reported as syntax errors) build under per-language caps, so they gain facts.
-pub const RESOLVE_EPOCH: u16 = 59;
+/// - 60: Swift files that import a module whole (`import Foo`) record the module and the uses no definition binds, so a
+///   use binds to the one top-level declaration of that name in the module's files.
+pub const RESOLVE_EPOCH: u16 = 60;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
