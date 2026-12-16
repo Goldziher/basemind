@@ -437,6 +437,7 @@ fn resolve_in_chunks(
     let gate = crate::memory_probe::scan_gate(footprint).with_events(events.clone());
     let tally = Tally::default();
     let workers = rayon::current_num_threads();
+    let flush_bound = crate::intel::resolve_flush::FlushBound::from_env();
     let all_committed = drive_chunks_staged(
         files,
         || {
@@ -465,6 +466,7 @@ fn resolve_in_chunks(
         |all_committed: &mut bool, facts: &[(String, FileResolvedRefs)]| {
             let _write = spans::scan_lane(LANE_RESOLVE_WRITE).entered();
             *all_committed &= stage_facts(index_db, facts);
+            crate::intel::resolve_flush::after_chunk(index_db, flush_bound);
         },
         harvest,
         |all_committed| all_committed,
