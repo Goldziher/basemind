@@ -427,6 +427,9 @@ pub fn run() -> Result<()> {
         served?;
         Ok(())
     });
+    // The helper supervisors live in a static that is never dropped: stop their children here, or one
+    // outlives the daemon.
+    crate::components::wire::stop_helpers();
     // Bounded teardown instead of the implicit unbounded drop — see [`RUNTIME_SHUTDOWN_TIMEOUT`]. ~keep
     runtime.shutdown_timeout(RUNTIME_SHUTDOWN_TIMEOUT);
     drop(daemon_lock);
