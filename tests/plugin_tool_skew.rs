@@ -155,7 +155,12 @@ fn minimal_call(tool: &str) -> Option<(Value, Option<&'static str>)> {
         "code_search" => (json!({"query": "increment a number"}), None),
         "code_refs" => (json!({"name": "alpha"}), Some("\"line\":6")),
         "find_files" => (json!({"query": "lib"}), Some("src/lib.rs")),
-        "docs_search" => (json!({"query": "widget"}), Some("README.md")),
+        // Only a build that extracts documents in-core indexes the README as a document; any other
+        // answers by keyword over no documents until a `documents` component is installed.
+        "docs_search" => (
+            json!({"query": "widget"}),
+            cfg!(all(feature = "documents", feature = "intelligence")).then_some("README.md"),
+        ),
         "git_log" => (json!({}), Some("init")),
         // A blame answer no longer echoes its path (ADR-0052): the fixture's one commit names it.
         "git_blame" => (json!({"path": "src/lib.rs"}), Some("\"summary\":\"init\"")),
@@ -277,7 +282,12 @@ fn object_keys(text: &str, open: usize) -> Vec<String> {
 /// - `word:<identifier>`: a snake_case identifier on a line that names a tool. Prose describes
 ///   arguments and result fields this way (`scoped by subject, path_glob and members`); such a word
 ///   must be part of the served vocabulary: a tool, mode, argument or result field.
+///
+/// A configuration reference in code, `` `[table]` `` or `` `[table.sub] key` ``, is set aside
+/// first: `[code_intel]` and `[components.limits] memory_mb` name `basemind.toml` keys, not tools.
 fn names_in(text: &str) -> BTreeSet<String> {
+    let config_reference = Regex::new(r"`\[[a-z_]+(?:\.[a-z_]+)*\](?:\s+[a-z_]+)?").unwrap();
+    let text = &*config_reference.replace_all(text, "`");
     let namespaced = Regex::new(r"mcp__(?:plugin_basemind_basemind|basemind)__([a-z][a-z0-9_]*)").unwrap();
     let list = Regex::new(r#"TOOL_NAMES="([^"]*)""#).unwrap();
     let family = Regex::new(&format!(r"\b({TOOL})\b")).unwrap();
@@ -1307,6 +1317,15 @@ fn prose_words_next_to_a_tool_are_vocabulary_references() {
         !names.contains("word:other_word"),
         "a line without a tool name is not read: {names:?}"
     );
+}
+
+#[test]
+fn a_config_table_reference_is_not_a_tool() {
+    let names = names_in(
+        "`[code_intel] lua_resolver = \"locals\"` skips the analyzer; see code_refs.\n\
+         The ceiling is `[components.limits] memory_mb`, and `[code_intel.rust_analyzer]` opts in.\n",
+    );
+    assert_eq!(names, BTreeSet::from(["code_refs".to_string()]), "{names:?}");
 }
 
 #[test]

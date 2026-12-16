@@ -646,17 +646,28 @@ async fn code_refs_with_a_path_pins_the_definition_and_is_exact_too() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_refs_says_why_no_hit_was_checked() {
     let (_dir, client) = started_with(&[("docs/guide.md", "# Guide\n\nSome text.\n")]).await;
+    let mut unresolved = Vec::new();
 
-    let markdown = call(
-        &client,
-        "code_refs",
-        json!({ "name": "Guide", "path": "docs/guide.md" }),
-    )
-    .await;
-    assert_eq!(markdown["resolution_note"], "unsupported for markdown", "{markdown}");
+    let markdown = json!({ "name": "Guide", "path": "docs/guide.md" });
+    // A build that extracts documents in-core indexes markdown as a document, which has no symbols
+    // for `code_refs` to pin; any other build code-maps it as prose.
+    if cfg!(all(feature = "documents", feature = "intelligence")) {
+        let refused = call_err(&client, "code_refs", markdown).await;
+        assert!(refused.contains("is a document, not code"), "{refused}");
+    } else {
+        let markdown = call(&client, "code_refs", markdown).await;
+        assert_eq!(markdown["resolution_note"], "unsupported for markdown", "{markdown}");
+        unresolved.push(markdown);
+    }
 
+    // With its resolver linked in, the Ruby fixture's call binds, and the page counts it.
     let ruby = call(&client, "code_refs", json!({ "name": "helper", "path": "worker.rb" })).await;
-    assert_eq!(ruby["resolution_note"], "no resolution facts for this file", "{ruby}");
+    if cfg!(feature = "code-intel-ruby") {
+        assert!(ruby.get("resolution_note").is_none(), "{ruby}");
+    } else {
+        assert_eq!(ruby["resolution_note"], "no resolution facts for this file", "{ruby}");
+        unresolved.push(ruby);
+    }
 
     // Rust has a resolution engine now: the same pinned definition reports what it resolved.
     let rust = call(
@@ -674,7 +685,7 @@ async fn code_refs_says_why_no_hit_was_checked() {
         "the resolved edges are counted: {rust}"
     );
 
-    for body in [&markdown, &ruby] {
+    for body in &unresolved {
         assert!(
             body.get("resolved_total").is_none(),
             "a count that was never computed must not be reported as 0: {body}"

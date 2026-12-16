@@ -34,7 +34,7 @@ fn schema_snapshot_matches_derived() {
         }
         panic!(
             "crates/basemind-engine/schema/basemind-config-v1.schema.json is out of sync with `schemars::schema_for!(ConfigV1)`. \
-             Run `cargo test --test config_schema -- --ignored regenerate_schema` to update the snapshot."
+             Run `cargo test --features intelligence --test config_schema -- --ignored regenerate_schema` to update the snapshot."
         );
     }
 }
@@ -43,9 +43,9 @@ fn schema_snapshot_matches_derived() {
 /// schema is always an explicit, audited step, and behind `intelligence` so it
 /// only runs where `serde_json/preserve_order` yields the canonical
 /// insertion-order output (see [`schema_snapshot_matches_derived`]). Regenerate
-/// with a link-safe superset, e.g.
-/// `cargo test --no-default-features --features code-search --test config_schema
-/// -- --ignored regenerate_schema`.
+/// with `cargo test --features intelligence --test config_schema -- --ignored
+/// regenerate_schema`: `code-search` and `documents` no longer pull in
+/// `intelligence`, so a build with only those compiles neither test.
 #[cfg(feature = "intelligence")]
 #[test]
 #[ignore]

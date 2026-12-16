@@ -331,9 +331,16 @@ async fn a_rescan_whose_client_hung_up_is_cancelled_and_frees_the_daemon() {
     assert_eq!(broker.work_inflight(), 1);
 
     gone.cancel();
+    // The handler is a future pinned in this test, so it only sees the hang-up when polled. Poll it
+    // before the sweep lets go: otherwise the scan takes the freed gate and runs on before the
+    // handler has cancelled it.
+    let early = tokio::time::timeout(Duration::from_millis(200), &mut rescan).await;
     drop(release);
     sweep.join().expect("the sweep thread");
-    let answer = rescan.await;
+    let answer = match early {
+        Ok(answer) => answer,
+        Err(_) => rescan.await,
+    };
     assert!(
         matches!(answer, CommsResponse::Error { ref code, .. } if code == "rescan_cancelled"),
         "the abandoned scan stops instead of running to the end: {answer:?}"

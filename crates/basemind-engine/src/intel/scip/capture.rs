@@ -3,7 +3,9 @@
 //!
 //! The helper (`sqlite3`, `c-index-test`) is started directly, never through a shell, with stdin closed
 //! and stderr discarded, under a wall-clock limit and an output cap. A helper that outlives the limit is
-//! killed and reaped.
+//! killed and reaped, with every process it started: on Unix it leads a process group of its own, and
+//! the group is killed, so a child still holding the output pipe does not hold the caller past the
+//! limit.
 
 use std::io::Read;
 use std::process::{Command, Stdio};
@@ -34,11 +36,15 @@ pub enum CaptureError {
 
 /// Run `program args` and return its standard output as text.
 pub fn capture(program: &str, args: &[String], timeout: Duration, max_bytes: u64) -> Result<String, CaptureError> {
-    let mut child = Command::new(program)
+    let mut command = Command::new(program);
+    command
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let mut child = command
         .spawn()
         .map_err(|source| CaptureError::Spawn {
             program: program.to_string(),
@@ -63,9 +69,10 @@ pub fn capture(program: &str, args: &[String], timeout: Duration, max_bytes: u64
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) if Instant::now() >= deadline => {
-                let _ = child.kill();
-                let _ = child.wait();
-                let _ = reader.join();
+                kill_group(&mut child);
+                // Not joined: a process that left the group may still hold the pipe, and the reader
+                // ends on its own once it lets go.
+                drop(reader);
                 return Err(CaptureError::Timeout {
                     program: program.to_string(),
                     secs: timeout.as_secs(),
@@ -73,9 +80,8 @@ pub fn capture(program: &str, args: &[String], timeout: Duration, max_bytes: u64
             }
             Ok(None) => std::thread::sleep(POLL),
             Err(source) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                let _ = reader.join();
+                kill_group(&mut child);
+                drop(reader);
                 return Err(CaptureError::Spawn {
                     program: program.to_string(),
                     source,
@@ -99,6 +105,20 @@ pub fn capture(program: &str, args: &[String], timeout: Duration, max_bytes: u64
     String::from_utf8(bytes).map_err(|_| CaptureError::NotUtf8 {
         program: program.to_string(),
     })
+}
+
+/// Kill `child` and the process group it leads, then reap it.
+fn kill_group(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    if let Ok(group) = libc::pid_t::try_from(child.id()) {
+        // SAFETY: `kill` sends a signal and touches no memory. `group` is the positive pid of a child
+        // spawned with `process_group(0)`, so `-group` names the group it leads and nothing else.
+        unsafe {
+            libc::kill(-group, libc::SIGKILL);
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 #[cfg(test)]
