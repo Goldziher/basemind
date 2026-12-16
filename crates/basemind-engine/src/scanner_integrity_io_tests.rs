@@ -27,7 +27,7 @@ fn a_warm_rescan_probes_no_blob_and_writes_none() {
     assert!(cold.stats.updated >= FILES, "the first scan extracted every file");
     let blobs: Vec<_> = (0..FILES)
         .map(|n| {
-            let hash = store.lookup(&format!("f{n}.rs")).expect("entry").hash_hex.clone();
+            let hash = store.lookup(format!("f{n}.rs")).expect("entry").hash_hex.clone();
             let path = store.blob_path_fm_hex(&hash);
             let bytes = std::fs::read(&path).expect("blob");
             let mtime = std::fs::metadata(&path).and_then(|m| m.modified()).expect("mtime");

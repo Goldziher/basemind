@@ -240,6 +240,9 @@ fn is_member_or_declaration(node: tree_sitter::Node<'_>) -> bool {
     match parent.kind() {
         "navigation_suffix" => true,
         "field_expression" => parent.child_by_field_name("field") == Some(node),
+        "pattern" => parent
+            .parent()
+            .is_some_and(|owner| owner.child_by_field_name("name") == Some(parent)),
         _ => parent.child_by_field_name("name") == Some(node),
     }
 }
