@@ -27,7 +27,7 @@ use ahash::AHashMap;
 
 use crate::blob_gc_gate::WaitEnd;
 use crate::config::{self, Config};
-use crate::engine::scan_preempt::{Preemption, ScanClass};
+use crate::engine::scan_preempt::{PassEnd, Preemption, ScanClass};
 use crate::engine::workspace_target::WorkspaceTarget;
 use crate::scanner::{self, EmbedMode, ScanCancel, ScanSource, ScanStats};
 use crate::store::{self, LockHolder, Store, VIEW_WORKING};
@@ -85,10 +85,20 @@ pub enum WorkspacePoolError {
     /// gave up rather than hold its caller. Nothing was scanned; the request may be retried.
     #[error("workspace busy: waited {waited:?} for {waiting_on}; retry once it finishes")]
     Busy {
-        /// What the scan was waiting for.
-        waiting_on: &'static str,
+        /// What the scan was waiting for; names the holder and how long it has held the lock when
+        /// that is a background pass.
+        waiting_on: String,
         /// How long it waited.
         waited: Duration,
+    },
+    /// A background pass failed after earlier attempts of the same pass had committed work, which
+    /// stays indexed: `partial` counts it.
+    #[error("{source}")]
+    AfterPartialPass {
+        /// What the attempts before the failure did.
+        partial: ScanStats,
+        /// The failure.
+        source: Box<WorkspacePoolError>,
     },
 }
 
@@ -441,10 +451,10 @@ impl WorkspacePool {
         verify: bool,
         class: ScanClass,
         cancel: &ScanCancel,
-    ) -> Result<(ScanStats, bool), WorkspacePoolError> {
+    ) -> Result<PassEnd, WorkspacePoolError> {
         // A pass nobody waits for any more (the client hung up, the daemon drains) opens nothing.
         if cancel.is_cancelled() {
-            return Ok((ScanStats::default(), true));
+            return Ok(PassEnd::cancelled());
         }
         // Taken here, not by the callers: every way into a scan passes through this function.
         let _scanning = match self
@@ -452,7 +462,7 @@ impl WorkspacePool {
             .scanning_within(self.config.scan_wait, || cancel.is_cancelled())
         {
             Ok(guard) => guard,
-            Err(end) => return self.wait_ended(end, WAIT_SWEEP),
+            Err(end) => return self.wait_ended(end, WAIT_SWEEP.to_owned()),
         };
         let entry = self.get_or_open(target)?;
         entry.touch();
@@ -473,9 +483,9 @@ impl WorkspacePool {
 
     /// The outcome of a scan that stopped waiting: cancelled is a cancelled pass, a timeout is
     /// [`WorkspacePoolError::Busy`].
-    fn wait_ended(&self, end: WaitEnd, waiting_on: &'static str) -> Result<(ScanStats, bool), WorkspacePoolError> {
+    fn wait_ended(&self, end: WaitEnd, waiting_on: String) -> Result<PassEnd, WorkspacePoolError> {
         match end {
-            WaitEnd::Cancelled => Ok((ScanStats::default(), true)),
+            WaitEnd::Cancelled => Ok(PassEnd::cancelled()),
             WaitEnd::TimedOut => Err(WorkspacePoolError::Busy {
                 waiting_on,
                 waited: self.config.scan_wait,
@@ -495,7 +505,7 @@ impl WorkspacePool {
         verify: bool,
         class: ScanClass,
         cancel: &ScanCancel,
-    ) -> Result<(ScanStats, bool), WorkspacePoolError> {
+    ) -> Result<PassEnd, WorkspacePoolError> {
         let mode = if embed { EmbedMode::Inline } else { EmbedMode::Deferred };
         let config = entry.config();
         let gen_before = entry.full_scan_gen();
@@ -511,7 +521,7 @@ impl WorkspacePool {
         let preempts = class == ScanClass::Client && !full && matches!(&paths, Some(p) if !p.is_empty());
         let mut store = match entry.lock_store(class, preempts, self.config.scan_wait, || cancel.is_cancelled()) {
             Ok(guard) => guard,
-            Err(end) => return self.wait_ended(end, WAIT_SCAN),
+            Err(end) => return self.wait_ended(end, entry.preemption.waiting_on(WAIT_SCAN)),
         };
         let _holding = entry.preemption.hold(class, cancel);
         // Read under the lock: a full pass that finished while this scan waited has paid what the
@@ -537,17 +547,14 @@ impl WorkspacePool {
                 && generation > gen_before
                 && (last_mode == EmbedMode::Inline || mode == EmbedMode::Deferred)
             {
-                return Ok((
-                    ScanStats {
-                        escalated_to_full: escalated,
-                        ..stats
-                    },
-                    false,
-                ));
+                return Ok(PassEnd::coalesced(ScanStats {
+                    escalated_to_full: escalated,
+                    ..stats
+                }));
             }
         }
         if cancel.is_cancelled() {
-            return Ok((ScanStats::default(), true));
+            return Ok(PassEnd::cancelled());
         }
         // The daemon owns the embedding engine for forwarded and hosted passes alike: a full Inline
         // pass releases only an engine it loaded and no search used (see `EmbedPass`).
@@ -611,7 +618,7 @@ impl WorkspacePool {
             escalated_to_full: escalated,
             ..report.stats
         };
-        Ok((stats, report.cancelled || report.cap_hit))
+        Ok(PassEnd::ran(stats, report.cancelled || report.cap_hit))
     }
 
     fn notify_cleanup(&self) {

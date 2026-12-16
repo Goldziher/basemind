@@ -62,6 +62,22 @@ impl ScanOutput {
         Ok(())
     }
 
+    /// Report a rescan of `root` that had nothing to do: the line on `out`, or under `--json` the
+    /// answer `index_rescan` gives for that case.
+    pub(super) fn nothing_to_rescan(
+        self,
+        out: &mut impl std::io::Write,
+        root: &std::path::Path,
+        started: std::time::Instant,
+    ) -> Result<()> {
+        if self.json {
+            let value = basemind::cli::rescan::nothing_to_rescan_json(started.elapsed(), root)?;
+            return basemind::cli::render::render_json(&value, &mut std::io::stdout().lock());
+        }
+        let _ = writeln!(out, "rescan: nothing to do, the named paths are not on disk and not indexed");
+        Ok(())
+    }
+
     /// Report the counts the daemon returned for a forwarded `scan` or `rescan` (`what`) of `root`:
     /// the summary line on `out`, or the JSON answer on stdout. `embeddings` as for
     /// [`summary`](Self::summary).

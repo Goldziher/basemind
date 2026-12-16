@@ -32,6 +32,12 @@ pub fn scan_json(report: &crate::scanner::ScanReport, elapsed: Duration, root: &
     response_json(RescanStats::from(report), elapsed.as_millis(), root)
 }
 
+/// The `--json` answer of a `basemind rescan` of `root` that had nothing to do (every named path is
+/// gone and was never indexed): the `index_rescan` response of that case, all counts 0.
+pub fn nothing_to_rescan_json(elapsed: Duration, root: &Path) -> Result<serde_json::Value> {
+    response_json(RescanStats::default(), elapsed.as_millis(), root)
+}
+
 /// The `--json` answer of a `basemind scan` or `basemind rescan` of `root` the daemon ran: the
 /// `index_rescan` response for its counts. The daemon reports no per-file skip breakdown, so those
 /// counts read 0, as they do when `index_rescan` is forwarded.
@@ -191,6 +197,16 @@ mod tests {
                 "root": "/repo",
             })
         );
+    }
+
+    #[test]
+    fn a_rescan_with_nothing_to_do_prints_the_default_index_rescan_response() {
+        let value = nothing_to_rescan_json(Duration::from_millis(7), Path::new("/repo")).expect("json");
+        let default = serde_json::to_value(RescanResponse::new(RescanStats::default(), 7, "/repo".to_string()))
+            .expect("serialize");
+        assert_eq!(value, default);
+        assert_eq!(value["scanned"], 0);
+        assert_eq!(value["root"], "/repo");
     }
 
     #[test]

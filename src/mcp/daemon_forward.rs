@@ -64,7 +64,19 @@ fn served_after(
     target: &crate::workspace_target::WorkspaceTarget,
     outcome: Result<(crate::scanner::ScanStats, bool), WorkspacePoolError>,
 ) -> Result<RescanStats, EngineError> {
-    let (stats, cancelled) = outcome.map_err(|error| pool_error("host rescan", error))?;
+    let (stats, cancelled) = match outcome {
+        Err(WorkspacePoolError::AfterPartialPass { partial, source }) => {
+            // Earlier attempts of the pass committed files before it failed: serve them. ~keep
+            if changed_the_index(&partial)
+                && let Ok(store) = pool.read_store(target)
+                && let Some(cache) = ws.publish_store(store)
+            {
+                super::background::warm_terms(&cache);
+            }
+            return Err(pool_error("host rescan", *source));
+        }
+        other => other.map_err(|error| pool_error("host rescan", error))?,
+    };
     // A cancelled pass may have flushed a file map whose resolve pass never ran. The session keeps
     // its map until a completed pass, and the caller is told, as on the socket path. ~keep
     if cancelled {
@@ -112,6 +124,7 @@ pub(super) fn pool_error(context: &str, error: WorkspacePoolError) -> EngineErro
             EngineError::invalid_argument(conflict.to_string())
         }
         busy @ WorkspacePoolError::Busy { .. } => EngineError::busy(busy.to_string()),
+        WorkspacePoolError::AfterPartialPass { source, .. } => return pool_error(context, *source),
         other => EngineError::internal(other.to_string()),
     };
     wrapped.settled().in_context(context)

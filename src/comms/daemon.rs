@@ -208,6 +208,9 @@ pub struct Broker {
     /// workspace's catch-up and embedding passes and its git-history syncs (see
     /// [`Broker::begin_passive_work`]).
     pub(super) passive_inflight: AtomicUsize,
+    /// The rest of `work_inflight`: work a client waits on, for which a `Stop` is refused. Counted
+    /// on its own so the refusal reads one value, not the difference of two racing loads.
+    pub(super) blocking_inflight: AtomicUsize,
     last_activity_ms: AtomicU64,
     /// In-flight streamable-HTTP requests (see [`Broker::begin_http_request`]). The HTTP front-end
     /// is stateless — nothing holds a link between requests — so `link_count` cannot represent an
@@ -279,6 +282,7 @@ impl Broker {
             ever_linked: AtomicBool::new(false),
             work_inflight: AtomicUsize::new(0),
             passive_inflight: AtomicUsize::new(0),
+            blocking_inflight: AtomicUsize::new(0),
             last_activity_ms: AtomicU64::new(0),
             http_inflight: AtomicUsize::new(0),
             serves_http: AtomicBool::new(false),
@@ -495,6 +499,7 @@ impl Broker {
     /// the idle reaper cannot mistake it for idleness, and a `Stop` is refused meanwhile. See
     /// [`WorkGuard`].
     pub fn begin_work(&self) -> WorkGuard<'_> {
+        self.blocking_inflight.fetch_add(1, Ordering::SeqCst);
         self.work_inflight.fetch_add(1, Ordering::SeqCst);
         WorkGuard {
             broker: self,
@@ -526,6 +531,8 @@ impl Broker {
     pub(super) fn end_work(&self, passive: bool) {
         if passive {
             self.passive_inflight.fetch_sub(1, Ordering::SeqCst);
+        } else {
+            self.blocking_inflight.fetch_sub(1, Ordering::SeqCst);
         }
         self.work_inflight.fetch_sub(1, Ordering::SeqCst);
         self.touch();
@@ -533,8 +540,7 @@ impl Broker {
 
     /// Work in flight that a `Stop` is refused for: everything but the passive units.
     pub(super) fn blocking_work(&self) -> usize {
-        let passive = self.passive_inflight.load(Ordering::SeqCst);
-        self.work_inflight.load(Ordering::SeqCst).saturating_sub(passive)
+        self.blocking_inflight.load(Ordering::SeqCst)
     }
 
     /// Number of passive work units currently running. Exposed for tests.

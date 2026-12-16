@@ -157,26 +157,64 @@ impl Writer {
     /// is bound to, and an unchanged tree must not cut a session's paging short. The comparison is
     /// with the map, not the pass's counts, so a write another path made since the stack opened is
     /// taken.
-    fn tree_pass(&self, embed: EmbedMode) -> Result<Option<(usize, usize, usize)>, EngineError> {
+    fn tree_pass(&self, embed: EmbedMode) -> Result<Option<(usize, usize, usize)>, TreePassFailure> {
         #[cfg(all(feature = "comms", any(unix, windows)))]
         if let Some(pool) = &self.pool {
             let embed = matches!(embed, EmbedMode::Inline);
             let target = crate::workspace_target::WorkspaceTarget::of(&self.ws);
-            let (stats, cancelled) = pool
-                .hosted_rescan(&target, None, false, embed, false)
-                .map_err(|error| super::daemon_forward::pool_error("host rescan", error))?;
+            let (stats, cancelled) = match pool.hosted_rescan(&target, None, false, embed, false) {
+                Ok(outcome) => outcome,
+                Err(crate::comms::workspace_pool::WorkspacePoolError::AfterPartialPass { partial, source }) => {
+                    // Earlier attempts of the pass committed files before it failed: serve them, and
+                    // tell the caller they exist. ~keep
+                    let wrote = partial.updated + partial.removed + partial.docs_indexed + partial.tier_migrated > 0;
+                    if wrote
+                        && let Ok(store) = pool.read_store(&target)
+                        && let Some(cache) = self.ws.publish_store_if_changed(store)
+                    {
+                        warm_terms(&cache);
+                    }
+                    return Err(TreePassFailure {
+                        error: super::daemon_forward::pool_error("host rescan", *source),
+                        wrote,
+                    });
+                }
+                Err(error) => {
+                    return Err(TreePassFailure::of(super::daemon_forward::pool_error(
+                        "host rescan",
+                        error,
+                    )));
+                }
+            };
             if cancelled {
                 return Ok(None);
             }
             let store = pool
                 .read_store(&target)
-                .map_err(|error| super::daemon_forward::pool_error("reopen read-only store", error))?;
+                .map_err(|error| TreePassFailure::of(super::daemon_forward::pool_error("reopen read-only store", error)))?;
             if let Some(cache) = self.ws.publish_store_if_changed(store) {
                 warm_terms(&cache);
             }
             return Ok(Some((stats.scanned, stats.updated, stats.removed)));
         }
-        self.scan(None, embed).map(Some)
+        self.scan(None, embed).map(Some).map_err(TreePassFailure::of)
+    }
+}
+
+/// A whole-tree pass that failed, and whether an attempt of it committed files first.
+struct TreePassFailure {
+    error: EngineError,
+    /// Files the pass indexed or removed before it failed.
+    #[cfg_attr(
+        not(all(feature = "comms", any(unix, windows))),
+        allow(dead_code, reason = "only a daemon-hosted pass is resumed, so only it fails after writing")
+    )]
+    wrote: bool,
+}
+
+impl TreePassFailure {
+    fn of(error: EngineError) -> Self {
+        Self { error, wrote: false }
     }
 }
 
@@ -294,9 +332,9 @@ pub(super) fn spawn_catch_up(state: Arc<ServerState>, warm_first: bool) {
                 );
                 updated + removed > 0
             }
-            Err(error) => {
+            Err(TreePassFailure { error, wrote }) => {
                 tracing::warn!(%error, "catch-up scan failed");
-                false
+                wrote
             }
         };
         // The pass that just ended left the debt of every document still owed its vectors, as it
@@ -628,7 +666,10 @@ fn watcher_pass(writer: &Writer, paths: Option<Vec<std::path::PathBuf>>) {
     let rescanning = writer.ws.mark_rescan();
     let outcome = match paths {
         None => writer.tree_pass(EmbedMode::Inline),
-        Some(paths) => writer.scan(Some(paths), EmbedMode::Inline).map(Some),
+        Some(paths) => writer
+            .scan(Some(paths), EmbedMode::Inline)
+            .map(Some)
+            .map_err(TreePassFailure::of),
     };
     drop(rescanning);
     match outcome {
@@ -636,8 +677,8 @@ fn watcher_pass(writer: &Writer, paths: Option<Vec<std::path::PathBuf>>) {
         Ok(Some((scanned, updated, removed))) => {
             tracing::debug!(scanned, updated, removed, "serve watcher: incremental rescan complete")
         }
-        Err(error) => tracing::warn!(
-            %error,
+        Err(failure) => tracing::warn!(
+            error = %failure.error,
             "serve watcher: incremental rescan failed (watcher continues)"
         ),
     }

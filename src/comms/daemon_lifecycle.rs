@@ -48,8 +48,8 @@ impl Broker {
     }
 
     /// Refuse a user-requested stop while it would disconnect another persistent client or cut off
-    /// work a client waits on (a forwarded rescan, a blob sweep). Work no client waits on (a hosted
-    /// workspace's catch-up and embedding passes, its git-history syncs) never refuses it: the drain
+    /// work a client waits on (a forwarded rescan, a blob sweep, a git-history sync a client requested).
+    /// Work no client waits on (a hosted workspace's catch-up and embedding passes, its own syncs) never refuses it: the drain
     /// a stop starts cancels those passes, and the answer waits, up to [`PASSIVE_DRAIN_GRACE`], for
     /// them to end.
     pub(super) async fn on_stop(&self) -> CommsResponse {
@@ -69,8 +69,11 @@ impl Broker {
             }
             registry.state = LifecycleState::Draining;
         }
-        self.finish_drain().await;
+        // The passes are told to stop first and the shutdown signal goes out after they have ended,
+        // so the answer is on its way before the accept loop and the runtime come down. ~keep
+        self.cancel_drained_work();
         self.await_passive_work(PASSIVE_DRAIN_GRACE).await;
+        self.signal_shutdown();
         CommsResponse::Ok
     }
 
@@ -95,11 +98,21 @@ impl Broker {
     /// The tail shared by [`Broker::begin_drain`] and [`Broker::try_begin_idle_drain`]: cancel
     /// in-flight scans, then fire the accept-loop shutdown signal.
     pub(super) async fn finish_drain(&self) {
+        self.cancel_drained_work();
+        self.signal_shutdown();
+    }
+
+    /// Cancel what a drain stops: in-flight scans and waiting agent reads.
+    fn cancel_drained_work(&self) {
         // Trip the scan token FIRST: a mid-flight rescan must start winding down before the ~keep
         // runtime teardown, or the teardown blocks on it. ~keep
         self.scan_cancel.cancel();
         // A waiting `agent_inbox` can wait 40 s, longer than the drain grace: end it now. ~keep
         self.agents.shut_down();
+    }
+
+    /// Fire the accept-loop shutdown signal.
+    fn signal_shutdown(&self) {
         if let Some(shutdown) = self.shutdown.get() {
             let _ = shutdown.send(true);
         }

@@ -193,7 +193,7 @@ async fn stop_cancels_client_less_passes_and_waits_for_them_to_end() {
     assert_eq!(broker.work_inflight(), 0);
 }
 
-/// A git-history sync no client waits on is passive work too, and a sweep or a rescan a client
+/// A hosted workspace's own git-history sync is passive work too, and a sweep or a rescan a client
 /// waits on is not: only the latter refuses the stop.
 #[tokio::test]
 async fn stop_is_refused_for_work_a_client_waits_on_but_not_for_a_history_sync() {
@@ -219,4 +219,62 @@ async fn stop_is_refused_for_work_a_client_waits_on_but_not_for_a_history_sync()
     );
     drop(sync);
     assert_eq!(stop.await, CommsResponse::Ok);
+}
+
+/// An accepted `Stop` fires the shutdown signal only once the passive work it cancelled has ended,
+/// so the `Ok` reply is not raced by the teardown the signal starts.
+#[tokio::test]
+async fn stop_signals_shutdown_only_after_the_passive_work_ended() {
+    let (_dir, broker) = temp_broker();
+    let (shutdown, mut signal) = tokio::sync::watch::channel(false);
+    broker.install_shutdown(shutdown);
+    let tx = CancellationToken::new();
+    let mut session = Session::default();
+    let pass = broker.begin_owned_work();
+
+    let stop = broker.handle(CommsRequest::Stop, &mut session, &tx);
+    tokio::pin!(stop);
+    assert!(tokio::time::timeout(Duration::from_millis(200), &mut stop).await.is_err());
+    assert!(broker.scan_cancel.is_cancelled());
+    assert!(!*signal.borrow_and_update(), "no shutdown while a pass still runs");
+
+    drop(pass);
+    assert_eq!(stop.await, CommsResponse::Ok);
+    assert!(*signal.borrow_and_update(), "the signal follows the reply's precondition");
+}
+
+/// A client-requested git-history sync waits on its reply, so it is blocking work: a `Stop` is
+/// refused while it runs, as for any work a client waits on (ADR-0045 rule 1).
+#[tokio::test]
+async fn stop_is_refused_while_a_client_requested_history_sync_runs() {
+    let (_dir, broker) = temp_broker();
+    let tx = CancellationToken::new();
+    let mut session = Session::default();
+
+    let sync = broker.begin_work();
+    assert_eq!(broker.blocking_work(), 1);
+    assert_eq!(broker.passive_inflight(), 0);
+    let refused = broker.handle(CommsRequest::Stop, &mut session, &tx).await;
+    assert!(
+        matches!(refused, CommsResponse::Error { ref code, .. } if code == "daemon_busy"),
+        "{refused:?}"
+    );
+    drop(sync);
+    assert_eq!(broker.blocking_work(), 0);
+}
+
+/// The blocking count is its own counter: mixed passive and blocking units never read as the
+/// difference of two loads.
+#[test]
+fn the_blocking_count_is_independent_of_the_passive_count() {
+    let (_dir, broker) = temp_broker();
+    let first = broker.begin_work();
+    let passive = broker.begin_passive_work();
+    let second = broker.begin_work();
+    assert_eq!((broker.blocking_work(), broker.passive_inflight(), broker.work_inflight()), (2, 1, 3));
+    drop(passive);
+    assert_eq!((broker.blocking_work(), broker.passive_inflight(), broker.work_inflight()), (2, 0, 2));
+    drop(first);
+    drop(second);
+    assert_eq!((broker.blocking_work(), broker.work_inflight()), (0, 0));
 }
