@@ -6,6 +6,9 @@ Phases: `load` (the workload; its first `--warmup` seconds are tagged `warmup`, 
 `shutdown` (clean close, host SIGKILL, serve SIGKILL, `comms stop`, then a sweep for any surviving
 process of the run). `analyze.py` turns the NDJSON into a verdict.
 
+Before the baseline the run waits for the daemon's first catch-up to settle (`--settle-timeout`);
+the daemon log is copied to `daemon.log` in the output dir.
+
 Usage:
     soak.py --binary target/release/basemind [--repo PATH | --fixture] [--duration 600] [--idle 180]
 """
@@ -73,6 +76,15 @@ print(p.pid, flush=True)
 time.sleep(3600)
 """
 
+# Retries of an `index_rescan` answered busy, and the seconds waited before each.
+RESCAN_BACKOFF_S = (0.5, 1.0, 2.0)
+# The poll period while waiting for the daemon to settle.
+SETTLE_POLL_S = 2.0
+# Lifecycle notice states of `index_status` that mean the index is still being built or refreshed.
+ACTIVE_NOTICE_STATES = frozenset({"warming_up", "building_index", "rescanning"})
+# `RUST_LOG` the daemon is started with, so its log says what it was doing.
+DAEMON_LOG_FILTER = "info"
+
 # cache/workspaces/<key>/views/<view>/<store>: deep enough to name the store that grows.
 DIR_PARTS_DEPTH = 6
 
@@ -88,6 +100,45 @@ def harness_launched(role: str) -> bool:
         return True
     command = role.removeprefix("cli:").split(" ", 1)[0]
     return role.startswith("cli:") and command in WORKLOAD_COMMANDS
+
+
+def index_active(body: dict[str, Any] | None) -> bool:
+    """Whether an `index_status` answer says a scan or an embedding pass is still running."""
+    if not body:
+        return True
+    notice = body.get("notice")
+    if isinstance(notice, dict) and notice.get("state") in ACTIVE_NOTICE_STATES:
+        return True
+    scan = body.get("scan")
+    if isinstance(scan, dict) and (scan.get("running") or scan.get("active") or scan.get("in_progress")):
+        return True
+    emb = body.get("embeddings")
+    if isinstance(emb, dict):
+        done, total = emb.get("done"), emb.get("total")
+        if isinstance(done, int) and isinstance(total, int) and done < total:
+            return True
+    return False
+
+
+def is_busy(res: ToolResult | None) -> bool:
+    """Whether a tool answered with a busy error (`rescan_busy`, `busy`)."""
+    return bool(res and res.is_error and "busy" in res.text.lower())
+
+
+def find_daemon_log(comms_dir: Path) -> Path | None:
+    """The daemon's `daemon.log` under the comms dir (the generation dir holds it), newest first."""
+    logs = sorted(comms_dir.rglob("daemon.log"), key=lambda p: p.stat().st_mtime, reverse=True)
+    return logs[0] if logs else None
+
+
+def copy_daemon_log(iso: Isolation, out: Path) -> Path | None:
+    """Copy the daemon log into the output dir; None when the daemon wrote none."""
+    src = find_daemon_log(iso.comms_dir)
+    if src is None:
+        return None
+    dest = out / "daemon.log"
+    shutil.copyfile(src, dest)
+    return dest
 
 
 class Sampler(threading.Thread):
@@ -182,7 +233,10 @@ class Workload:
     def __init__(self, args: argparse.Namespace, iso: Isolation, repo: Path, sink: Ndjson, out: Path) -> None:
         self.args, self.iso, self.repo, self.sink, self.out = args, iso, repo, sink, out
         self.binary: Path = args.binary
-        self.env = iso.env()
+        self.env = iso.env({"RUST_LOG": DAEMON_LOG_FILTER})
+        self.counters: dict[str, int] = {"rescan_busy_retries": 0, "rescan_busy_exhausted": 0}
+        self.pending_deletes: set[Path] = set()
+        self.indexed_slots: set[int] = set()
         self.rng = random.Random(args.seed)  # noqa: S311 - workload shuffling, not crypto
         self.main: McpSession | None = None
         self.skipped: set[str] = set()
@@ -345,20 +399,55 @@ class Workload:
         added = self.soak_dir / f"added_{slot_add}.py"
         added.write_text(_py_module(f"soak_added_{slot_add}_v{v}", v + 100))
         deleted = self.soak_dir / f"added_{slot_del}.py"
-        # A rescan refuses a path that neither exists nor is indexed, so a slot not yet added is left out.
+        # A rescan refuses a path that neither exists nor is indexed, so a slot not yet added is left out,
+        # and a slot is only deleted once an add rescan of it succeeded (else the index never held it).
         touched = [edited, added]
-        if deleted.exists():
+        if slot_del in self.indexed_slots and deleted.exists():
             deleted.unlink()
-            touched.append(deleted)
+            self.pending_deletes.add(deleted)
+        touched.extend(p for p in sorted(self.pending_deletes) if p != added)
         rel = [str(p.relative_to(self.repo)) for p in touched]
-        self.call(sess, "index_rescan", {"paths": rel})
+        rescanned = self.rescan_with_retry(sess, rel, cycle)
+        if rescanned:
+            self.indexed_slots.add(slot_add)
+            self.indexed_slots.discard(slot_del)
+            self.pending_deletes.clear()
         res = self.call(sess, "code_symbols", {"name": f"soak_edit_v{v}", "limit": 5})
         found = bool(
             res and not res.is_error and f"soak_edit_v{v}" in res.text and "hardening_soak/edited.py" in res.text
         )
         gone = self.call(sess, "code_symbols", {"name": f"soak_added_{slot_del}_", "limit": 5})
         stale = bool(gone and f"added_{slot_del}.py" in gone.text)
-        self.sink.write({"kind": "edit_check", "cycle": cycle, "edit_visible": found, "deleted_gone": not stale})
+        self.sink.write(
+            {
+                "kind": "edit_check",
+                "cycle": cycle,
+                "edit_visible": found,
+                "deleted_gone": not stale,
+                "rescan_ok": rescanned,
+            }
+        )
+
+    def rescan_with_retry(self, sess: McpSession, paths: list[str], cycle: int) -> bool:
+        """`index_rescan` of `paths`, retried on a busy answer; every retry is counted and recorded.
+
+        Only the last attempt is held against the run (`expect_ok`), so the busy answers stay visible
+        as counters without failing R9b while a retry still succeeds.
+        """
+        for attempt in range(len(RESCAN_BACKOFF_S) + 1):
+            last = attempt == len(RESCAN_BACKOFF_S)
+            res = self.call(sess, "index_rescan", {"paths": paths}, expect_ok=last)
+            if res is not None and not res.is_error:
+                return True
+            if not is_busy(res):
+                return False
+            if last:
+                self.counters["rescan_busy_exhausted"] += 1
+                return False
+            self.counters["rescan_busy_retries"] += 1
+            self.sink.write({"kind": "rescan_retry", "cycle": cycle, "attempt": attempt + 1, "tool": "index_rescan"})
+            time.sleep(RESCAN_BACKOFF_S[attempt])
+        return False
 
     # ---- churn ----
 
@@ -418,6 +507,45 @@ def _py_module(name: str, value: int) -> str:
 
 def clone_repo(src: Path, dest: Path) -> None:
     subprocess.run(["git", "clone", "--quiet", "--local", "--no-hardlinks", str(src), str(dest)], check=True)  # noqa: S607
+
+
+def daemon_cpu_rate(pid: int | None, last: tuple[float, float] | None) -> tuple[float | None, tuple[float, float] | None]:
+    """Cores the daemon used since `last` (cpu seconds, monotonic time), and the new reading."""
+    sample = sample_pid(pid) if pid else None
+    if sample is None:
+        return None, None
+    now = (sample.cpu_s, time.monotonic())
+    if last is None or now[1] <= last[1]:
+        return None, now
+    return (now[0] - last[0]) / (now[1] - last[1]), now
+
+
+def wait_settled(wl: Workload, sampler: Sampler, sink: Ndjson, args: argparse.Namespace) -> bool:
+    """Wait for the daemon's first catch-up to finish: no active scan or embedding pass in
+    `index_status` and the daemon's CPU under `--settle-cpu` of a core for `--settle-quiet` seconds.
+
+    Records `{"kind": "settle", settled, secs}` and returns whether it settled within `--settle-timeout`.
+    """
+    started = time.monotonic()
+    sink.write({"kind": "phase", "name": "settle_start"})
+    quiet_since: float | None = None
+    last_cpu: tuple[float, float] | None = None
+    settled = False
+    while time.monotonic() - started < args.settle_timeout:
+        res = wl.call(wl.main, "index_status", {}) if wl.main is not None else None
+        busy = res is None or res.is_error or index_active(res.body)
+        daemon = next(iter(sorted(sampler.daemon_pids)), None)
+        rate, last_cpu = daemon_cpu_rate(daemon, last_cpu)
+        quiet = not busy and rate is not None and rate <= args.settle_cpu
+        now = time.monotonic()
+        quiet_since = (quiet_since or now) if quiet else None
+        if quiet_since is not None and now - quiet_since >= args.settle_quiet:
+            settled = True
+            break
+        time.sleep(SETTLE_POLL_S)
+    secs = round(time.monotonic() - started, 2)
+    sink.write({"kind": "settle", "settled": settled, "secs": secs, "timeout": args.settle_timeout})
+    return settled
 
 
 def shutdown_checks(wl: Workload, sampler: Sampler, sink: Ndjson, iso: Isolation, args: argparse.Namespace) -> None:
@@ -499,12 +627,17 @@ def shutdown_checks(wl: Workload, sampler: Sampler, sink: Ndjson, iso: Isolation
             daemon_gone = True
             break
         time.sleep(0.25)
+    refused = "daemon_busy" in out.stdout + out.stderr
+    if refused:
+        wl.counters["comms_stop_daemon_busy"] = 1
+        log("comms stop answered daemon_busy: the daemon was not stopped")
     sink.write(
         {
             "kind": "shutdown",
             "step": "comms_stop",
             "exit_code": out.returncode,
             "exited": daemon_gone,
+            "daemon_busy": refused,
             "secs": round(time.monotonic() - started, 2),
             "stdout": out.stdout[-300:],
             "stderr": out.stderr[-300:],
@@ -554,6 +687,16 @@ def main() -> int:  # noqa: PLR0915
         default=45,
         help="seconds of no calls after warm-up, the thread baseline (default 45; not part of --duration)",
     )
+    ap.add_argument(
+        "--settle-timeout",
+        type=float,
+        default=900,
+        help="seconds to wait for the daemon's first catch-up to settle before the baseline (default 900)",
+    )
+    ap.add_argument("--settle-quiet", type=float, default=20, help="seconds the daemon must stay quiet (default 20)")
+    ap.add_argument(
+        "--settle-cpu", type=float, default=0.02, help="cores the daemon may use and count as quiet (default 0.02)"
+    )
     ap.add_argument("--sample-every", type=float, default=5, help="sampling period seconds (default 5)")
     ap.add_argument("--sessions-per-cycle", type=int, default=2, help="short sessions opened and closed per cycle")
     ap.add_argument("--content-period", type=int, default=6, help="edit contents repeat every N cycles (default 6)")
@@ -589,6 +732,10 @@ def main() -> int:  # noqa: PLR0915
             log(f"cleanup signalled {len(killed)} leftover process(es): {killed}")
         with contextlib.suppress(ValueError):
             sink.write({"kind": "cleanup", "signalled": killed})
+        with contextlib.suppress(OSError):
+            copied = copy_daemon_log(iso, out)
+            if copied:
+                log(f"daemon log: {copied}")
         sink.close()
         if not args.keep_temp:
             iso.cleanup()
@@ -621,6 +768,8 @@ def main() -> int:  # noqa: PLR0915
             "warmup": args.warmup,
             "idle": args.idle,
             "quiesce": args.quiesce,
+            "settle_timeout": args.settle_timeout,
+            "rust_log": DAEMON_LOG_FILTER,
             "sample_every": args.sample_every,
             "content_period": args.content_period,
             "pid": os.getpid(),
@@ -671,6 +820,14 @@ def main() -> int:  # noqa: PLR0915
         if not quiesced and time.monotonic() - load_start >= args.warmup:
             # Every pool the workload uses exists by now; with no calls their idle members expire,
             # and the thread count left is the floor R4 compares the post-load idle against.
+            sampler.phase = "settle"
+            log(f"waiting up to {args.settle_timeout:.0f}s for the daemon's first catch-up to settle")
+            settle_started = time.monotonic()
+            settled = wait_settled(wl, sampler, sink, args)
+            load_start += time.monotonic() - settle_started
+            if not settled:
+                log("the daemon never settled: skipping the rest of the load (R-settle fails)")
+                break
             log(f"quiescent baseline: {args.quiesce}s with the main session connected and no calls")
             sampler.phase = "baseline"
             sink.write({"kind": "phase", "name": "baseline_start"})
@@ -701,7 +858,16 @@ def main() -> int:  # noqa: PLR0915
     shutdown_checks(wl, sampler, sink, iso, args)
     sampler.stop_event.set()
     sampler.join(timeout=args.sample_every * 2)
-    sink.write({"kind": "end", "skipped_tools": sorted(wl.skipped)})
+    daemon_log = copy_daemon_log(iso, out)
+    sink.write(
+        {
+            "kind": "end",
+            "skipped_tools": sorted(wl.skipped),
+            "counters": wl.counters,
+            "daemon_log": str(daemon_log) if daemon_log else None,
+        }
+    )
+    log(f"daemon log: {daemon_log or 'none written'}")
     log(f"done: {out / 'soak.ndjson'}")
     print(json.dumps({"ndjson": str(out / "soak.ndjson")}))
     return 0

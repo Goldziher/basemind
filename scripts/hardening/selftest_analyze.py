@@ -45,6 +45,7 @@ def healthy(rng: random.Random, load: float = LOAD) -> list[dict[str, Any]]:
             "sample_every": EVERY,
         },
         {"kind": "session", "event": "open", "name": "main-1", "pid": MAIN, "t": 1},
+        {"kind": "settle", "settled": True, "secs": 30.0, "timeout": 900.0, "t": WARMUP - 2},
     ]
     t = 2.0
     cpu = {DAEMON: 0.0, MAIN: 0.0}
@@ -149,6 +150,7 @@ def healthy(rng: random.Random, load: float = LOAD) -> list[dict[str, Any]]:
         },
         {"kind": "shutdown", "t": end + 4, "step": "comms_stop", "exited": True, "secs": 0.5},
         {"kind": "survivors", "t": end + 6, "pids": [], "argv": {}},
+        {"kind": "end", "t": end + 7, "counters": {"rescan_busy_retries": 0, "rescan_busy_exhausted": 0}},
     ]
     return recs
 
@@ -426,6 +428,69 @@ def helper_leak(rng: random.Random) -> list[dict[str, Any]]:
     return _late_load_census(healthy(rng), "resident")
 
 
+def settle_timeout(rng: random.Random) -> list[dict[str, Any]]:
+    """The daemon never finished its first catch-up: only R-settle is reported, nothing else is judged."""
+    recs = healthy(rng)
+    for r in recs:
+        if r.get("kind") == "settle":
+            r.update(settled=False, secs=900.0)
+    return recs
+
+
+CATCHUP_END = 450.0
+
+
+def _catchup_dir_ramp(recs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The data dir grows 5 MiB per sample until CATCHUP_END (the first catch-up), then holds."""
+    for r in recs:
+        if r.get("kind") == "dir":
+            r["data_bytes"] += int(5 * MIB * (min(r["t"], CATCHUP_END) / EVERY))
+    return recs
+
+
+def catchup_unsettled(rng: random.Random) -> list[dict[str, Any]]:
+    """The same catch-up growth with no settle record: R8 judges it."""
+    recs = _catchup_dir_ramp(healthy(rng))
+    return [r for r in recs if r.get("kind") != "settle"]
+
+
+def catchup_settled(rng: random.Random) -> list[dict[str, Any]]:
+    """The catch-up growth ends at the settle mark: R8 judges only the samples after it."""
+    recs = _catchup_dir_ramp(healthy(rng))
+    for r in recs:
+        if r.get("kind") == "settle":
+            r["t"] = CATCHUP_END
+    return recs
+
+
+def busy_retried(rng: random.Random) -> list[dict[str, Any]]:
+    """Rescans answered busy and succeeded on a retry: counted, not failed."""
+    recs = healthy(rng)
+    recs += [{"kind": "rescan_retry", "t": 50 + i, "cycle": i, "attempt": 1, "tool": "index_rescan"} for i in range(3)]
+    for r in recs:
+        if r.get("kind") == "end":
+            r["counters"] = {"rescan_busy_retries": 3, "rescan_busy_exhausted": 0}
+    return recs
+
+
+def busy_exhausted(rng: random.Random) -> list[dict[str, Any]]:
+    """A rescan still busy after its last retry fails R9e."""
+    recs = busy_retried(rng)
+    for r in recs:
+        if r.get("kind") == "end":
+            r["counters"] = {"rescan_busy_retries": 3, "rescan_busy_exhausted": 1}
+    return recs
+
+
+def stop_refused(rng: random.Random) -> list[dict[str, Any]]:
+    """`comms stop` answered daemon_busy and the daemon stayed: R7 fails and names the refusal."""
+    recs = healthy(rng)
+    for r in recs:
+        if r.get("step") == "comms_stop":
+            r.update(exited=False, daemon_busy=True, exit_code=1)
+    return recs
+
+
 def checked_nothing(_rng: random.Random) -> list[dict[str, Any]]:
     """Only a meta record: a run that sampled nothing must not pass."""
     return [{"kind": "meta", "t": 0, "duration": LOAD, "warmup": WARMUP, "idle": IDLE, "sample_every": EVERY}]
@@ -459,6 +524,12 @@ CASES: list[tuple[str, Callable[[random.Random], list[dict[str, Any]]], int, set
     ("leaked-child", leaked_child, 1, {"R7"}),
     ("oneshot-in-flight", oneshot_in_flight, 0, set()),
     ("helper-leak", helper_leak, 1, {"R5"}),
+    ("settle-timeout", settle_timeout, 1, {"R-settle"}),
+    ("catchup-unsettled", catchup_unsettled, 1, {"R8"}),
+    ("catchup-settled", catchup_settled, 0, set()),
+    ("busy-retried", busy_retried, 0, set()),
+    ("busy-exhausted", busy_exhausted, 1, {"R9e"}),
+    ("stop-refused", stop_refused, 1, {"R7"}),
     ("checked-nothing", checked_nothing, 1, {"R0", "R2", "R3", "R4", "R5", "R6", "R7", "R8", "R9"}),
 ]
 

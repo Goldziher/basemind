@@ -456,6 +456,23 @@ def analyze(records: list[dict[str, Any]], args: argparse.Namespace) -> Verdict:
         f"daemon pids seen before shutdown: {daemon_pids or 'none (in-process serve)'}",
     )
 
+    # ---- R-settle: the daemon's first catch-up finished before the baseline ----
+    settle = next((r for r in reversed(records) if r.get("kind") == "settle"), None)
+    cutoff = 0.0
+    if settle is not None:
+        cutoff = float(settle.get("t", 0.0))
+        if not settle.get("settled"):
+            v.add(
+                "R-settle first catch-up settled",
+                False,
+                f"the daemon was still catching up (index scan or embedding pass active, or CPU above the quiet "
+                f"threshold) after {settle.get('secs', '?')}s of {settle.get('timeout', '?')}s; the other rules were "
+                "not judged because their samples would measure the catch-up",
+            )
+            v.sections.append(series_table(by_pid, long_lived, daemon_pids))
+            return v
+        v.add("R-settle first catch-up settled", True, f"settled after {settle.get('secs', '?')}s; the baseline R4 compares starts after it, and R6 and R8 judge only samples after it")
+
     # ---- R2-R4: memory, descriptors, threads of every long-lived process ----
     marks = {r["name"]: r["t"] for r in records if r.get("kind") == "phase"}
     windows = str(meta.get("platform", "")).startswith("Windows")
@@ -532,7 +549,9 @@ def analyze(records: list[dict[str, Any]], args: argparse.Namespace) -> Verdict:
     # ---- R6: idle means idle ----
     idle_start = next((r["t"] for r in records if r.get("kind") == "phase" and r.get("name") == "idle_start"), None)
     idle = [
-        r for r in procs if r["phase"] == "idle" and idle_start is not None and r["t"] >= idle_start + args.idle_settle
+        r
+        for r in procs
+        if r["phase"] == "idle" and idle_start is not None and r["t"] >= max(idle_start + args.idle_settle, cutoff)
     ]
     idle_cpu = sum(r["cpu_delta_s"] or 0 for r in idle)
     idle_wake = [r["wakeups_delta"] for r in idle if r.get("wakeups_delta") is not None]
@@ -578,6 +597,8 @@ def analyze(records: list[dict[str, Any]], args: argparse.Namespace) -> Verdict:
             fd_ok = after is not None and after <= r["daemon_fds_before"] + args.fd_slack
             detail += f", daemon fds before/during/after {r['daemon_fds_before']}/{r.get('daemon_fds_during')}/{after} (slack {args.fd_slack})"
             ok = ok and fd_ok
+        if r.get("daemon_busy"):
+            detail += ", `comms stop` answered daemon_busy: the daemon refused to stop and was not forced"
         if "secs" in r:
             detail += f", {r['secs']}s"
         v.add(f"R7 shutdown: {r['step']}", ok, detail)
@@ -597,7 +618,7 @@ def analyze(records: list[dict[str, Any]], args: argparse.Namespace) -> Verdict:
         )
 
     # ---- R8: data dir bounded under the steady edit/rescan cycle ----
-    dirs = [r for r in records if r.get("kind") == "dir" and r["phase"] == "load"]
+    dirs = [r for r in records if r.get("kind") == "dir" and r["phase"] == "load" and r["t"] >= cutoff]
     growth_rule(
         v,
         "R8 data dir size (apparent, journals and telemetry excluded)",
@@ -663,6 +684,14 @@ def analyze(records: list[dict[str, Any]], args: argparse.Namespace) -> Verdict:
         "R9c edits visible after index_rescan",
         bool(edits) and not bad_edits,
         f"{len(edits) - len(bad_edits)}/{len(edits)} cycles saw the edit and lost the deleted file",
+    )
+    retries = [r for r in records if r.get("kind") == "rescan_retry"]
+    end = next((r for r in records if r.get("kind") == "end"), {})
+    exhausted = (end.get("counters") or {}).get("rescan_busy_exhausted", 0)
+    v.add(
+        "R9e index_rescan busy retries",
+        exhausted == 0,
+        f"{len(retries)} retries after a busy answer; {exhausted} rescan(s) still busy after the last retry",
     )
     cli = [r for r in records if r.get("kind") == "cli"]
     bad_cli = [r for r in cli if not r.get("ok")]
@@ -742,6 +771,11 @@ def render(v: Verdict, records: list[dict[str, Any]], source: Path) -> str:
         f"- binary: `{meta.get('binary', '?')}` ({meta.get('version', '?')})",
         f"- host: {meta.get('platform', '?')}, {meta.get('cpus', '?')} CPUs",
         f"- load {meta.get('duration', '?')}s (warm-up {meta.get('warmup', '?')}s), idle {meta.get('idle', '?')}s, sample every {meta.get('sample_every', '?')}s, run {end_t:.0f}s",
+        *(
+            [f"- daemon log: `{next((r['daemon_log'] for r in records if r.get('daemon_log')), '')}`"]
+            if any(r.get("daemon_log") for r in records)
+            else []
+        ),
         "",
         "## Rules",
         "",
