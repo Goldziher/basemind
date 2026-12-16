@@ -1,0 +1,13 @@
+/repo/Sources/Lib/Greeter.swift:
+3:8 | struct/Swift | Greeter | s:3Lib7GreeterV | <no-ir-name> | Def | rel: 0
+4:10 | instance-method/Swift | greet() | s:3Lib7GreeterV5greetSSyF | <no-ir-name> | Def,RelChild | rel: 1
+  RelChild | Greeter | s:3Lib7GreeterV
+/repo/Sources/App/main.swift:
+1:8 | module/Swift | Lib | s:Lib | <no-ir-name> | Ref | rel: 0
+3:9 | struct/Swift | Greeter | s:3Lib7GreeterV | <no-ir-name> | Ref | rel: 0
+4:7 | instance-method/Swift | greet() | s:3Lib7GreeterV5greetSSyF | <no-ir-name> | Ref,Call | rel: 0
+5:1 | function/Swift | print(_:separator:terminator:) | s:s5print_9separator10terminatoryypd_S2StF | <no-ir-name> | Ref,Call | rel: 0
+/repo/Sources/ObjC/Widget.h:
+2:12 | class/ObjC | Widget | c:objc(cs)Widget | _OBJC_CLASS_$_Widget | Decl | rel: 0
+/repo/Sources/ObjC/use.m:
+6:3 | class/ObjC | Widget | c:objc(cs)Widget | _OBJC_CLASS_$_Widget | Ref | rel: 0

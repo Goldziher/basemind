@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Golden fixtures for the hiedb and index-store adapters (#819, #820): `tests/fixtures/external_index/hiedb/project.sql` (a `HieDb.Create`-schema database of a two-module project) and `tests/fixtures/external_index/indexstore/dump.txt` (a `c-index-test core -print-record` dump of a Swift and Objective-C store) pin the edges the ingest yields. Both formats were already wired into the family table, `scan --external-indexes`, `doctor` and the coverage rows; neither is verified against a real `hiedb` or toolchain output.
+
 ### Changed
 
 - The resolve pass computes and stages 256 files or 4 MiB of source per chunk (was 1024 files or 16 MiB), so the facts it holds live at once stop tracking the chunk now that the `locals` queries bind every Rust, C, C++, Kotlin, Dart and Elixir file (#1064).
