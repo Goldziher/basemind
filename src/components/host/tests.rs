@@ -929,7 +929,10 @@ fn should_word_every_fallback_with_its_component_and_its_fix() {
     ];
     for (reason, fix) in cases {
         let notice = super::proxy::fallback_notice(COMPONENT, reason);
-        assert!(notice.contains(&format!("`{COMPONENT}`")), "names the component: {notice}");
+        assert!(
+            notice.contains(&format!("`{COMPONENT}`")),
+            "names the component: {notice}"
+        );
         assert!(notice.contains(fix), "names the fix `{fix}`: {notice}");
     }
 }

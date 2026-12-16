@@ -167,7 +167,7 @@ fn named_literals<'a>(
     }
     let matched: HashSet<&[u8]> = matched.into_iter().collect();
     let mut found = 0usize;
-    for path in cache.paths().filter(|path| holders.contains(path) && selected(path)) {
+    for path in cache.paths().filter(|path| holders.contains(*path) && selected(path)) {
         let Some(outline) = cache.get(path) else {
             continue;
         };

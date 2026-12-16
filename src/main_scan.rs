@@ -556,9 +556,14 @@ mod required_component_tests {
             ),
             ..Default::default()
         };
-        let message = required_component(&report).expect_err("a required component failed").to_string();
+        let message = required_component(&report)
+            .expect_err("a required component failed")
+            .to_string();
         assert!(message.contains("`resolver-python`"), "{message}");
-        assert!(message.contains("basemind component install resolver-python"), "{message}");
+        assert!(
+            message.contains("basemind component install resolver-python"),
+            "{message}"
+        );
         assert!(message.contains("on_missing = \"fallback\""), "{message}");
     }
 
