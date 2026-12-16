@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::*;
-use crate::intel::model::ExportEdge;
+use crate::intel::model::{ExportEdge, GiveUp};
 
 const fn edge(use_start: u32, def_start: u32) -> ResolvedEdge {
     ResolvedEdge {
@@ -21,7 +21,7 @@ fn export(name: &str) -> ExportEdge {
 
 /// The stack-graph answer of the fixtures: a plain name at 10 bound to 7 (ty says 0) and an
 /// attribute identifier at 20 bound to 5.
-fn stackgraph_facts(_: &[u8]) -> Result<FileResolvedRefs, DegradedReason> {
+fn stackgraph_facts(_: &[u8]) -> Result<FileResolvedRefs, GiveUp> {
     let mut facts = FileResolvedRefs::new("python");
     facts.intra = vec![edge(10, 7), edge(20, 5)];
     facts.exports = vec![export("from_stackgraph")];
@@ -29,11 +29,14 @@ fn stackgraph_facts(_: &[u8]) -> Result<FileResolvedRefs, DegradedReason> {
     Ok(facts)
 }
 
-fn stackgraph_gives_up(_: &[u8]) -> Result<FileResolvedRefs, DegradedReason> {
-    Err(DegradedReason::NodeCap)
+fn stackgraph_gives_up(_: &[u8]) -> Result<FileResolvedRefs, GiveUp> {
+    Err(GiveUp {
+        reason: DegradedReason::NodeCap,
+        cause: Some("step_cap"),
+    })
 }
 
-fn stackgraph_must_not_run(_: &[u8]) -> Result<FileResolvedRefs, DegradedReason> {
+fn stackgraph_must_not_run(_: &[u8]) -> Result<FileResolvedRefs, GiveUp> {
     panic!("the ty mode builds no stack graph")
 }
 
@@ -144,7 +147,31 @@ fn hybrid_keeps_ty_edges_and_the_stack_graph_reason_when_the_rules_fail() {
     assert_eq!(facts.intra, vec![edge(10, 0)]);
     assert_eq!(facts.engine, Some(ResolveEngine::Ty));
     assert_eq!(facts.degraded_reason, Some(DegradedReason::NodeCap));
+    assert_eq!(facts.degraded_cause.as_deref(), Some("step_cap"));
     assert_eq!(facts.exports, vec![export("from_imports")]);
+}
+
+#[test]
+fn stackgraph_mode_records_the_cause_the_rules_gave_up_with() {
+    let sides = Sides {
+        stackgraph: stackgraph_gives_up,
+        ..SIDES
+    };
+    let facts = resolve_with(PythonResolver::Stackgraph, None, b"", &sides);
+    assert_eq!(facts.engine, Some(ResolveEngine::Locals));
+    assert_eq!(facts.degraded_reason, Some(DegradedReason::NodeCap));
+    assert_eq!(facts.degraded_cause.as_deref(), Some("step_cap"));
+}
+
+#[test]
+fn a_ty_failure_carries_no_stack_graph_cause() {
+    let facts = resolve_with(
+        PythonResolver::Hybrid,
+        Some(&Fake(Err(DegradedReason::Timeout))),
+        b"",
+        &SIDES,
+    );
+    assert_eq!(facts.degraded_cause, None);
 }
 
 #[test]

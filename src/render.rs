@@ -867,9 +867,11 @@ mod tests {
             by_reason: [("node_cap".to_string(), 1), ("timeout".to_string(), 1)]
                 .into_iter()
                 .collect(),
+            by_cause: Default::default(),
             examples: vec![crate::intel::degraded::DegradedFile {
                 path: crate::path::RelPath::from("big.py"),
                 reason: "node_cap".to_string(),
+                cause: None,
             }],
             component: None,
         };
