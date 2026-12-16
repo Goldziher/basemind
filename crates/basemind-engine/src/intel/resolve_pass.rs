@@ -88,16 +88,19 @@ use crate::store::Store;
 /// lives in [`BudgetedWriter`].
 const INDEX_COMMIT_BATCH: usize = 256;
 
-/// Files whose [`FileResolvedRefs`] may be live at once. Sized well above any plausible thread
-/// count so the parallel compute phase still saturates the pool, and far below any repo's file
-/// count.
-const RESOLVE_CHUNK_FILES: usize = 1024;
+/// Files whose [`FileResolvedRefs`] may be live at once. Sized above any plausible thread count
+/// (the per-worker minimum below keeps the pool busy on top of it) and far below any repo's file
+/// count. Two chunks are live at once (the one staging and the one computing), and since the
+/// `locals` queries bind every Rust, C, C++, Kotlin, Dart and Elixir file, a chunk's edges, its
+/// staged rows and the workers' arenas all grow with it: 256 files keep the resolve peak flat
+/// across a corpus where 1024 made it track the chunk.
+const RESOLVE_CHUNK_FILES: usize = 256;
 
 /// Source bytes one chunk may cover, whatever the file count says. Resolved edges scale with the
 /// number of identifiers in a file, so source size is the pre-compute proxy for how much a chunk
 /// will materialise: a handful of machine-generated files can out-weigh a thousand hand-written
 /// ones, and a pure file count would wave them through.
-const RESOLVE_CHUNK_SOURCE_BYTES: u64 = 16 * 1024 * 1024;
+const RESOLVE_CHUNK_SOURCE_BYTES: u64 = 4 * 1024 * 1024;
 
 /// A chunk keeps at least this many files per pool worker however heavy they are, so every worker
 /// has several files left until the chunk's last one and the straggler tail the chunk barrier
@@ -836,6 +839,42 @@ mod tests {
         let (last, full) = chunk_sizes.split_last().expect("chunks");
         assert!(full.iter().all(|len| *len == minimum), "full chunks: {full:?}");
         assert!(*last <= minimum, "last chunk: {last}");
+    }
+
+    /// The chunk bounds are what keeps the pass's retained facts flat: a corpus of ordinary files
+    /// is cut into many small chunks, and no chunk takes more than the pinned files or source bytes.
+    #[test]
+    fn a_large_corpus_of_ordinary_files_is_cut_into_bounded_chunks() {
+        const FILES: usize = 4_000;
+        const ORDINARY_FILE_BYTES: u64 = 18 * 1024;
+        let corpus: Vec<FileSnapshot> = (0..FILES)
+            .map(|i| snapshot(&format!("src/module_{i:05}.rs"), ORDINARY_FILE_BYTES))
+            .collect();
+        let sizes = std::cell::RefCell::new(Vec::new());
+        drive_chunks(
+            &corpus,
+            resolve_chunk_cut(8),
+            |s| s.size_bytes,
+            |chunk| {
+                sizes.borrow_mut().push((chunk.len(), chunk.iter().map(|s| s.size_bytes).sum::<u64>()));
+                Vec::<()>::new()
+            },
+            |_| {},
+        );
+        let sizes = sizes.into_inner();
+
+        assert_eq!(sizes.iter().map(|(files, _)| files).sum::<usize>(), FILES);
+        assert!(
+            sizes.iter().all(|(files, _)| *files <= RESOLVE_CHUNK_FILES),
+            "a chunk exceeded the file bound: {sizes:?}"
+        );
+        assert!(
+            sizes
+                .iter()
+                .all(|(_, bytes)| *bytes <= RESOLVE_CHUNK_SOURCE_BYTES + ORDINARY_FILE_BYTES),
+            "a chunk exceeded the source-byte bound: {sizes:?}"
+        );
+        assert!(sizes.len() >= 16, "4000 ordinary files must take many chunks: {}", sizes.len());
     }
 
     /// A repo of ordinary files still rides the cheap count bound — the byte budget must not turn

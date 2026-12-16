@@ -310,9 +310,8 @@ pub(super) fn scan_streaming(
 pub(super) fn required_component(report: &basemind::scanner::ScanReport) -> Result<()> {
     match &report.component_failure {
         Some(reason) => Err(anyhow::anyhow!(
-            "a required component could not answer resolution: {reason}. Install it with \
-             `basemind component install <name>`, or set [components] on_missing = \"fallback\" to \
-             use the built-in engine"
+            "a required component could not answer resolution: {reason}. Apply that fix, or set \
+             [components] on_missing = \"fallback\" to use the built-in engine"
         )),
         None => Ok(()),
     }
@@ -541,5 +540,35 @@ pub(super) fn reclaim_after_scan(
     match basemind::store_gc::reclaim_displaced_blobs(&basemind::data_root::DataRoot::current()) {
         Ok(report) => render::render_cleanup(out, &report),
         Err(error) => tracing::warn!(%error, "post-scan blob cleanup failed; the daemon's next sweep will retry"),
+    }
+}
+
+#[cfg(test)]
+mod required_component_tests {
+    use super::required_component;
+
+    #[test]
+    fn a_required_component_failure_names_its_reason_and_the_opt_out() {
+        let report = basemind::scanner::ScanReport {
+            component_failure: Some(
+                "component `resolver-python` is not installed; run `basemind component install resolver-python`"
+                    .to_owned(),
+            ),
+            ..Default::default()
+        };
+        let message = required_component(&report)
+            .expect_err("a required component failed")
+            .to_string();
+        assert!(message.contains("`resolver-python`"), "{message}");
+        assert!(
+            message.contains("basemind component install resolver-python"),
+            "{message}"
+        );
+        assert!(message.contains("on_missing = \"fallback\""), "{message}");
+    }
+
+    #[test]
+    fn a_scan_without_a_component_failure_passes() {
+        assert!(required_component(&basemind::scanner::ScanReport::default()).is_ok());
     }
 }

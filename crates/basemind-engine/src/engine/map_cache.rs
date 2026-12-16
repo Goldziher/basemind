@@ -6,6 +6,7 @@ use std::sync::Arc;
 use crate::config::list_only::ListedEntry;
 use crate::engine::l1_cache;
 use crate::engine::l1_shared::Outlines;
+use crate::engine::name_index::{self, NameIndex};
 use crate::engine::paged_map::PagedSet;
 use crate::engine::term_index_disk;
 use crate::extract::FileMapL1;
@@ -27,6 +28,11 @@ pub struct MapCache {
     /// read on first use instead of projecting every outline, written after a build from the
     /// outlines. `None` for a map with no store behind it.
     terms_sidecar: Option<std::path::PathBuf>,
+    /// The distinct symbol names of this map's files ([`crate::engine::name_index`]), set once
+    /// [`names`](Self::names) has read it from `term_names.bin` or derived it from the term index.
+    /// Never patched: a snapshot derived by [`with_delta`](Self::with_delta) starts without one, so a
+    /// name list is only ever the list of the file view it was built for.
+    names: std::sync::OnceLock<Arc<NameIndex>>,
     /// Every indexed HTTP route, bucketed for `code_refs` route linking, built on first use from the
     /// term index. Never patched: a snapshot derived by [`with_delta`](Self::with_delta) builds its
     /// own, so each page and lookup reads the routes of the map it was answered from.
@@ -45,6 +51,9 @@ pub struct MapCache {
 
 /// File name of the persisted term index inside a view directory.
 const TERM_INDEX_FILE: &str = "term_index.bin";
+
+/// File name of the persisted distinct-name list inside a view directory.
+const NAME_INDEX_FILE: &str = "term_names.bin";
 
 /// Where `store` persists its term index.
 fn terms_sidecar_of(store: &Store) -> std::path::PathBuf {
@@ -83,6 +92,7 @@ impl MapCache {
             l1,
             terms: Default::default(),
             terms_sidecar: Some(terms_sidecar_of(store)),
+            names: Default::default(),
             routes: Default::default(),
             doc_paths: doc_paths_of(store),
             listed: listed_of(store),
@@ -101,6 +111,7 @@ impl MapCache {
             l1: Arc::new(l1_cache::L1Cache::placeholder()),
             terms: Default::default(),
             terms_sidecar: None,
+            names: Default::default(),
             routes: Default::default(),
             doc_paths: Default::default(),
             listed: Default::default(),
@@ -133,6 +144,7 @@ impl MapCache {
             l1,
             terms: Default::default(),
             terms_sidecar: None,
+            names: Default::default(),
             routes: Default::default(),
             doc_paths: Default::default(),
             listed: Default::default(),
@@ -213,6 +225,7 @@ impl MapCache {
             if let Some(path) = &self.terms_sidecar
                 && let Some(loaded) = term_index_disk::load(path, &self.files, &interning)
             {
+                self.persist_names(&loaded);
                 return Arc::new(loaded);
             }
             let built = Arc::new(crate::engine::term_index::TermIndex::build_interned(
@@ -229,9 +242,12 @@ impl MapCache {
     /// A no-op while the index is unbuilt, so a rescan never pays for projecting outlines nobody
     /// searched.
     pub(crate) fn persist_terms(&self) {
-        if let (Some(path), Some(terms)) = (&self.terms_sidecar, self.terms.get())
-            && !term_index_disk::is_current(path, &self.files)
-        {
+        let (Some(path), Some(terms)) = (&self.terms_sidecar, self.terms.get()) else {
+            return;
+        };
+        if term_index_disk::is_current(path, &self.files) {
+            self.persist_names(terms);
+        } else {
             self.persist_terms_of(terms);
         }
     }
@@ -241,6 +257,59 @@ impl MapCache {
         if let Err(error) = term_index_disk::write(path, &self.files, terms) {
             tracing::debug!(path = %path.display(), %error, "term index sidecar not written");
         }
+        self.persist_names(terms);
+    }
+
+    /// Where the distinct-name list is persisted: beside the term index.
+    fn names_sidecar(&self) -> Option<std::path::PathBuf> {
+        self.terms_sidecar
+            .as_deref()
+            .map(|path| path.with_file_name(NAME_INDEX_FILE))
+    }
+
+    /// The name list of `terms`, derived once for this map, or `None` when `terms` does not cover
+    /// every file of the view (a list of fewer names would answer a search with fewer hits).
+    fn derived_names(&self, terms: &crate::engine::term_index::TermIndex) -> Option<&Arc<NameIndex>> {
+        (terms.len() == self.files.len()).then(|| self.names.get_or_init(|| Arc::new(NameIndex::from_terms(terms))))
+    }
+
+    /// Persist the name list of `terms` unless the sidecar already is this view's.
+    fn persist_names(&self, terms: &crate::engine::term_index::TermIndex) {
+        let Some(path) = self.names_sidecar() else { return };
+        if name_index::is_current(&path, &self.files) {
+            return;
+        }
+        if let Some(names) = self.derived_names(terms) {
+            self.write_names(&path, names);
+        }
+    }
+
+    fn write_names(&self, path: &std::path::Path, names: &NameIndex) {
+        if let Err(error) = name_index::write(path, &self.files, names) {
+            tracing::debug!(path = %path.display(), %error, "name index sidecar not written");
+        }
+    }
+
+    /// The distinct symbol names of this map's files: read from their sidecar when it is exactly
+    /// this view's, else derived from the term index when that is resident. `None` when neither is
+    /// available, so a caller that needs the names without the term index falls back to the term
+    /// sweep (which builds, and persists, both).
+    pub(crate) fn names(&self) -> Option<Arc<NameIndex>> {
+        if let Some(names) = self.names.get() {
+            return Some(Arc::clone(names));
+        }
+        if let Some(loaded) = self
+            .names_sidecar()
+            .and_then(|path| name_index::load(&path, &self.files))
+        {
+            return Some(Arc::clone(self.names.get_or_init(|| Arc::new(loaded))));
+        }
+        let terms = self.terms.get()?;
+        let names = Arc::clone(self.derived_names(terms)?);
+        if let Some(path) = self.names_sidecar() {
+            self.write_names(&path, &names);
+        }
+        Some(names)
     }
 
     /// This map with its term index persisted at `path`.
@@ -349,6 +418,7 @@ impl MapCache {
             l1: Arc::clone(&self.l1),
             terms: Default::default(),
             terms_sidecar: Some(terms_sidecar_of(store)),
+            names: Default::default(),
             routes: Default::default(),
             doc_paths: doc_paths.unwrap_or_else(|| self.doc_paths_patched(store, updated, removed)),
             listed: self.listed_refreshed(store),

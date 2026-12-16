@@ -29,6 +29,9 @@ pub struct DegradedFile {
     pub path: RelPath,
     /// `timeout`, `node_cap`, `non_utf8`, `error` or `unsupported`.
     pub reason: String,
+    /// The specific cause behind `reason` when the engine reported one (`step_cap`, `syntax_error`, ...).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<String>,
 }
 
 /// Files whose precise resolution engine gave up, per reason, with the first few paths.
@@ -41,6 +44,10 @@ pub struct DegradedResolution {
     /// How many of them gave up for each reason (`node_cap`, `timeout`, …).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub by_reason: BTreeMap<String, usize>,
+    /// How many of them gave up for each specific cause the engine reported (`step_cap`,
+    /// `syntax_error`, `other`, …); a file whose engine named none is not counted here.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub by_cause: BTreeMap<String, usize>,
     /// The first [`EXAMPLE_FILES`] in path order, so a reader knows where to look.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub examples: Vec<DegradedFile>,
@@ -72,6 +79,7 @@ impl DegradedResolution {
         let reasons = self
             .by_reason
             .iter()
+            .chain(&self.by_cause)
             .map(|(reason, count)| format!("{reason} {count}"))
             .collect::<Vec<_>>()
             .join(", ");
@@ -84,7 +92,10 @@ impl DegradedResolution {
         let examples = self
             .examples
             .iter()
-            .map(|file| format!("{} ({})", file.path, file.reason))
+            .map(|file| match &file.cause {
+                Some(cause) => format!("{} ({}: {cause})", file.path, file.reason),
+                None => format!("{} ({})", file.path, file.reason),
+            })
             .collect::<Vec<_>>()
             .join(", ");
         Some(format!(
@@ -103,7 +114,7 @@ impl DegradedResolution {
         }
     }
 
-    /// Summarise `files` (path and reason) into the bounded answer: the exact count, the count per
+    /// Summarise `files` (path and reason, `reason:cause` when the engine named a cause) into the bounded answer: the exact count, the count per
     /// reason, and the first [`EXAMPLE_FILES`] paths in path order, so the answer is deterministic
     /// whatever order the scan visited the files in. `None` when no file degraded.
     pub(crate) fn from_files(files: Vec<(RelPath, String)>) -> Option<Self> {
@@ -114,20 +125,50 @@ impl DegradedResolution {
         files.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
         let count = files.len();
         let mut by_reason: BTreeMap<String, usize> = BTreeMap::new();
-        for (_, reason) in &files {
-            *by_reason.entry(reason.clone()).or_default() += 1;
+        let mut by_cause: BTreeMap<String, usize> = BTreeMap::new();
+        for (_, recorded) in &files {
+            let (reason, cause) = split_recorded(recorded);
+            *by_reason.entry(reason.to_owned()).or_default() += 1;
+            if let Some(cause) = cause {
+                *by_cause.entry(cause.to_owned()).or_default() += 1;
+            }
         }
         let examples = files
             .into_iter()
             .take(EXAMPLE_FILES)
-            .map(|(path, reason)| DegradedFile { path, reason })
+            .map(|(path, recorded)| {
+                let (reason, cause) = split_recorded(&recorded);
+                DegradedFile {
+                    path,
+                    reason: reason.to_owned(),
+                    cause: cause.map(str::to_owned),
+                }
+            })
             .collect();
         Some(Self {
             files: count,
             by_reason,
+            by_cause,
             examples,
             component: None,
         })
+    }
+}
+
+/// The recorded form of a file's degradation: the reason, then `:` and the cause when there is one.
+fn recorded(facts: &crate::intel::model::FileResolvedRefs) -> Option<String> {
+    let reason = facts.degraded_reason?.as_str();
+    Some(match &facts.degraded_cause {
+        Some(cause) => format!("{reason}:{cause}"),
+        None => reason.to_owned(),
+    })
+}
+
+/// Split a [`recorded`] value into the reason and the optional cause.
+fn split_recorded(recorded: &str) -> (&str, Option<&str>) {
+    match recorded.split_once(':') {
+        Some((reason, cause)) => (reason, Some(cause)),
+        None => (recorded, None),
     }
 }
 
@@ -196,10 +237,10 @@ pub fn sweep(store: &Store) -> Option<DegradedResolution> {
         let Ok(Some(facts)) = store.read_resolved_by_hex(&entry.hash_hex) else {
             continue;
         };
-        let Some(reason) = facts.degraded_reason else {
+        let Some(recorded) = recorded(&facts) else {
             continue;
         };
-        degraded.insert(path.clone(), reason.as_str().to_string());
+        degraded.insert(path.clone(), recorded);
     }
     write_files(store, &degraded);
     DegradedResolution::from_files(degraded.into_iter().collect())
@@ -229,8 +270,8 @@ pub fn sweep_paths(store: &Store, paths: &[String]) -> Option<DegradedResolution
         let Ok(Some(facts)) = store.read_resolved_by_hex(&entry.hash_hex) else {
             continue;
         };
-        if let Some(reason) = facts.degraded_reason {
-            files.insert(rel, reason.as_str().to_string());
+        if let Some(recorded) = recorded(&facts) {
+            files.insert(rel, recorded);
         }
     }
     // A file the index no longer holds cannot be degraded: drop an entry a full scan that never

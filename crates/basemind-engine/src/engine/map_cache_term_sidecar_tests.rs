@@ -2,8 +2,10 @@
 //! an exact projection of the current file view may be read.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use super::MapCache;
+use crate::engine::name_index;
 use crate::engine::term_index::{FileTerms, TermIndex};
 use crate::engine::term_index_disk;
 use crate::extract::{FileMapL1, Import, Symbol, SymbolKind};
@@ -347,12 +349,8 @@ fn a_sidecar_that_cannot_be_written_does_not_fail_the_build() {
     assert_eq!(dump(cache.terms()), dump(MapCache::from_synthetic(corpus()).terms()));
 }
 
-/// A second process over an unchanged index answers from the sidecar: no outline is decoded.
-#[test]
-fn a_reopened_store_builds_its_term_index_without_decoding_an_outline() {
+fn scanned_store(root: &Path) -> Store {
     crate::store::init_isolated_cache();
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
     for n in 0..4 {
         std::fs::write(
             root.join(format!("f{n}.rs")),
@@ -370,6 +368,14 @@ fn a_reopened_store_builds_its_term_index_without_decoding_an_outline() {
         crate::retrieval_wiring::backend(),
     )
     .expect("scan");
+    store
+}
+
+/// A second process over an unchanged index answers from the sidecar: no outline is decoded.
+#[test]
+fn a_reopened_store_builds_its_term_index_without_decoding_an_outline() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = scanned_store(dir.path());
 
     let first = MapCache::build(&store, 0);
     let built = dump(first.terms());
@@ -379,4 +385,83 @@ fn a_reopened_store_builds_its_term_index_without_decoding_an_outline() {
     let second = MapCache::build(&store, 0);
     assert_eq!(dump(second.terms()), built);
     assert_eq!(second.l1_cache().misses(), 0, "the second reads the sidecar instead");
+}
+
+fn names_sidecar(sidecar: &Path) -> PathBuf {
+    sidecar.with_file_name(super::NAME_INDEX_FILE)
+}
+
+#[test]
+fn building_the_term_index_persists_the_distinct_names_beside_it() {
+    let (_dir, sidecar, cache) = written();
+    let names = names_sidecar(&sidecar);
+    assert!(names.exists());
+    assert!(name_index::is_current(&names, &cache.files));
+    let derived = cache.names().expect("derived from the resident term index");
+    assert_eq!(name_index::load(&names, &cache.files).as_ref(), Some(&*derived));
+    let mut expected: Vec<String> = corpus()
+        .iter()
+        .flat_map(|(_, map)| map.symbols.iter().map(|symbol| symbol.name.clone()))
+        .collect();
+    expected.sort();
+    expected.dedup();
+    assert_eq!(derived.len(), expected.len());
+}
+
+#[test]
+fn a_reopened_store_reads_the_names_without_building_the_term_index() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = scanned_store(dir.path());
+    let first = MapCache::build(&store, 0);
+    first.terms();
+    let expected = first.names().expect("names of the first build");
+
+    let second = MapCache::build(&store, 0);
+    assert_eq!(second.names(), Some(expected));
+    assert!(second.terms.get().is_none(), "the term index stays unbuilt");
+    assert_eq!(second.l1_cache().misses(), 0, "no outline is decoded");
+}
+
+#[test]
+fn names_of_another_file_view_are_never_read_and_are_derived_again() {
+    let (_dir, sidecar, _cache) = written();
+    let mut changed = corpus();
+    changed[3].1.extract_epoch += 1;
+    changed[3].1.symbols.clear();
+    let next = cache_at(changed, &sidecar);
+    assert!(
+        next.names().is_none(),
+        "no resident term index and a stale list: the sweep answers"
+    );
+    next.terms();
+    let names = next.names().expect("derived from the term index");
+    assert!(name_index::is_current(&names_sidecar(&sidecar), &next.files));
+    assert_eq!(
+        Some(names),
+        name_index::load(&names_sidecar(&sidecar), &next.files).map(Arc::new)
+    );
+}
+
+#[test]
+fn a_damaged_names_file_is_replaced_from_the_term_index() {
+    let (_dir, sidecar, cache) = written();
+    let expected = cache.names().expect("names");
+    let path = names_sidecar(&sidecar);
+    let mut bytes = std::fs::read(&path).unwrap();
+    let at = bytes.len() / 2;
+    bytes[at] ^= 0x55;
+    std::fs::write(&path, bytes).unwrap();
+
+    let reopened = cache_at(corpus(), &sidecar);
+    assert!(reopened.names().is_none(), "damage is refused");
+    reopened.terms();
+    assert_eq!(reopened.names(), Some(expected));
+    assert!(name_index::load(&path, &reopened.files).is_some(), "and rewritten");
+}
+
+#[test]
+fn a_term_index_missing_a_file_derives_no_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = cache_at(corpus(), &dir.path().join("term_index.bin"));
+    assert!(cache.derived_names(&TermIndex::default()).is_none());
 }

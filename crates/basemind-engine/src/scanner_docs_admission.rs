@@ -71,17 +71,41 @@ const BINARY_MIME: &[&str] = &[
     "font/",
 ];
 
-/// The MIME type a build without the document stack reports for an extension: the text formats whose
-/// bytes are their own extraction, which are the formats a documents component answers today
-/// (Markdown, plain text and notebooks). The values are the ones the xberg detector reports for the
-/// same extensions — `doc_component_parity_tests.rs` compares them against it — so the ungated lane
-/// and the xberg lane store the same `mime_type` for the same file. A format this table does not name
-/// has no type in this build, and therefore no extraction: nothing here can parse it.
+/// The MIME type a build without the document stack reports for an extension: the formats a
+/// `documents` component answers (`basemind_component_documents::covers`) that a file name alone
+/// identifies. A build that links no detector has only this table, so a format missing from it is
+/// never offered to the helper and its content is never indexed: PDF, email, HTML and the Office
+/// and OpenDocument families were missing once, which left `docs_search` with no hit for them.
+/// The values are the ones the xberg detector reports for the same extensions — the table is
+/// compared against it in this module's tests — so the ungated lane and the xberg lane
+/// store the same `mime_type` for the same file. A format this table does not name has no type in
+/// this build, and therefore no extraction.
 const UNSTACKED_MIME: &[(&str, &str)] = &[
     ("md", "text/markdown"),
     ("markdown", "text/markdown"),
     ("txt", "text/plain"),
     ("ipynb", "application/x-ipynb+json"),
+    ("pdf", "application/pdf"),
+    ("eml", "message/rfc822"),
+    ("html", "text/html"),
+    ("htm", "text/html"),
+    ("csv", "text/csv"),
+    (
+        "docx",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ),
+    (
+        "xlsx",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ),
+    (
+        "pptx",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ),
+    ("odt", "application/vnd.oasis.opendocument.text"),
+    ("ods", "application/vnd.oasis.opendocument.spreadsheet"),
+    ("odp", "application/vnd.oasis.opendocument.presentation"),
+    ("rtf", "application/rtf"),
 ];
 
 /// The type [`UNSTACKED_MIME`] names for `path`'s extension.
@@ -254,8 +278,47 @@ mod tests {
             document_mime(Path::new("analysis.ipynb")).as_deref(),
             Some("application/x-ipynb+json")
         );
-        assert_eq!(document_mime(Path::new("scan.pdf")), None);
         assert_eq!(document_mime(Path::new("README")), None);
+        assert_eq!(document_mime(Path::new("archive.zip")), None);
+    }
+
+    /// A file the helper can read must be offered to it: before the table named PDF and email, a
+    /// build with a `documents` component skipped both and `docs_search` never found their text.
+    #[test]
+    fn the_unstacked_detector_names_the_binary_and_markup_formats_a_component_covers() {
+        for (name, mime) in [
+            ("bridge-report.pdf", "application/pdf"),
+            ("archive-notice.eml", "message/rfc822"),
+            ("observatory.html", "text/html"),
+            ("OBSERVATORY.HTM", "text/html"),
+            ("table.csv", "text/csv"),
+            (
+                "club-handbook.docx",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            ),
+            ("minutes.odt", "application/vnd.oasis.opendocument.text"),
+        ] {
+            assert_eq!(document_mime(Path::new(name)).as_deref(), Some(mime), "{name}");
+            assert_eq!(
+                should_extract_document_unstacked(Path::new(name), &DocumentsConfig::default(), None, true).as_deref(),
+                Some(mime),
+                "{name} is admitted to the component lane"
+            );
+        }
+    }
+
+    /// Every type the table reports is the one the xberg detector reports.
+    #[cfg(all(feature = "documents", feature = "intelligence"))]
+    #[test]
+    fn every_unstacked_type_is_the_one_the_xberg_detector_reports() {
+        for (extension, mime) in UNSTACKED_MIME {
+            let name = format!("sample.{extension}");
+            assert_eq!(
+                crate::scanner_docs::detect_document_mime(Path::new(&name)).as_deref(),
+                Some(*mime),
+                "{name}: the table and the xberg detector disagree"
+            );
+        }
     }
 
     #[test]

@@ -1,7 +1,8 @@
 //! Why a stack-graph build failed, finer than [`DegradedReason`]: `NodeCap` alone cannot tell a
 //! file that is simply too large from one that spent its step, phase or path budget, and `Error`
 //! hides the files that do not parse. The robustness sweep (`tests/tsg_sweep.rs`) counts failures
-//! per cause with [`CauseCounts`]. Nothing here is persisted, so the cache layout is unchanged.
+//! per cause with [`CauseCounts`]; the resolve pass records the cause on the degraded file
+//! (`FileResolvedRefs::degraded_cause`), and the degraded-resolution summary counts it.
 
 use std::collections::BTreeMap;
 

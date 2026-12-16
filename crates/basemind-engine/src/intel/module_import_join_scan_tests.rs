@@ -365,6 +365,44 @@ fn a_swift_use_binds_through_its_item_import_and_follows_an_edit_of_the_file_tha
     );
 }
 
+const SWIFT_APP_WHOLE: &str = "import Core\n\nfinal class Holder {\n    let w = Widget()\n}\n";
+
+#[test]
+fn a_swift_use_binds_through_a_module_wide_import_and_follows_an_edit_of_the_module() {
+    let (dir, mut store) = scanned(&[
+        ("Package.swift", SWIFT_PACKAGE),
+        ("Sources/Core/Widget.swift", SWIFT_WIDGET),
+        ("Sources/App/Holder.swift", SWIFT_APP_WHOLE),
+    ]);
+    let used = offset(SWIFT_APP_WHOLE, "let w", "Widget");
+    assert_eq!(
+        definition(&store, "Sources/App/Holder.swift", used),
+        Some((
+            "Sources/Core/Widget.swift".to_string(),
+            offset(SWIFT_WIDGET, "struct Widget", "Widget")
+        ))
+    );
+
+    write(dir.path(), "Sources/Core/Widget.swift", SWIFT_WIDGET_MOVED);
+    scan_repo(dir.path(), &mut store);
+    assert_eq!(
+        definition(&store, "Sources/App/Holder.swift", used),
+        Some((
+            "Sources/Core/Widget.swift".to_string(),
+            offset(SWIFT_WIDGET_MOVED, "struct Widget", "Widget")
+        )),
+        "the type moved, and the unchanged importer is re-stitched"
+    );
+
+    write(dir.path(), "Sources/Core/Extra.swift", SWIFT_WIDGET);
+    scan_repo(dir.path(), &mut store);
+    assert_eq!(
+        definition(&store, "Sources/App/Holder.swift", used),
+        None,
+        "a second declaration of the name in the module leaves the use unbound"
+    );
+}
+
 const RUN_MOVED: &str = "package svc\n\n\n\nfunc Run() {}\n";
 const RUN_RENAMED: &str = "package svc\n\nfunc Walk() {}\n";
 

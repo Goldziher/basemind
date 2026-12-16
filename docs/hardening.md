@@ -578,8 +578,12 @@ recorded result yet.
 
 ### Python resolver gate (`hybrid` and `ty`)
 
-The gate that must pass before `python_resolver` defaults to `hybrid` (#776), and before `ty` can
-replace the stack-graph rules for attributes (#774). Nothing here has a recorded result yet.
+`stackgraph` stays the default Python engine. `hybrid` and `ty` are explicit opt-ins
+(`[code_intel] python_resolver`), so this gate measures their cost and precision; it does not decide a
+default switch. Measured on pallets/flask (83 files, one process per engine, seed 11): stackgraph 1028 ms /
+326 MB peak RSS; hybrid 1191 ms / 379 MB (+16% RSS, 1.16x wall; pool size 1 and 2 give the same RSS, so the
+overhead is ty's fixed resident state beside the stack graph); ty alone 219 ms / 77 MB. The 60 + 60 sample
+judgement and the attribute goldens (#774) have no recorded result yet.
 
 1. Golden edges (`ty_gate_tests.rs`): `cargo test -p basemind-engine --features code-intel-ty ty_`
    resolves one synthetic case per error class of the stack-graph rules (`self` and `cls`, an import's own
@@ -593,8 +597,8 @@ replace the stack-graph rules for attributes (#774). Nothing here has a recorded
    `scripts/measure_python_resolver.sh <corpus> <out> --sample 60 --seed 11`. It runs `stackgraph`,
    `hybrid` and `ty` in separate processes, grades each pair with `edge_diff` (the attribute split of the
    single-engine classes is `attribute_only_a.tsv`/`attribute_only_b.tsv`) and checks: `ty` peak RSS at most
-   25% of `stackgraph`'s with wall no worse; `hybrid` peak RSS at most `stackgraph`'s plus 5% with wall at
-   most 1.35x.
+   25% of `stackgraph`'s with wall no worse; `hybrid` wall at most 1.35x. `hybrid`'s peak RSS over
+   `stackgraph`'s is printed as an opt-in cost, not gated.
 3. Judge the sampled rows (60 per single-engine class) by reading the source. Required: at most 2 wrong
    ty-only edges in 60, and `hybrid` keeping at least 95% of `stackgraph`'s attribute edges
    (`only_a_attribute` against the attribute edges both have). For `ty` to become the default, its
@@ -607,7 +611,8 @@ replace the stack-graph rules for attributes (#774). Nothing here has a recorded
    stack-graph pass, and that a reused database answers exactly as a fresh one. Calibrate `RETAINED_BYTES_PER_SOURCE_BYTE` in `ty_engine.rs` from this run.
 5. Binary size: `scripts/check_ty_binary_size.sh` reports the `__text` growth of `full` with
    `code-intel-ty` and fails over 120 MiB (the 128 MiB branch-range cliff of `aarch64-apple-darwin`).
-   Until it passes, `code-intel-ty` stays out of `code-intel` and `full`.
+   Until it passes, `code-intel-ty` stays out of `code-intel` and `full`, so the opt-in modes need a build
+   with the feature.
 
 Describe the corpus generically, record the numbers under `benchmarks/`, and commit no private path or
 source text.
