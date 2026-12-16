@@ -518,24 +518,45 @@ the rows per grade, before any filter.
 ### Rust deep mode (rust-analyzer)
 
 By default Rust `use` paths resolve by module-tree arithmetic over `Cargo.toml` layouts, which does
-not follow `pub use` re-exports. `[code_intel.rust_analyzer]` opts into rust-analyzer's name
-resolution through the `resolver-rust` component, which loads the Cargo workspace into a helper
-process and asks where the last segment of a `use` path is defined.
+not follow `pub use` re-exports. `[code_intel] rust_resolver = "rust-analyzer"` opts into
+rust-analyzer's name resolution through the `resolver-rust` component, which loads the Cargo
+workspace into a helper process and asks where the last segment of a `use` path is defined. The
+default is `rust_resolver = "tree-sitter"`: nothing is loaded and no component runs. Take the
+component with `basemind component install resolver-rust` (or `--all-for-repo`, which installs it
+once the repository chose `rust-analyzer`).
+
+The helper is resident: it keeps the analysis host between calls instead of reloading the workspace,
+and one helper serves one repository. rust-analyzer links into the helper only, never into the core:
+its salsa cannot share a lockfile with ty's.
+
+`[code_intel.rust_analyzer]` bounds the deep mode:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `enabled` | `false` | Turn the deep mode on. |
 | `max_files` | `20000` | More indexed Rust files than this keep the built-in resolution. |
 | `load_timeout_secs` | `300` | The workspace load may take this long. |
 | `batch_timeout_secs` | `60` | Lookups still waiting when a batch passes this use the built-in resolution. |
 | `build_scripts` | `false` | Run `cargo check` for build scripts. Executes repository code. |
 | `proc_macros` | `false` | Expand procedural macros. Executes repository code. |
 
-The helper's memory ceiling is `[components.limits] memory_mb`. A lookup rust-analyzer does not
-answer is never an error: a failed or timed-out load, a path written inside a braced group
-(`use a::{b, c};`), a target outside the indexed files (a dependency, the standard library) and a
-`resolver-rust` built without the `code-intel-rust-analyzer` feature all fall back to the built-in
-resolution.
+The helper's memory ceiling is `[components.limits] memory_mb`. The helper reads its own resident set
+while it loads and between batches: a load or a loaded host past the ceiling is dropped, the batch
+fails with a `memory:` message that names the key to raise, the helper exits, and the built-in
+resolution answers until the next scan respawns it. The supervisor's watchdog also kills a helper
+found over the ceiling before its next call.
+
+A lookup rust-analyzer does not answer is never an error: a failed or timed-out load, a path written
+inside a braced group (`use a::{b, c};`), a target outside the indexed files (a dependency, the
+standard library) and a `resolver-rust` built without the `code-intel-rust-analyzer` feature all fall
+back to the built-in resolution. External crates, glob imports and paths into the importer's own
+scope are not asked about. When the component names a file for a path, that file is the edge, so a
+`pub use` facade resolves to the file that defines the item. The change applies to files stitched
+after it; the component also answers per-file batches with same-file definition edges, which no scan
+consumes yet.
+
+`scripts/hardening/measure_ra_deep.sh <repo>` reports the helper's peak resident set during the
+initial indexing separately from the resident set it keeps after the first query, the figures the
+1 GB bar of #842 is about.
 <!-- /manual:resolution -->
 
 ## Paging and budgets

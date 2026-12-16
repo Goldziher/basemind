@@ -14,6 +14,7 @@ ceiling. A crash fails that one batch; the scan carries on with the built-in eng
 | Component | Covers | Engine |
 |---|---|---|
 | `resolver-python` | Import specifiers of Python sources, for the cross-file stitch | ty's module resolver |
+| `resolver-rust` | Rust `use` paths, for the cross-file stitch, when `[code_intel] rust_resolver = "rust-analyzer"`; opt in, resident, off by default | rust-analyzer (`ra_ap_*`) |
 | `documents` | Markdown, plain text, Jupyter notebooks, Office and OpenDocument files, spreadsheets, email, HTML, XML, MDX, PDF text layers and, with the `ocr` tier, images, HEIC/HEIF photos and scanned PDF pages | xberg (the native Rust PDF engine, not pdfium) + Tesseract + `heifer` |
 | `semantic` | Embedding a batch of texts with the presets `[documents] embedding_preset` selects, cross-encoder reranking, named-entity recognition and o200k token counting | xberg |
 
@@ -110,7 +111,9 @@ idle_exit_secs = 300      # a helper unused this long is stopped
 ```
 
 `[components.limits]` sets memory_mb (the resident-set ceiling of one helper) and deadline_secs (the
-deadline of one call). Leaving either unset keeps the supervisor's default.
+deadline of one call). Leaving either unset keeps the supervisor's default. `resolver-rust` also
+reads `memory_mb` itself, so a workspace load that passes it is abandoned mid-call instead of after
+it (see `Rust deep mode` in the resolution manual).
 
 A component is attempted when a scan actually needs it, so a repository with no Python never
 downloads the Python resolver. `disable` wins over `enable`; naming one component in both is a
@@ -137,7 +140,7 @@ A scan the daemon serves never waits on a download. Under `install = "auto"` wit
 `on_missing = "fallback"` the daemon answers that scan from the built-in engine, records the
 fallback, installs the component in the background (on its own slot, so it never holds the slot a
 scan queues for) and then re-resolves only the indexed files of the languages that component serves
-(`resolver-python`: the Python files), so the next query sees the precise engine without a full
+(`resolver-python`: the Python files; `resolver-rust`: the Rust files), so the next query sees the precise engine without a full
 rescan. `on_missing = "fail"` is not deferred this way: the workspace keeps installing inline and
 fails, as a CLI scan does. The plain CLI keeps installing inline.
 

@@ -73,6 +73,14 @@ pub trait ModuleResolver: Send + Sync {
     /// to, when the host already knows it.
     fn resolve_submodule(&self, importer: &str, package: Option<&RelPath>, import: &ImportEdge) -> ModuleAnswer;
 
+    /// The engine this resolver routes `language` (a TSLP pack name) lookups to, when it holds one
+    /// per language. A host that backs several components with one resolver (the Python module
+    /// resolver and the Rust one) answers here, so each language's stitch asks only its own engine;
+    /// the resolver's own [`Self::resolve`] is the Python path. The default routes nothing.
+    fn for_language(&self, _language: &str) -> Option<std::sync::Arc<dyn ModuleResolver>> {
+        None
+    }
+
     /// Whether this engine answers over a corpus that must be sent before a resolution pass. The
     /// default is `false`: an in-process engine reads the index directly.
     fn wants_corpus(&self) -> bool {

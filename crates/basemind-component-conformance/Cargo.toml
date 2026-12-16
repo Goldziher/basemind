@@ -20,6 +20,10 @@ path = "src/bin/conformance.rs"
 name = "basemind-component-fault"
 path = "src/bin/fault.rs"
 
+[[bin]]
+name = "measure-resolver-rust"
+path = "src/bin/measure_resolver_rust.rs"
+
 [dependencies]
 alef-component-abi = { workspace = true }
 alef-component-runtime = { workspace = true }

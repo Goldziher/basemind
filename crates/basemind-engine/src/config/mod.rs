@@ -46,7 +46,7 @@ pub use secrets::{ApiKey, SecretString};
 pub use source::{ConfigSource, ProvenanceMap};
 pub use v1::{
     CodeIntelConfig, ConfigV1, DeprecatedSection, GraphqlConfig, LanguageConfig, LuaResolver, PhpResolver,
-    ProtoResolver, PythonResolver, RubyResolver, SolidityResolver, StarlarkResolver, Visibility,
+    ProtoResolver, PythonResolver, RubyResolver, RustResolver, SolidityResolver, StarlarkResolver, Visibility,
 };
 
 pub type Config = ConfigV1;
@@ -394,14 +394,35 @@ pub mod tests {
     }
 
     #[test]
-    fn code_intel_rust_analyzer_is_off_by_default_and_parses_through_the_load_path() {
+    fn code_intel_rust_resolver_defaults_to_tree_sitter_and_parses_each_mode() {
         let default_cfg = parse_str("\"$schema\" = \"v1\"\n").unwrap();
-        assert!(!default_cfg.code_intel.rust_analyzer.enabled);
-        let on = parse_str("\"$schema\" = \"v1\"\n[code_intel.rust_analyzer]\nenabled = true\nmax_files = 42\n")
+        assert_eq!(default_cfg.code_intel.rust_resolver, RustResolver::TreeSitter);
+        for (name, expected) in [
+            ("tree-sitter", RustResolver::TreeSitter),
+            ("rust-analyzer", RustResolver::RustAnalyzer),
+        ] {
+            let raw = format!("\"$schema\" = \"v1\"\n[code_intel]\nrust_resolver = \"{name}\"\n");
+            let cfg = parse_str(&raw).expect("every rust_resolver mode is schema-accepted");
+            assert_eq!(cfg.code_intel.rust_resolver, expected, "mode {name}");
+        }
+        assert!(
+            parse_str("\"$schema\" = \"v1\"\n[code_intel]\nrust_resolver = \"ra\"\n").is_err(),
+            "an unknown rust_resolver is refused"
+        );
+    }
+
+    #[test]
+    fn code_intel_rust_analyzer_budgets_have_defaults_and_parse_through_the_load_path() {
+        let default_cfg = parse_str("\"$schema\" = \"v1\"\n").unwrap();
+        assert_eq!(default_cfg.code_intel.rust_analyzer.max_files, 20_000);
+        let tuned = parse_str("\"$schema\" = \"v1\"\n[code_intel.rust_analyzer]\nmax_files = 42\n")
             .expect("[code_intel.rust_analyzer] is a schema-accepted table");
-        assert!(on.code_intel.rust_analyzer.enabled);
-        assert_eq!(on.code_intel.rust_analyzer.max_files, 42);
-        assert_eq!(on.code_intel.rust_analyzer.load_timeout_secs, 300);
+        assert_eq!(tuned.code_intel.rust_analyzer.max_files, 42);
+        assert_eq!(tuned.code_intel.rust_analyzer.load_timeout_secs, 300);
+        assert!(
+            parse_str("\"$schema\" = \"v1\"\n[code_intel.rust_analyzer]\nenabled = true\n").is_err(),
+            "the switch is `rust_resolver`, not a key of the budgets table"
+        );
     }
 
     #[test]

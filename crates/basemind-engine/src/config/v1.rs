@@ -328,9 +328,16 @@ pub struct CodeIntelConfig {
     /// [`ExternalIndexesConfig`].
     #[serde(default, skip_serializing_if = "ExternalIndexesConfig::is_default")]
     pub external_indexes: ExternalIndexesConfig,
-    /// The opt-in rust-analyzer deep mode for Rust `use` paths (`resolver-rust` component).
+    /// The budgets of the rust-analyzer deep mode, which `rust_resolver = "rust-analyzer"` turns on.
     #[serde(default)]
     pub rust_analyzer: RustAnalyzerConfig,
+    /// The engine that resolves Rust `use` paths to files. `tree-sitter` (default) resolves by
+    /// module-tree arithmetic over `Cargo.toml` layouts. `rust-analyzer` asks the opt-in
+    /// `resolver-rust` component first, which loads the Cargo workspace into a helper process and
+    /// follows `pub use` re-exports and macro-generated items; a lookup it cannot answer keeps the
+    /// `tree-sitter` resolution. Takes effect for files stitched after the change.
+    #[serde(default)]
+    pub rust_resolver: RustResolver,
     /// The engine that resolves PHP names. `mago` (default) binds every identifier to its
     /// fully-qualified name through mago's names tier and joins those names to their declaring
     /// files through composer's PSR-4 roots; it needs a build with the `code-intel-php` feature
@@ -373,6 +380,17 @@ pub struct CodeIntelConfig {
     /// `precise_resolution` is `false`. Changing it recomputes the Ruby files on the next scan.
     #[serde(default)]
     pub ruby_resolver: RubyResolver,
+}
+
+/// The engine that resolves Rust `use` paths; see [`CodeIntelConfig::rust_resolver`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum RustResolver {
+    /// Module-tree arithmetic over `Cargo.toml` layouts, in process. The default.
+    #[default]
+    TreeSitter,
+    /// rust-analyzer's name resolution through the `resolver-rust` component.
+    RustAnalyzer,
 }
 
 /// The engine that resolves PHP names; see [`CodeIntelConfig::php_resolver`].
@@ -517,6 +535,7 @@ impl Default for CodeIntelConfig {
             starlark_resolver: StarlarkResolver::default(),
             external_indexes: ExternalIndexesConfig::default(),
             rust_analyzer: RustAnalyzerConfig::default(),
+            rust_resolver: RustResolver::default(),
             php_resolver: PhpResolver::default(),
             python_resolver: PythonResolver::default(),
             proto_resolver: ProtoResolver::default(),

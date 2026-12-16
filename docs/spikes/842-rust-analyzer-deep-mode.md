@@ -36,3 +36,7 @@ Ship as `code-intel-rust-ra`, off by default, `rust_resolver = "name-only"` by d
 5. **Precision gate.** Fixed-seed 40 edge sample on each of two corpora, read each edge in source; gate is at most 1 wrong in 40, plus 100% of golden fixtures.
 6. **Coverage under feature sets.** Resolved percentage with default vs all Cargo features (the issue saw 69% vs 95%); decide whether to default to all features when the RSS budget allows.
 7. **Platforms.** Run on Linux x86_64 and Windows: path and `cargo metadata` behaviour, and sysroot discovery.
+
+## Measuring the helper
+
+`resolver-rust` landed as the opt-in resident helper, so the measurements above that concern cost are taken on it, not on an in-process build: `scripts/hardening/measure_ra_deep.sh <repo>` drives the helper over its real transport and reports, apart, the peak resident set while the first lookup loads the Cargo workspace (initial indexing) and the resident set the helper keeps once it has answered (what `[components.limits] memory_mb` and the 1 GB bar are about). Record the numbers here with the `ra_ap_*` release and the repository commit.

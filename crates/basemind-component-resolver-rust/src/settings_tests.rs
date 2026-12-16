@@ -81,3 +81,17 @@ fn should_turn_seconds_into_budgets() {
         }
     );
 }
+
+#[test]
+fn should_read_the_memory_ceiling_from_the_components_limits() {
+    let configuration = Configuration::parse("[components.limits]\nmemory_mb = 1024\ndeadline_secs = 9\n")
+        .expect("a valid payload");
+    assert_eq!(configuration.memory_mb, Some(1024));
+    assert_eq!(Configuration::parse("").expect("an empty payload").memory_mb, None);
+}
+
+#[test]
+fn should_refuse_a_zero_memory_ceiling() {
+    let error = Configuration::parse("[components.limits]\nmemory_mb = 0\n").unwrap_err();
+    assert!(error.contains("memory_mb") && error.contains("at least 1"), "{error}");
+}

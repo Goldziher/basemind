@@ -41,8 +41,10 @@ use crate::intel::model::{FileResolvedRefs, ImportEdge};
 use crate::intel::module_import_join::{ExportCache, Lookup, bind_following, files_of_import};
 use crate::intel::module_resolver::{ModuleImport, ModuleTarget, Probe, join, parent_dir, strip_dir};
 use crate::intel::module_rust_crates::{CrateRef, Manifest, classify_crate, lib_root, normalize, parse_manifest};
+use crate::intel::module_seam::ModuleResolver as SeamResolver;
 use crate::intel::module_terraform::directory_join::{DeclaringFile, Join};
 use crate::intel::resolver_io::{self, Coverage};
+use crate::path::RelPath;
 use crate::store::Store;
 
 /// Where a crate's module tree is rooted.
@@ -144,6 +146,9 @@ pub struct RustModules {
     includers: AHashMap<String, Vec<String>>,
     /// What the files a `use` reaches export, for [`Self::join`].
     exports: ExportCache,
+    /// The rust-analyzer component the host installed, asked about a path before the module-tree
+    /// arithmetic's answer is taken (`[code_intel] rust_resolver = "rust-analyzer"`).
+    helper: Option<Arc<dyn SeamResolver>>,
 }
 
 /// The lookups of the import join over the files of a store, with the re-exports of a Rust file
@@ -216,6 +221,53 @@ struct Bound<'a> {
 }
 
 impl RustModules {
+    /// This resolver, asking `helper` about each internal `use` path before taking the module-tree
+    /// answer. `None` leaves the built-in resolution alone.
+    #[must_use]
+    pub(crate) fn with_helper(self, helper: Option<Arc<dyn SeamResolver>>) -> Self {
+        Self { helper, ..self }
+    }
+
+    /// The file rust-analyzer says `path` (spelled at `anchor`, as written) is defined in, or
+    /// `built_in` when no component answers.
+    ///
+    /// External crates, the importer's own scope and glob imports keep their built-in answer: the
+    /// component only ever names a file inside the repository, so asking about them costs a round
+    /// trip for nothing. Every path the component consulted is a probe of the importer, so a change
+    /// to one re-stitches it.
+    fn deepen(
+        &self,
+        probe: &mut Probe<'_>,
+        importer: &str,
+        anchor: u32,
+        leaf: &UseLeaf,
+        built_in: ModuleTarget,
+    ) -> ModuleTarget {
+        let Some(helper) = &self.helper else {
+            return built_in;
+        };
+        if leaf.glob || matches!(built_in, ModuleTarget::External | ModuleTarget::SelfFile | ModuleTarget::InScope) {
+            return built_in;
+        }
+        let import = ImportEdge {
+            local: String::new(),
+            specifier: leaf.path.join("::"),
+            imported: None,
+            is_type: false,
+            local_start: anchor,
+            module_only: true,
+        };
+        let answer = helper.resolve(importer, &import);
+        for read in &answer.reads {
+            probe.record(read);
+        }
+        let Some(file) = answer.target.as_ref().and_then(RelPath::as_str).map(str::to_owned) else {
+            return built_in;
+        };
+        probe.record(&file);
+        ModuleTarget::Files(vec![file])
+    }
+
     /// Bind the names the `use` declarations of `importer` (`refs`) bring in, and the uses of them, to
     /// the items of the module files `resolved` (what [`Self::resolve`] returned) maps them to. A
     /// `pub use` re-export is no item of the file that spells it, so the join follows it to the file
@@ -321,6 +373,7 @@ impl RustModules {
                 }
                 _ => ModuleTarget::Unresolved,
             };
+            let target = self.deepen(probe, importer, anchor, leaf, target);
             out.push(ModuleImport {
                 anchor,
                 specifier: path.join("::"),

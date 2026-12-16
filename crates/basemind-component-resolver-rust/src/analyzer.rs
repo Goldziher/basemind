@@ -26,6 +26,17 @@ impl fmt::Display for AnalyzerError {
 
 impl std::error::Error for AnalyzerError {}
 
+/// Where an item is defined: the repository-relative file and the byte span of its name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DefinitionSpan {
+    /// The file that holds the definition.
+    pub file: String,
+    /// Start byte of the definition's name.
+    pub start: u32,
+    /// End byte of the definition's name.
+    pub end: u32,
+}
+
 /// A loaded workspace that answers where a path in a source file is defined.
 pub trait Analyzer: Send {
     /// The repository-relative file that defines the item named at byte `offset` of `importer`, or
@@ -35,6 +46,19 @@ pub trait Analyzer: Send {
     ///
     /// The engine failed on this one lookup; the session records it as a miss.
     fn definition_file(&mut self, importer: &str, offset: usize) -> Result<Option<String>, AnalyzerError>;
+
+    /// Where the item named at byte `offset` of `file` is defined, as a file and the span of its
+    /// name; `None` when the engine resolves it to nothing or to a file outside the repository.
+    ///
+    /// The default answers `None`: an engine that cannot locate a span yields no definition edges,
+    /// and the host keeps its own for the file.
+    ///
+    /// # Errors
+    ///
+    /// The engine failed on this one lookup; the session records it as a miss.
+    fn definition_span(&mut self, _file: &str, _offset: usize) -> Result<Option<DefinitionSpan>, AnalyzerError> {
+        Ok(None)
+    }
 }
 
 /// Builds an [`Analyzer`] over the Cargo workspace rooted at a directory.

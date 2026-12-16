@@ -223,13 +223,13 @@
         },
         "starlark_resolver": "starlark",
         "rust_analyzer": {
-          "enabled": false,
           "max_files": 20000,
           "load_timeout_secs": 300,
           "batch_timeout_secs": 60,
           "build_scripts": false,
           "proc_macros": false
         },
+        "rust_resolver": "tree-sitter",
         "php_resolver": "mago",
         "python_resolver": "stackgraph",
         "proto_resolver": "protox",
@@ -994,16 +994,20 @@
           "$ref": "#/$defs/ExternalIndexesConfig"
         },
         "rust_analyzer": {
-          "description": "The opt-in rust-analyzer deep mode for Rust `use` paths (`resolver-rust` component).",
+          "description": "The budgets of the rust-analyzer deep mode, which `rust_resolver = \"rust-analyzer\"` turns on.",
           "$ref": "#/$defs/RustAnalyzerConfig",
           "default": {
-            "enabled": false,
             "max_files": 20000,
             "load_timeout_secs": 300,
             "batch_timeout_secs": 60,
             "build_scripts": false,
             "proc_macros": false
           }
+        },
+        "rust_resolver": {
+          "description": "The engine that resolves Rust `use` paths to files. `tree-sitter` (default) resolves by\nmodule-tree arithmetic over `Cargo.toml` layouts. `rust-analyzer` asks the opt-in\n`resolver-rust` component first, which loads the Cargo workspace into a helper process and\nfollows `pub use` re-exports and macro-generated items; a lookup it cannot answer keeps the\n`tree-sitter` resolution. Takes effect for files stitched after the change.",
+          "$ref": "#/$defs/RustResolver",
+          "default": "tree-sitter"
         },
         "php_resolver": {
           "description": "The engine that resolves PHP names. `mago` (default) binds every identifier to its\nfully-qualified name through mago's names tier and joins those names to their declaring\nfiles through composer's PSR-4 roots; it needs a build with the `code-intel-php` feature\nand `precise_resolution = true`. `mago-typed` adds method calls on statically known classes\nto `mago`. `tree-sitter` keeps the name-based references. Changing it recomputes the PHP\nfiles on the next scan.",
@@ -1194,11 +1198,6 @@
       "description": "`[code_intel.rust_analyzer]` table.",
       "type": "object",
       "properties": {
-        "enabled": {
-          "description": "Resolve Rust `use` paths with rust-analyzer, through the `resolver-rust` component. Default\n`false`: the deep mode follows `pub use` re-exports and macro-generated items, at the cost of\nloading the Cargo workspace into a helper process.",
-          "type": "boolean",
-          "default": false
-        },
         "max_files": {
           "description": "Repositories with more indexed Rust files than this keep the built-in resolution.",
           "type": "integer",
@@ -1232,6 +1231,21 @@
         }
       },
       "additionalProperties": false
+    },
+    "RustResolver": {
+      "description": "The engine that resolves Rust `use` paths; see [`CodeIntelConfig::rust_resolver`].",
+      "oneOf": [
+        {
+          "description": "Module-tree arithmetic over `Cargo.toml` layouts, in process. The default.",
+          "type": "string",
+          "const": "tree-sitter"
+        },
+        {
+          "description": "rust-analyzer's name resolution through the `resolver-rust` component.",
+          "type": "string",
+          "const": "rust-analyzer"
+        }
+      ]
     },
     "PhpResolver": {
       "description": "The engine that resolves PHP names; see [`CodeIntelConfig::php_resolver`].",
