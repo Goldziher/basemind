@@ -279,15 +279,23 @@ impl IndexDb {
     }
 
     /// Once more than `SETTLED_WRITE_BUFFER_BYTES` sit unflushed, flush the largest memtables
-    /// until at most half of it is left, compact each flushed keyspace still under
+    /// until at most half of it is left (the budget is [`Self::settle_write_buffer_above`]'s `limit`), compact each flushed keyspace still under
     /// `SMALL_KEYSPACE_BYTES` into one table, and return how many were flushed. Call at the end of
     /// a pass: the rows are durable in the journal, and flushing only the big memtables keeps the
     /// tables (and their open descriptors) few. A failure only logs, since the rows stay in the
     /// memtable and the journal.
     pub fn settle_write_buffer(&self) -> usize {
+        self.settle_write_buffer_above(SETTLED_WRITE_BUFFER_BYTES)
+    }
+
+    /// [`Self::settle_write_buffer`] with the budget a caller picks: once more than `limit` bytes
+    /// sit unflushed, flush the largest memtables until at most `limit / 2` is left. The resolve
+    /// pass calls it between chunks, where the rows it stages would otherwise pile up in fjall's
+    /// memtables (and the sealed ones awaiting the flush worker) for the whole chunk phase.
+    pub fn settle_write_buffer_above(&self, limit: u64) -> usize {
         use fjall::AbstractTree;
         let mut unflushed = self.db.write_buffer_size();
-        if unflushed <= SETTLED_WRITE_BUFFER_BYTES {
+        if unflushed <= limit {
             return 0;
         }
         let mut sized: Vec<(&Keyspace, u64)> = Part::ALL
@@ -299,7 +307,7 @@ impl IndexDb {
         sized.sort_by_key(|(_, size)| std::cmp::Reverse(*size));
         let mut flushed = Vec::new();
         for (keyspace, size) in sized {
-            if unflushed <= SETTLED_WRITE_BUFFER_BYTES / 2 || size == 0 {
+            if unflushed <= limit / 2 || size == 0 {
                 break;
             }
             match keyspace.rotate_memtable() {

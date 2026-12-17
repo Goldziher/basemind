@@ -72,8 +72,28 @@ Memory is bounded by the model calls in flight, not by the size of the tree:
 - `[resources] max_footprint_mb` parks workers before an embed call while the process is over the
   ceiling.
 
-To cut peak memory further lower `embed_batch_tokens` (for example 2048) or `embed_threads`; to
-finish sooner on a machine with room, raise them.
+- `[resources] embed_memory_mb` is the ceiling on resident embedding memory, the model and every
+  call in flight (`0`, the default, takes the resolved `max_footprint_mb`; none when that is
+  `"off"`). It is a budget, not a limit the process is killed at, and it degrades speed instead of
+  failing:
+  - Before the first call, `embed_batch_tokens` shrinks to what `embed_threads` concurrent calls fit
+    in; when even one full-length chunk (512 tokens) per call does not fit that many, the number of
+    concurrent calls drops, to one at the least. The estimate assumes about 120 KB of activations per
+    padded token position for a 768-wide model (the default `balanced` preset) and about 750 MB of
+    weights, so a call at the default 4096 budget costs about 0.5 GB.
+  - While embedding, the process footprint is read before every window: above seven eighths of the
+    ceiling the next window's budget halves (down to one chunk), below five eighths it regrows by a
+    quarter toward `embed_batch_tokens`. A smaller window costs more model calls, not different
+    vectors.
+  - A ceiling the model alone exceeds still embeds, one chunk at a time, slowly.
+
+The cost, stated plainly: with the defaults a scan embedding a few hundred files holds about
+`embed_threads x 0.5 GB` of modelled activations plus the model (an estimate, not a measurement), and
+spends about a CPU-second per chunk. Setting `embed_memory_mb` below that trades wall time for
+memory: halving the budget roughly halves the activations and adds calls.
+
+To cut peak memory further lower `embed_memory_mb`, `embed_batch_tokens` (for example 2048) or
+`embed_threads`; to finish sooner on a machine with room, raise them.
 
 ## The git-history index builds in the background
 

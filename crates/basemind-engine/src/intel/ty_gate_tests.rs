@@ -205,10 +205,53 @@ const ATTRIBUTE_CASES: &[Case] = &[
         expect: &[],
         forbid: &[(("os.getcwd", "getcwd", 0), ("import os", "os", 0))],
     },
+    Case {
+        name: "a method called on a local instance resolves to its definition",
+        source: "class A:\n    def run(self):\n        return 1\n\ndef g():\n    a = A()\n    return a.run()  # call\n",
+        expect: &[(("a.run()  # call", "run", 0), ("def run(self)", "run", 0))],
+        forbid: &[],
+    },
+    Case {
+        name: "an inherited method resolves to the base class definition",
+        source: "class Base:\n    def go(self):\n        return 1\n\nclass Child(Base):\n    pass\n\ndef g():\n    return Child().go()  # call\n",
+        expect: &[(("Child().go()  # call", "go", 0), ("def go(self)", "go", 0))],
+        forbid: &[],
+    },
+    Case {
+        name: "a classmethod called on the class resolves to its definition",
+        source: "class A:\n    @classmethod\n    def make(cls):\n        return cls()\n\ndef g():\n    return A.make()  # call\n",
+        expect: &[(("A.make()  # call", "make", 0), ("def make(cls)", "make", 0))],
+        forbid: &[],
+    },
+    Case {
+        name: "a member of an annotated parameter resolves to the class definition",
+        source: "class A:\n    size = 1\n\n    def area(self):\n        return self.size\n\ndef g(a: A):\n    return a.area()  # call\n",
+        expect: &[(("a.area()  # call", "area", 0), ("def area(self)", "area", 0))],
+        forbid: &[],
+    },
+    Case {
+        // The database holds one module, so a definition in another file is out of reach: the
+        // attribute chain after a package import gets no edge, and above all none onto the import.
+        name: "pkg.mod.f() across files binds no edge in this file",
+        source: "import pkg.mod\n\ndef g():\n    return pkg.mod.f()  # call\n",
+        expect: &[],
+        forbid: &[
+            (("pkg.mod.f()  # call", "mod", 0), ("import pkg.mod", "pkg", 0)),
+            (("pkg.mod.f()  # call", "f", 0), ("import pkg.mod", "pkg", 0)),
+        ],
+    },
+    Case {
+        name: "a member of an imported class across files binds no edge in this file",
+        source: "from pkg.mod import Widget\n\ndef g():\n    return Widget().draw()  # call\n",
+        expect: &[],
+        forbid: &[
+            (("Widget().draw()  # call", "draw", 0), ("import Widget", "Widget", 0)),
+        ],
+    },
 ];
 
 #[test]
-#[ignore = "the attribute goldens are unverified until ty's attribute edges have been measured (#774)"]
+#[ignore = "the attribute goldens have not been run against ty yet (#774); run with --ignored ty_attribute and drop this attribute once green"]
 fn ty_attribute_cases_match_their_golden_edges() {
     let failed = failures(ATTRIBUTE_CASES, |source| TyNameEngine.resolve_attributes(source));
     assert!(failed.is_empty(), "{}", failed.join("\n"));

@@ -94,6 +94,9 @@ pub struct EmbedderSpec<'a> {
     pub batch_size: usize,
     /// Padded token positions per model call (`[resources] embed_batch_tokens`).
     pub batch_tokens: usize,
+    /// Resident-memory ceiling the embedding is sized and backs off under (`[resources]
+    /// embed_memory_mb`); `None` is unbounded.
+    pub memory_ceiling_bytes: Option<u64>,
     /// ONNX execution provider.
     pub provider: OnnxProvider,
 }
@@ -110,6 +113,7 @@ impl<'a> EmbedderSpec<'a> {
                 .effective_embed_threads(config.documents.embed_max_threads),
             batch_size: config.resources.embed_batch_size,
             batch_tokens: config.resources.embed_batch_tokens,
+            memory_ceiling_bytes: config.resources.embed_memory_ceiling_bytes(),
             provider: config.resources.onnx_provider,
         }
     }

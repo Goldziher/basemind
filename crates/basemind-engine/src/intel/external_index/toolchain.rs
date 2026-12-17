@@ -95,7 +95,7 @@ pub const FAMILIES: &[Family] = &[
         languages: &["c", "cpp"],
         binary: "scip-clang",
         version_args: &["--version"],
-        build_inputs: &["compile_commands.json"],
+        build_inputs: &["compile_commands.json", "CMakeLists.txt"],
         index_command: "scip-clang --compdb-path=compile_commands.json",
         prerequisites: &[],
         invocation: &["scip-clang", "--compdb-path=compile_commands.json"],

@@ -590,6 +590,9 @@ fn enabled_for_repo(root: &Path, named: Vec<String>) -> Result<Vec<String>> {
     if has_extension(root, &["py", "pyi"]) {
         names.push("resolver-python".to_owned());
     }
+    if config.code_intel.rust_resolver == crate::config::RustResolver::RustAnalyzer {
+        names.push("resolver-rust".to_owned());
+    }
     names.retain(|name| config.components.allows(name));
     names.sort();
     names.dedup();
@@ -806,6 +809,25 @@ mod tests {
         )
         .expect_err("nothing named");
         assert!(error.to_string().contains("--all-for-repo"));
+    }
+
+    #[test]
+    fn should_enable_the_rust_component_for_a_repository_that_chose_rust_analyzer() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        std::fs::write(
+            dir.path().join("basemind.toml"),
+            "\"$schema\" = \"v1\"\n[code_intel]\nrust_resolver = \"rust-analyzer\"\n",
+        )
+        .expect("basemind.toml");
+        let names = enabled_for_repo(dir.path(), Vec::new()).expect("a component is enabled");
+        assert_eq!(names, ["resolver-rust"]);
+    }
+
+    #[test]
+    fn should_not_enable_the_rust_component_by_default() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let error = enabled_for_repo(dir.path(), Vec::new()).expect_err("nothing is enabled");
+        assert!(error.to_string().contains("no component is enabled"), "{error}");
     }
 
     #[test]

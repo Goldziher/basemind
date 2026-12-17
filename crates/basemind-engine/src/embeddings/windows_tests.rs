@@ -67,3 +67,12 @@ fn windows_cover_the_texts_in_order_exactly_once() {
     }
     assert_eq!(next, texts.len());
 }
+
+#[test]
+fn next_window_starts_where_asked_and_honours_the_budget_it_is_given() {
+    let texts = vec![text_of(500); 6];
+    let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
+    assert_eq!(next_window(&refs, 0, 32, 4096), 0..6);
+    assert_eq!(next_window(&refs, 2, 32, 1000), 2..4);
+    assert_eq!(next_window(&refs, 5, 32, 10), 5..6);
+}

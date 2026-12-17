@@ -490,6 +490,45 @@ jobs:
       - name: Test the adapters
         run: cargo test --manifest-path crates/basemind-engine-tower/Cargo.toml
 
+  # ~keep `resolver-rust` links rust-analyzer, whose salsa the root lockfile cannot hold next to ty's, so
+  # ~keep it is a workspace of its own. This job tests it with the analyzer feature, builds the binary and
+  # ~keep runs the conformance runner against it (the runner is the root workspace's), and proves the root
+  # ~keep lockfile still holds no `ra_ap_*` crate (ADR-0063, #842).
+  resolver-rust:
+    name: resolver-rust
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-rust
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/basemind-component-resolver-rust
+          key: resolver-rust
+          cache-on-failure: true
+      - name: The root lockfile holds no rust-analyzer crate
+        run: |
+          set -euo pipefail
+          if grep -Eq '^name = "ra_ap_' Cargo.lock; then
+            echo "::error::Cargo.lock holds ra_ap_* crates; they belong to crates/basemind-component-resolver-rust"
+            exit 1
+          fi
+      - name: Test the component with and without the analyzer
+        run: |
+          set -euo pipefail
+          cargo test --locked --manifest-path crates/basemind-component-resolver-rust/Cargo.toml
+          cargo test --locked --manifest-path crates/basemind-component-resolver-rust/Cargo.toml \
+            --features code-intel-rust-analyzer
+      - name: The runner against resolver-rust
+        run: |
+          set -euo pipefail
+          cargo build --locked --manifest-path crates/basemind-component-resolver-rust/Cargo.toml \
+            --features code-intel-rust-analyzer
+          cargo run -q -p basemind-component-conformance --bin basemind-component-conformance -- \
+            crates/basemind-component-resolver-rust/target/debug/basemind-component-resolver-rust resolver-rust 0.0.0
+          BASEMIND_COMPONENT_RESOLVER_RUST_BIN="$PWD/crates/basemind-component-resolver-rust/target/debug/basemind-component-resolver-rust" \
+            cargo test -p basemind-component-conformance --test resolver_rust -- --ignored
+
   # ~keep The release renders THIRD_PARTY_LICENSES from Cargo.lock; rendering it here fails a change
   # ~keep that adds a licence about.toml does not accept before a release does. The native-notice
   # ~keep check fails a lock bump of a crate whose hand-written ATTRIBUTIONS.md entry needs re-checking.

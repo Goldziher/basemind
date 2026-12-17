@@ -12,6 +12,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use super::prepare;
 use super::run::{IndexerCommand, RunError, run_indexer};
 use super::staleness::{Sidecar, write_sidecar};
 use super::toolchain::{FAMILIES, Family};
@@ -103,6 +104,15 @@ fn preset(entry: &ExternalIndexEntry) -> Option<&'static Family> {
     }
 }
 
+/// A preset's arguments, adjusted to what the repository holds (see [`super::prepare`]).
+fn preset_args(root: &Path, family: &Family, args: Vec<String>) -> Vec<String> {
+    match family.name {
+        "clang" => prepare::clang_args(root),
+        "ruby" => prepare::ruby_args(root),
+        _ => args,
+    }
+}
+
 fn skip(entry: &ExternalIndexEntry, reason: impl Into<String>) -> Plan {
     Plan::Skip {
         rel: entry.path.clone(),
@@ -129,7 +139,8 @@ fn plan_entry(root: &Path, config: &ExternalIndexesConfig, entry: &ExternalIndex
                     ),
                 );
             }
-            family.command(&project_name(root))
+            let (program, args) = family.command(&project_name(root));
+            (program, preset_args(root, family, args))
         }
     };
     let output = root.join(&entry.path);

@@ -246,6 +246,31 @@ Each indexer needs a toolchain and a build that succeeds; `doctor` lists the bin
 lands in the directory the command runs in (`index.scip`); a partial index is normal when part of the
 build fails, and documents it lacks keep the per-file engines' edges.
 
+### scip-clang and scip-ruby
+
+`scip-clang` reads a compilation database. `scan --external-indexes` uses `compile_commands.json` at
+the repository root, else the one CMake leaves in `build/` (`--compdb-path=build/compile_commands.json`).
+With neither, a project that has `CMakeLists.txt` and `cmake` on `PATH` gets one written by a configure
+step (`cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON`; nothing is built), and any other project
+is skipped with the fix: record one with `bear -- <your build command>` or name the file with
+`--compdb-path=<path>` in the entry's `command` and `args`. `doctor` lists the same prerequisite under
+`indexers` as a warning, with the fix, before any scan.
+
+`scip-ruby` takes the files to type-check from `sorbet/config`. With one, the preset is
+`scip-ruby --index-file index.scip`; without one it adds `.` (`scip-ruby --index-file index.scip .`).
+Add `sorbet/config` (`--dir=.`, `--ignore=` for vendored code) to choose the files. `doctor` warns
+when a Gemfile project has none.
+
+The tested releases are pinned in `intel::external_index::release`: scip-clang `v0.4.3` and scip-ruby
+`v0.5.1`, each with the assets `<binary>-arm64-darwin` and `<binary>-x86_64-linux` and a SHA-256.
+Install the binary from the upstream release (or `gem install scip-ruby`) and put it on `PATH`. A
+download planned from the pin follows `docs/network.md`: `BASEMIND_OFFLINE=1` refuses it, a mirror
+replaces the GitHub host (`<mirror>/<binary>/<version>/<asset>`), and an asset whose digest is not
+pinned is never fetched.
+
+`scripts/hardening/measure_external_index.sh <corpus> <clang|ruby>` scans a corpus with the index and
+prints the coverage rows, the edges ingested, wall time, peak RSS and a 60-edge sample to grade by hand.
+
 ### Haskell and Swift
 
 Two compiler indexes that are not SCIP are read through their own tools, which must be on `PATH`;

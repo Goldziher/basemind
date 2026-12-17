@@ -18,6 +18,9 @@ pub mod edge_diff;
 /// Opt-in use of indexes built by a language's own indexer: discovery, toolchain detection, the runner and staleness.
 pub mod external_index;
 pub mod file_resolver;
+/// Spike #827: Terraform address references resolved with `hcl-edit` (feature `code-intel-hcl-spike`).
+#[cfg(feature = "code-intel-hcl-spike")]
+pub mod hcl_spike;
 /// Imports, exports and name-based import uses of the languages whose `locals` query binds no import (Swift, Scala).
 #[cfg(feature = "code-intel-stack")]
 pub(crate) mod import_use_facts;
@@ -119,6 +122,7 @@ pub(crate) mod resolve_cache;
 /// Lua name uses bound to their declarations by the EmmyLua analyzer (feature `code-intel-lua`).
 #[cfg(feature = "code-intel-lua")]
 pub mod resolve_lua;
+pub(crate) mod resolve_flush;
 pub(crate) mod resolve_pass;
 /// Chunk layout for the resolve pass: same-content files share one resolution, heaviest first.
 pub(crate) mod resolve_schedule;

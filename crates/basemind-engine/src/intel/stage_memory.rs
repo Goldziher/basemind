@@ -7,7 +7,8 @@
 //! known size, that structure's estimated heap bytes. Two more fields separate where the footprint
 //! lives: `admission_mb`, the estimated weight of the stack-graph builds in flight, and
 //! `allocator_committed_mb`, what the allocator holds from the OS (the gap to the footprint
-//! reading is memory outside the heap; the gap to the live data is freed pages it retains). The engine only emits the event; whatever
+//! reading is memory outside the heap; the gap to the live data is freed pages it retains), and
+//! `unflushed_mb`, the index rows fjall holds in memtables (reported at the stages that write it). The engine only emits the event; whatever
 //! subscriber the host installed decides where it goes.
 
 use crate::sysres::{self, RssSample};
@@ -22,6 +23,7 @@ pub(crate) struct StageReading {
     pub(crate) resident_mb: Option<u64>,
     pub(crate) admission_mb: Option<u64>,
     pub(crate) allocator_committed_mb: Option<u64>,
+    pub(crate) unflushed_mb: Option<u64>,
 }
 
 impl StageReading {
@@ -29,13 +31,14 @@ impl StageReading {
     /// reads it), the peak in `sample`, and the estimated heap bytes of the structure the stage
     /// keeps, in MiB. Resident size is not reported: pages the allocator handed back stay in it.
     /// `admission_bytes` and `committed_bytes` are the stack-graph admission weight held and the
-    /// allocator's committed bytes.
+    /// allocator's committed bytes; `unflushed_bytes` is the index's fjall write buffer.
     pub(crate) fn new(
         footprint_bytes: Option<u64>,
         sample: RssSample,
         resident_bytes: Option<u64>,
         admission_bytes: Option<u64>,
         committed_bytes: Option<u64>,
+        unflushed_bytes: Option<u64>,
     ) -> Self {
         Self {
             rss_mb: footprint_bytes.map(|bytes| bytes / MIB),
@@ -43,6 +46,7 @@ impl StageReading {
             resident_mb: resident_bytes.map(|bytes| bytes / MIB),
             admission_mb: admission_bytes.map(|bytes| bytes / MIB),
             allocator_committed_mb: committed_bytes.map(|bytes| bytes / MIB),
+            unflushed_mb: unflushed_bytes.map(|bytes| bytes / MIB),
         }
     }
 }
@@ -58,12 +62,20 @@ fn admission_in_use() -> Option<u64> {
 /// Write the reading of `stage`, which keeps `resident_bytes` of estimated heap in the structure it
 /// names (`None` when it keeps none).
 pub(crate) fn record(stage: &'static str, resident_bytes: Option<u64>) {
+    record_with_unflushed(stage, resident_bytes, None);
+}
+
+/// [`record`] for a stage that writes the index: `unflushed_bytes` is the fjall write buffer held
+/// at the boundary (`IndexDb::unflushed_bytes`), the share of the footprint that is staged rows
+/// not yet on disk.
+pub(crate) fn record_with_unflushed(stage: &'static str, resident_bytes: Option<u64>, unflushed_bytes: Option<u64>) {
     let reading = StageReading::new(
         sysres::phys_footprint(),
         sysres::sample(),
         resident_bytes,
         admission_in_use(),
         u64::try_from(crate::allocator::committed_bytes()).ok(),
+        unflushed_bytes,
     );
     tracing::info!(
         stage,
@@ -72,6 +84,7 @@ pub(crate) fn record(stage: &'static str, resident_bytes: Option<u64>) {
         resident_mb = reading.resident_mb,
         admission_mb = reading.admission_mb,
         allocator_committed_mb = reading.allocator_committed_mb,
+        unflushed_mb = reading.unflushed_mb,
         "resolve stage memory"
     );
 }

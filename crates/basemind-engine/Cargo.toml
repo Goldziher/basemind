@@ -2,6 +2,7 @@
 include = [
   "/Cargo.toml",
   "/src/**",
+  "/examples/**",
   "/build.rs",
   "/schema/basemind-config-v1.schema.json",
   "/README.md",
@@ -203,6 +204,12 @@ code-intel-ty = ["code-intel-python", "dep:ty_python_core", "dep:ty_python_seman
 # stays the fallback. `code-intel` and `full` include it.
 code-intel-solidity = ["dep:slang_solidity"]
 
+# Spike #827: Terraform references resolved with `hcl-edit` (`src/intel/hcl_spike.rs`,
+# `examples/hcl_spike.rs`, `scripts/hardening/measure_hcl_spike.sh`). Measurement only: not in
+# `code-intel` or `full`, and the resolve pass does not call it. Includes `code-intel-stack` so the
+# example can run the current `hcl.tsg` ruleset as the baseline.
+code-intel-hcl-spike = ["code-intel-stack", "dep:hcl-edit"]
+
 code-intel = [
   "code-intel-js",
   "code-intel-stack",
@@ -244,6 +251,8 @@ fs2 = "0.4"
 futures = { version = "0.3", optional = true }
 gix = { version = "0.91.0", features = ["status", "blob-diff", "revision", "max-performance"] }
 globset = "0.4"
+# ~keep Spike #827 (feature `code-intel-hcl-spike`); the version is the one the desk evaluation read. ~keep
+hcl-edit = { version = "=0.10.1", optional = true }
 hex = "0.4"
 ignore = "0.4"
 # ~keep Every `$ref` in the bundled config schema is internal, so no HTTP or file resolver (and no
@@ -362,6 +371,10 @@ mach2 = "0.8"
 # ~keep `std` exposes on Windows only unstably; already in the graph through `notify`.
 [target.'cfg(windows)'.dependencies]
 file-id = "0.2.3"
+
+[[example]]
+name = "hcl_spike"
+required-features = ["code-intel-hcl-spike", "unstable-internals"]
 
 [dev-dependencies]
 basemind-component-documents = { path = "../basemind-component-documents" }
