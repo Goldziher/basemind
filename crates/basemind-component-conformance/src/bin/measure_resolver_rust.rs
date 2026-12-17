@@ -57,15 +57,18 @@ fn main() -> ExitCode {
 }
 
 fn measure(binary: &Path, repo: &Path, lookups: usize, memory_mb: Option<u64>) -> Result<(), CaseError> {
-    let repo = std::fs::canonicalize(repo).map_err(|error| CaseError::failed(format!("{}: {error}", repo.display())))?;
+    let repo =
+        std::fs::canonicalize(repo).map_err(|error| CaseError::failed(format!("{}: {error}", repo.display())))?;
     let files = tracked_files(&repo)?;
     let rust_files: Vec<&String> = files.iter().filter(|file| file.ends_with(".rs")).collect();
     let items = use_lookups(&repo, &rust_files, lookups);
     if items.is_empty() {
-        return Err(CaseError::failed("the repository spells no plain `use` path to look up"));
+        return Err(CaseError::failed(
+            "the repository spells no plain `use` path to look up",
+        ));
     }
-    let binary = std::fs::canonicalize(binary)
-        .map_err(|error| CaseError::failed(format!("{}: {error}", binary.display())))?;
+    let binary =
+        std::fs::canonicalize(binary).map_err(|error| CaseError::failed(format!("{}: {error}", binary.display())))?;
     let launcher = Launcher::new(binary, Identity::new("resolver-rust", "0.0.0")).deadline(CALL_DEADLINE);
     let mut session = launcher.start()?;
     session.handshake()?;
@@ -78,7 +81,10 @@ fn measure(binary: &Path, repo: &Path, lookups: usize, memory_mb: Option<u64>) -
         toml: configuration(&repo, memory_mb),
     });
     expect(session.call(1, &configure)?, "Configured")?;
-    expect(session.call(2, &Request::Index(ModuleIndex { files: files.clone() }))?, "Indexed")?;
+    expect(
+        session.call(2, &Request::Index(ModuleIndex { files: files.clone() }))?,
+        "Indexed",
+    )?;
 
     // The first lookup loads the Cargo workspace: its peak is the initial-indexing cost.
     let (first, loading) = sampled(pid, || ask(&mut session, 3, &items[..1]))?;

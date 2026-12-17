@@ -92,7 +92,9 @@ fn a_lookup_over_a_repository_with_no_workspace_misses_and_the_session_survives(
         .expect("configure answers");
     assert!(matches!(configured, Response::Configured));
     let files = ["a.rs", "b.rs"].map(str::to_owned).to_vec();
-    let indexed = session.call(2, &Request::Index(ModuleIndex { files })).expect("index answers");
+    let indexed = session
+        .call(2, &Request::Index(ModuleIndex { files }))
+        .expect("index answers");
     assert!(matches!(indexed, Response::Indexed));
 
     let batch = |id| {

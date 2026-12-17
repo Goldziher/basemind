@@ -59,7 +59,12 @@ fn run_spike(files: &[SourceFile], sample: usize) {
     for (path, message) in out.parse_failures.iter().take(10) {
         println!("parse_failure_sample={path}: {}", message.lines().next().unwrap_or(""));
     }
-    let text = |path: &str| files.iter().find(|file| file.path == path).map_or("", |file| file.text.as_str());
+    let text = |path: &str| {
+        files
+            .iter()
+            .find(|file| file.path == path)
+            .map_or("", |file| file.text.as_str())
+    };
     let stride = (out.edges.len() / sample.max(1)).max(1);
     for (index, edge) in out.edges.iter().step_by(stride).take(sample).enumerate() {
         let (use_line, use_text) = line_of(text(&edge.use_file), edge.use_start);
@@ -99,7 +104,10 @@ fn main() {
     let value = |flag: &str| args.iter().position(|arg| arg == flag).and_then(|at| args.get(at + 1));
     let engine = value("--engine").map_or("spike", String::as_str);
     let sample: usize = value("--sample").and_then(|n| n.parse().ok()).unwrap_or(0);
-    let Some(root) = args.iter().rfind(|arg| !arg.starts_with("--") && Path::new(arg).is_dir()) else {
+    let Some(root) = args
+        .iter()
+        .rfind(|arg| !arg.starts_with("--") && Path::new(arg).is_dir())
+    else {
         eprintln!("usage: hcl_spike --engine spike|tsg CORPUS_DIR [--sample N]");
         std::process::exit(2);
     };

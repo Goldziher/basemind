@@ -741,7 +741,10 @@ mod tests {
 
         config.code_intel.rust_analyzer.max_files = 8;
         let changed = rust_configure(Path::new("/work/repo"), &config);
-        assert_ne!(configure.config_id, changed.config_id, "a changed setting is a new session");
+        assert_ne!(
+            configure.config_id, changed.config_id,
+            "a changed setting is a new session"
+        );
     }
 
     #[test]
@@ -756,14 +759,20 @@ mod tests {
         assert!(rust_resolver_for(root, &ConfigV1::with_defaults()).is_none());
         let mut disabled = rust_analyzer_config();
         disabled.components.disable = vec![RUST_COMPONENT.to_owned()];
-        assert!(rust_resolver_for(root, &disabled).is_none(), "a disabled component never runs");
+        assert!(
+            rust_resolver_for(root, &disabled).is_none(),
+            "a disabled component never runs"
+        );
     }
 
     #[test]
     fn should_fall_back_or_fail_for_rust_when_this_build_has_no_lock() {
         let root = Path::new("/work/repo");
         let mut config = rust_analyzer_config();
-        assert!(rust_resolver_for(root, &config).is_none(), "a fallback policy answers with the built-in engine");
+        assert!(
+            rust_resolver_for(root, &config).is_none(),
+            "a fallback policy answers with the built-in engine"
+        );
         config.components.on_missing = ComponentOnMissing::Fail;
         let resolver = rust_resolver_for(root, &config).expect("a fail policy keeps a resolver to report with");
         assert!(resolver.required());
