@@ -245,6 +245,9 @@ fn git_blame(ws: &Workspace, p: GitBlameParams) -> Result<GitBlameResult, Engine
                  when several share the name); `rev` picks the revision"
         ))
     };
+    if p.path.as_bytes().is_empty() {
+        return Err(shape_error("`path` is empty"));
+    }
     if p.line == Some(0) || p.end_line == Some(0) {
         return Err(shape_error("lines are 1-based"));
     }
