@@ -130,7 +130,7 @@ fix, and appears wherever the resolution facts are read: `resolution_note` of `c
 implementations and definition), the coverage of the graph commands, `index_status.resolution_degraded`
 and the scan summary. A missing, corrupt or crashed helper ends with
 `basemind component install <name>`; a helper killed for passing its memory ceiling or its deadline
-ends with the `[components.limits]` key to raise (`memory_mb` or `deadline_secs`) instead, because
+ends with the `[components.limits]` key to raise (memory_mb or deadline_secs) instead, because
 installing again would not help.
 
 A scan the daemon serves never waits on a download. Under `install = "auto"` with

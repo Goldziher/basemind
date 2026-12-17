@@ -643,3 +643,16 @@ fn a_file_changed_during_extraction_is_deferred_not_failed() {
         "{error:#}"
     );
 }
+
+/// Every type the unstacked table reports is the one the xberg detector reports.
+#[test]
+fn every_unstacked_type_is_the_one_the_xberg_detector_reports() {
+    for (extension, mime) in crate::scanner_docs_admission::UNSTACKED_MIME {
+        let name = format!("sample.{extension}");
+        assert_eq!(
+            detect_document_mime(Path::new(&name)).as_deref(),
+            Some(*mime),
+            "{name}: the table and the xberg detector disagree"
+        );
+    }
+}
