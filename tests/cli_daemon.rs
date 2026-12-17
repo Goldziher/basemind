@@ -206,7 +206,12 @@ fn rescan_rejects_invalid_paths_with_the_usage_code() {
     assert_eq!(code(&out), 2, "`rescan ../escape.rs`: {}", text(&out));
     assert!(text(&out).contains("invalid rescan path"), "{}", text(&out));
     let missing = env.run(&["rescan", "no_such_file.rs"]);
-    assert_eq!(code(&missing), 0, "a path neither on disk nor indexed is a no-op: {}", text(&missing));
+    assert_eq!(
+        code(&missing),
+        0,
+        "a path neither on disk nor indexed is a no-op: {}",
+        text(&missing)
+    );
     assert!(text(&missing).contains("nothing to do"), "{}", text(&missing));
     let ok = env.run(&["rescan", "./a.rs", "--quiet"]);
     assert_eq!(code(&ok), 0, "{}", text(&ok));
