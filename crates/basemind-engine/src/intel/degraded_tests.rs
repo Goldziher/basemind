@@ -176,7 +176,11 @@ fn a_recorded_cause_is_counted_and_named_on_its_example() {
         BTreeMap::from([("step_cap".to_string(), 2), ("syntax_error".to_string(), 1)])
     );
     assert_eq!(degraded.examples[0].cause.as_deref(), Some("step_cap"));
-    assert!(degraded.note().contains("a.py (node_cap: step_cap)"), "{}", degraded.note());
+    assert!(
+        degraded.note().contains("a.py (node_cap: step_cap)"),
+        "{}",
+        degraded.note()
+    );
     assert!(degraded.note().contains("syntax_error 1"), "{}", degraded.note());
 }
 

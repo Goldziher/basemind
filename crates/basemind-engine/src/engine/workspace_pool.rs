@@ -441,7 +441,10 @@ impl WorkspacePool {
         self.rescan_classed(target, paths, full, embed, verify, ScanClass::Client, cancel)
     }
 
-    #[allow(clippy::too_many_arguments, reason = "a rescan's switches plus the pass's class and token")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "a rescan's switches plus the pass's class and token"
+    )]
     pub(super) fn scan_workspace(
         &self,
         target: &WorkspaceTarget,
@@ -495,7 +498,10 @@ impl WorkspacePool {
 
     /// One pass over `entry`'s tree. The caller opened the entry and holds its busy guard; the
     /// store guard is released when this returns.
-    #[allow(clippy::too_many_arguments, reason = "a rescan's switches plus the pass's class and token")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "a rescan's switches plus the pass's class and token"
+    )]
     fn scan_entry(
         &self,
         entry: &std::sync::Arc<WorkspaceEntry>,

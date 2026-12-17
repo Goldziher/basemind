@@ -44,12 +44,10 @@ pub fn capture(program: &str, args: &[String], timeout: Duration, max_bytes: u64
         .stderr(Stdio::null());
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    let mut child = command
-        .spawn()
-        .map_err(|source| CaptureError::Spawn {
-            program: program.to_string(),
-            source,
-        })?;
+    let mut child = command.spawn().map_err(|source| CaptureError::Spawn {
+        program: program.to_string(),
+        source,
+    })?;
     let stdout = child.stdout.take();
     let reader = std::thread::spawn(move || {
         let mut bytes = Vec::new();

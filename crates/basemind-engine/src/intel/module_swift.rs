@@ -64,7 +64,13 @@ pub(crate) fn bind_module_wide(unbound: &[UnboundRef], files: &[Arc<DeclaringFil
             continue;
         };
         let mut found = Vec::new();
-        declared(files.iter().map(|file| file.as_ref()), name, None, reference.start, &mut found);
+        declared(
+            files.iter().map(|file| file.as_ref()),
+            name,
+            None,
+            reference.start,
+            &mut found,
+        );
         if let [edge] = found.as_slice() {
             edges.push(edge.clone());
         }
@@ -511,7 +517,10 @@ mod tests {
 
     #[test]
     fn a_name_declared_once_in_the_imported_module_binds_to_it() {
-        let files = [declaring("A.swift", &[("Widget", 7)]), declaring("B.swift", &[("Gadget", 9)])];
+        let files = [
+            declaring("A.swift", &[("Widget", 7)]),
+            declaring("B.swift", &[("Gadget", 9)]),
+        ];
         let edges = bind_module_wide(&[unbound("Gadget", 40), unbound("Missing", 60)], &files);
         assert_eq!(
             edges,
@@ -525,7 +534,10 @@ mod tests {
 
     #[test]
     fn a_name_declared_in_two_files_of_the_modules_binds_to_neither() {
-        let files = [declaring("A.swift", &[("Widget", 7)]), declaring("B.swift", &[("Widget", 9)])];
+        let files = [
+            declaring("A.swift", &[("Widget", 7)]),
+            declaring("B.swift", &[("Widget", 9)]),
+        ];
         assert!(bind_module_wide(&[unbound("Widget", 40)], &files).is_empty());
     }
 

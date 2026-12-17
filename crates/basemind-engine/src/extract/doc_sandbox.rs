@@ -300,9 +300,8 @@ mod tests {
         let staged = stage_input(scratch.path(), &source).expect("stage");
         let staged_path = staged.path().to_string_lossy().into_owned();
         let source_path = source.to_string_lossy().into_owned();
-        let additional = |path: &str| {
-            serde_json::json!({"final_uri": path, "source_kind": "uri", "source_uri": path}).to_string()
-        };
+        let additional =
+            |path: &str| serde_json::json!({"final_uri": path, "source_kind": "uri", "source_uri": path}).to_string();
         let mut doc = FileMapDoc {
             schema_ver: crate::extract::SCHEMA_VER,
             mime_type: "text/markdown".to_owned(),

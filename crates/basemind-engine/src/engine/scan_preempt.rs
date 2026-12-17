@@ -228,7 +228,10 @@ impl WorkspacePool {
 
     /// The scan of `rescan_as` / `rescan_background`, on the span and with the memory release both
     /// share.
-    #[allow(clippy::too_many_arguments, reason = "a rescan's switches plus the pass's class and token")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "a rescan's switches plus the pass's class and token"
+    )]
     pub(super) fn rescan_classed(
         &self,
         target: impl Into<WorkspaceTarget>,
@@ -256,7 +259,10 @@ impl WorkspacePool {
     }
 
     /// One pass of a client, or a background pass resumed each time a client preempts it.
-    #[allow(clippy::too_many_arguments, reason = "a rescan's switches plus the pass's class and token")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "a rescan's switches plus the pass's class and token"
+    )]
     fn scan_resumably(
         &self,
         target: &WorkspaceTarget,

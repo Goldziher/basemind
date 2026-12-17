@@ -614,7 +614,11 @@ fn a_sweep_after_the_first_checks_only_the_contents_a_file_map_stopped_naming() 
     publish(&a, &[("x.rs", "new"), ("y.rs", "steady")]);
     let (second, report) = candidate_sweep(&a, &["new", "steady"]);
 
-    assert_eq!(second, Some(vec![key("old")]), "only the replaced content is a candidate");
+    assert_eq!(
+        second,
+        Some(vec![key("old")]),
+        "only the replaced content is a candidate"
+    );
     assert_eq!(report.contents_removed, 1);
     assert_eq!(stored(&a).0, {
         let mut kept = vec![key("new"), key("steady")];
@@ -654,7 +658,10 @@ fn a_debt_owed_outside_a_writer_makes_the_next_sweep_read_every_content_row() {
 
     let (taken, _) = candidate_sweep(&a, &[]);
 
-    assert_eq!(taken, None, "a debt owed outside a writer says the account is incomplete");
+    assert_eq!(
+        taken, None,
+        "a debt owed outside a writer says the account is incomplete"
+    );
 }
 
 #[test]
@@ -674,10 +681,17 @@ fn a_content_held_by_a_full_sweep_is_a_candidate_of_the_next_one() {
     open.sweep_contents(|_| false).expect("sweep");
     let report = open.finish(true).expect("finish");
 
-    assert_eq!(report.contents_removed, 0, "the writer's content was pending until the sweep ended");
+    assert_eq!(
+        report.contents_removed, 0,
+        "the writer's content was pending until the sweep ended"
+    );
     assert_eq!(stored(&a).0, vec![key("staged")]);
     let (taken, report) = candidate_sweep(&a, &[]);
-    assert_eq!(taken, Some(vec![key("staged")]), "the held content was kept as a candidate");
+    assert_eq!(
+        taken,
+        Some(vec![key("staged")]),
+        "the held content was kept as a candidate"
+    );
     assert_eq!(report.contents_removed, 1);
     assert!(stored(&a).0.is_empty());
 }
@@ -735,7 +749,10 @@ fn a_candidate_noted_while_a_sweep_is_deferred_lifts_the_deferral() {
     publish(&a, &[]);
 
     let after = a.begin_group_sweep().expect("begin").expect("sweep");
-    assert!(after.owes_contents(), "a view stopped naming a content: a new candidate");
+    assert!(
+        after.owes_contents(),
+        "a view stopped naming a content: a new candidate"
+    );
 }
 
 #[test]

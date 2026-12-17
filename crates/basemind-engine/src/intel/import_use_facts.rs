@@ -63,7 +63,9 @@ fn record_unbound_uses(source: &[u8], root: tree_sitter::Node<'_>, out: &mut Fil
         }
         let mut cursor = node.walk();
         stack.extend(node.children(&mut cursor));
-        if !kinds.contains(&node.kind()) || is_member_or_declaration(node) || bound.contains(&(node.start_byte() as u32))
+        if !kinds.contains(&node.kind())
+            || is_member_or_declaration(node)
+            || bound.contains(&(node.start_byte() as u32))
         {
             continue;
         }
@@ -121,7 +123,10 @@ fn swift_imports(source: &[u8], root: tree_sitter::Node<'_>, out: &mut FileResol
 /// binds reads the module it names.
 fn push_module_import(declaration: tree_sitter::Node<'_>, source: &[u8], out: &mut FileResolvedRefs) {
     let mut cursor = declaration.walk();
-    let Some(path) = declaration.children(&mut cursor).find(|node| node.kind() == "identifier") else {
+    let Some(path) = declaration
+        .children(&mut cursor)
+        .find(|node| node.kind() == "identifier")
+    else {
         return;
     };
     let Ok(module) = path.utf8_text(source) else { return };
@@ -278,7 +283,8 @@ mod tests {
 
     #[test]
     fn a_module_import_is_a_module_only_import_and_its_unbound_uses_are_recorded() {
-        let source = "import Foundation\nimport struct Core.Widget\n\nfinal class App {\n    let g = Gadget(Widget())\n}\n";
+        let source =
+            "import Foundation\nimport struct Core.Widget\n\nfinal class App {\n    let g = Gadget(Widget())\n}\n";
         let facts = swift(source);
         let module: Vec<_> = facts.imports.iter().filter(|import| import.module_only).collect();
         assert_eq!(module.len(), 1);

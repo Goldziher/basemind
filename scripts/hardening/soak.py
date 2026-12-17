@@ -509,7 +509,9 @@ def clone_repo(src: Path, dest: Path) -> None:
     subprocess.run(["git", "clone", "--quiet", "--local", "--no-hardlinks", str(src), str(dest)], check=True)  # noqa: S607
 
 
-def daemon_cpu_rate(pid: int | None, last: tuple[float, float] | None) -> tuple[float | None, tuple[float, float] | None]:
+def daemon_cpu_rate(
+    pid: int | None, last: tuple[float, float] | None
+) -> tuple[float | None, tuple[float, float] | None]:
     """Cores the daemon used since `last` (cpu seconds, monotonic time), and the new reading."""
     sample = sample_pid(pid) if pid else None
     if sample is None:
