@@ -471,7 +471,11 @@ def analyze(records: list[dict[str, Any]], args: argparse.Namespace) -> Verdict:
             )
             v.sections.append(series_table(by_pid, long_lived, daemon_pids))
             return v
-        v.add("R-settle first catch-up settled", True, f"settled after {settle.get('secs', '?')}s; the baseline R4 compares starts after it, and R6 and R8 judge only samples after it")
+        v.add(
+            "R-settle first catch-up settled",
+            True,
+            f"settled after {settle.get('secs', '?')}s; the baseline R4 compares starts after it, and R6 and R8 judge only samples after it",
+        )
 
     # ---- R2-R4: memory, descriptors, threads of every long-lived process ----
     marks = {r["name"]: r["t"] for r in records if r.get("kind") == "phase"}
