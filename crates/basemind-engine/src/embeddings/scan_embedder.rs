@@ -5,7 +5,7 @@
 //! #857): a batch is asked of the installed helper first, and a failed batch is embedded in
 //! process.
 
-use super::{SharedEmbedder, known_preset_dimension, model_key};
+use super::{SharedEmbedder, known_preset_dimension, memory_plan, model_key};
 
 /// The scan's [`Embedder`](crate::scan_retrieval::Embedder). `dim` reads the preset table;
 /// `embed_batch` loads a [`SharedEmbedder`] and embeds through it.
@@ -26,6 +26,28 @@ impl ScanEmbedder {
     #[must_use]
     pub fn with_component(component: Option<std::sync::Arc<dyn crate::embed_seam::Embedder>>) -> Self {
         Self { component }
+    }
+}
+
+impl ScanEmbedder {
+    /// The embedder for `spec`, its width and window budget sized to `spec`'s memory ceiling and
+    /// backing off under it.
+    fn embedder(
+        &self,
+        spec: &crate::scan_retrieval::EmbedderSpec<'_>,
+    ) -> Result<SharedEmbedder, crate::scan_retrieval::RetrievalError> {
+        let (threads, batch_tokens) = memory_plan(
+            spec.preset,
+            spec.memory_ceiling_bytes,
+            spec.batch_tokens,
+            spec.max_threads,
+        );
+        Ok(
+            SharedEmbedder::load_with_provider(spec.preset, threads, spec.batch_size, spec.provider)?
+                .with_batch_tokens(batch_tokens)
+                .with_memory_ceiling(spec.memory_ceiling_bytes)
+                .with_component(self.component.clone()),
+        )
     }
 }
 
@@ -52,9 +74,7 @@ impl crate::scan_retrieval::Embedder for ScanEmbedder {
         spec: &crate::scan_retrieval::EmbedderSpec<'_>,
         texts: &[&str],
     ) -> Result<Vec<Vec<f32>>, crate::scan_retrieval::RetrievalError> {
-        SharedEmbedder::load_with_provider(spec.preset, spec.max_threads, spec.batch_size, spec.provider)?
-            .with_batch_tokens(spec.batch_tokens)
-            .with_component(self.component.clone())
+        self.embedder(spec)?
             .embed_batch(texts)
     }
 
@@ -63,9 +83,7 @@ impl crate::scan_retrieval::Embedder for ScanEmbedder {
         spec: &crate::scan_retrieval::EmbedderSpec<'_>,
         query: &str,
     ) -> Result<Vec<f32>, crate::scan_retrieval::RetrievalError> {
-        SharedEmbedder::load_with_provider(spec.preset, spec.max_threads, spec.batch_size, spec.provider)?
-            .with_batch_tokens(spec.batch_tokens)
-            .with_component(self.component.clone())
+        self.embedder(spec)?
             .embed_query(query)
     }
 }

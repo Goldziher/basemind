@@ -81,6 +81,15 @@ pub struct ResourcesConfig {
     #[serde(default = "ResourcesConfig::default_embed_batch_tokens")]
     #[schemars(range(min = 1))]
     pub embed_batch_tokens: usize,
+    /// Ceiling on the memory the embedding may hold resident, in mebibytes, covering the model and
+    /// every call in flight. `0` (auto, the default) uses the resolved `max_footprint_mb`, and no
+    /// bound when that is `"off"` or underivable. The ceiling never fails an embedding: it sizes
+    /// `embed_batch_tokens` and the number of concurrent calls down to what fits (a call is at
+    /// least one full-length chunk, on at least one call), and while the process is near it the
+    /// next window halves, regrowing once there is room. A ceiling the model alone exceeds still
+    /// embeds, one chunk at a time. Applies to the code-search embedder.
+    #[serde(default)]
+    pub embed_memory_mb: usize,
     /// Ceiling on process memory footprint, in mebibytes. Accepts a positive
     /// integer (an explicit ceiling), `0` or `"auto"` (derive one from the
     /// environment — the default), or `"off"` (no ceiling at all).
@@ -163,6 +172,23 @@ impl ResourcesConfig {
         256
     }
 
+    /// The embedding memory ceiling in bytes: `embed_memory_mb` when set, else the resolved
+    /// `max_footprint_mb`. `None` is unbounded.
+    pub fn embed_memory_ceiling_bytes(&self) -> Option<u64> {
+        self.embed_memory_ceiling_bytes_from(crate::sysres::memory_reading)
+    }
+
+    /// [`Self::embed_memory_ceiling_bytes`] reading the memory limit from `reading`.
+    pub fn embed_memory_ceiling_bytes_from(
+        &self,
+        reading: impl FnOnce() -> Option<crate::sysres::MemoryReading>,
+    ) -> Option<u64> {
+        match self.embed_memory_mb {
+            0 => self.max_footprint_mb.resolve_bytes_from(reading),
+            mb => Some((mb as u64).saturating_mul(BYTES_PER_MB)),
+        }
+    }
+
     /// Resolve the effective ONNX embed-thread cap, honouring the deprecated
     /// `[documents].embed_max_threads` alias for back-compat.
     ///
@@ -188,6 +214,7 @@ impl Default for ResourcesConfig {
             max_concurrent_documents: 0,
             embed_batch_size: Self::default_embed_batch_size(),
             embed_batch_tokens: Self::default_embed_batch_tokens(),
+            embed_memory_mb: 0,
             max_footprint_mb: MaxFootprint::default(),
             hard_footprint_percent: 0,
             max_map_cache_mb: Self::default_max_map_cache_mb(),
@@ -610,5 +637,32 @@ mod tests {
         let cfg = ResourcesConfig::default();
         assert_eq!(cfg.effective_embed_threads(8), 8);
         assert_eq!(cfg.effective_embed_threads(0), 0);
+    }
+
+    #[test]
+    fn embed_memory_ceiling_prefers_its_own_setting_then_the_footprint_ceiling() {
+        let none = || None;
+        let explicit = ResourcesConfig {
+            embed_memory_mb: 512,
+            ..ResourcesConfig::default()
+        };
+        assert_eq!(explicit.embed_memory_ceiling_bytes_from(none), Some(512 * BYTES_PER_MB));
+        let footprint = ResourcesConfig {
+            max_footprint_mb: MaxFootprint::Mebibytes(4096),
+            ..ResourcesConfig::default()
+        };
+        assert_eq!(footprint.embed_memory_ceiling_bytes_from(none), Some(4096 * BYTES_PER_MB));
+        let off = ResourcesConfig {
+            max_footprint_mb: MaxFootprint::Keyword(FootprintKeyword::Off),
+            ..ResourcesConfig::default()
+        };
+        assert_eq!(off.embed_memory_ceiling_bytes_from(none), None);
+    }
+
+    #[test]
+    fn embed_memory_mb_defaults_to_auto_and_parses() {
+        assert_eq!(ResourcesConfig::default().embed_memory_mb, 0);
+        let cfg: ResourcesConfig = toml::from_str("embed_memory_mb = 2048\n").expect("parses");
+        assert_eq!(cfg.embed_memory_mb, 2048);
     }
 }

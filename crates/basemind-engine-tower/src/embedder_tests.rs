@@ -20,6 +20,7 @@ fn spec() -> EmbedderSpec<'static> {
         max_threads: 0,
         batch_size: 8,
         batch_tokens: 4096,
+        memory_ceiling_bytes: None,
         provider: OnnxProvider::default(),
     }
 }

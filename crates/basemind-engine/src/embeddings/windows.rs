@@ -26,27 +26,35 @@ pub(super) fn estimated_tokens(text: &str) -> usize {
     text.len().div_ceil(CHARS_PER_TOKEN).clamp(1, MODEL_MAX_TOKENS)
 }
 
-/// Split `texts` into consecutive windows of at most `max_texts` texts (`0` counts as `1`) whose
-/// padded size, `texts in the window x the longest estimate among them`, stays within `max_tokens`.
-/// A text that alone exceeds the budget still gets a window of its own, so every text is embedded.
-/// Order is preserved; the ranges cover `texts` exactly once.
-pub(super) fn plan_windows(texts: &[&str], max_texts: usize, max_tokens: usize) -> Vec<Range<usize>> {
+/// The window starting at `start`: at most `max_texts` texts (`0` counts as `1`) whose padded size,
+/// `texts in the window x the longest estimate among them`, stays within `max_tokens`. A text that
+/// alone exceeds the budget still gets a window of its own, so every text is embedded. `start` must
+/// be inside `texts`.
+pub(super) fn next_window(texts: &[&str], start: usize, max_texts: usize, max_tokens: usize) -> Range<usize> {
     let max_texts = max_texts.max(1);
-    let mut windows = Vec::new();
-    let (mut start, mut longest) = (0, 0);
-    for (index, text) in texts.iter().enumerate() {
+    let mut longest = 0;
+    let mut end = start;
+    for text in &texts[start..] {
         let widest = longest.max(estimated_tokens(text));
-        let count = index - start + 1;
+        let count = end - start + 1;
         if count > 1 && (count > max_texts || count.saturating_mul(widest) > max_tokens) {
-            windows.push(start..index);
-            start = index;
-            longest = estimated_tokens(text);
-        } else {
-            longest = widest;
+            break;
         }
+        longest = widest;
+        end += 1;
     }
-    if start < texts.len() {
-        windows.push(start..texts.len());
+    start..end
+}
+
+/// Split `texts` into consecutive [`next_window`]s under one fixed budget. Order is preserved; the
+/// ranges cover `texts` exactly once.
+pub(super) fn plan_windows(texts: &[&str], max_texts: usize, max_tokens: usize) -> Vec<Range<usize>> {
+    let mut windows = Vec::new();
+    let mut start = 0;
+    while start < texts.len() {
+        let window = next_window(texts, start, max_texts, max_tokens);
+        start = window.end;
+        windows.push(window);
     }
     windows
 }
