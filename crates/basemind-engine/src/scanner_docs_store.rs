@@ -345,7 +345,7 @@ pub(crate) fn sync_document_rows(
     // Upkeep with nothing new to index is pure overhead; a full pass still runs it, so an index
     // missing from an earlier failed upkeep is built.
     if (full || written > 0 || deleted)
-        && let Err(error) = doc_store.maintain_indexes()
+        && let Err(error) = doc_store.maintain_indexes_paced(full)
     {
         tracing::warn!(?error, "document index upkeep failed; searches scan the unindexed rows");
     }

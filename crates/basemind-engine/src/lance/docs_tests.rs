@@ -375,6 +375,7 @@ fn a_writer_open_after_a_search_open_keeps_its_store_and_later_searches_answer()
         .unwrap(),
         gate: sweep_gate(&path),
         created: true,
+        upkeep: crate::lance::upkeep::UpkeepThrottle::default(),
     };
     seed(&seeding);
     drop(seeding);
