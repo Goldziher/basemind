@@ -150,6 +150,7 @@ fn index_for(column: &str) -> Index {
 pub struct DocStore {
     lance: LanceStore,
     gate: SweepGate,
+    upkeep: super::upkeep::UpkeepThrottle,
     /// Opened by [`Self::open`], which creates missing tables: a writer may reuse the handle. One
     /// [`Self::shared_existing`] opened has only the tables it found.
     created: bool,
@@ -179,6 +180,7 @@ impl DocStore {
         Ok(Self {
             lance,
             gate: sweep_gate(dir),
+            upkeep: super::upkeep::UpkeepThrottle::default(),
             created: true,
         })
     }
@@ -246,6 +248,7 @@ impl DocStore {
         let store = Self {
             lance: LanceStore::open_existing(dir, dim, model)?,
             gate: sweep_gate(dir),
+            upkeep: super::upkeep::UpkeepThrottle::default(),
             created: false,
         };
         handles.insert(dir.to_path_buf(), store.clone());
@@ -599,6 +602,24 @@ impl DocStore {
         })
         .map_err(|error| RetrievalError::store(&error))?;
         self.lance.maintain(super::SCAN_RETENTION)
+    }
+
+    /// [`maintain_indexes`](Self::maintain_indexes), paced: a scan that is not `full` skips it while
+    /// the last upkeep's cost has not earned the wait ([`super::upkeep::UpkeepThrottle`]), so a long
+    /// run of small batches does not pay the whole store's upkeep for each. A `full` pass always runs
+    /// it. Returns whether it ran.
+    ///
+    /// # Errors
+    ///
+    /// As [`maintain_indexes`](Self::maintain_indexes).
+    pub fn maintain_indexes_paced(&self, full: bool) -> Result<bool, RetrievalError> {
+        if !full && !self.upkeep.due(std::time::Instant::now()) {
+            return Ok(false);
+        }
+        let started = std::time::Instant::now();
+        self.maintain_indexes()?;
+        self.upkeep.record(std::time::Instant::now(), started.elapsed());
+        Ok(true)
     }
 
     /// What a search can use: whether the full-text index exists (the lexical lane fails without

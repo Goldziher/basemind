@@ -29,6 +29,8 @@ pub mod runtime;
 pub mod schema;
 pub mod session;
 pub mod stats;
+#[cfg(feature = "documents")]
+pub(crate) mod upkeep;
 
 pub use crate::lance_rows::MemoryStamps;
 pub use batch::{BATCH_MAX_DOCS, BATCH_MAX_ROWS, PendingBatch, SCAN_RETENTION};
