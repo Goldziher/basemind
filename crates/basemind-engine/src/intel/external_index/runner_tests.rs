@@ -161,3 +161,35 @@ mod unix {
         assert_eq!(read_sidecar(&dir.path().join("c.scip")), None);
     }
 }
+
+#[test]
+fn the_clang_preset_follows_the_database_the_repository_holds() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut clang = entry("index.scip");
+    clang.languages = vec!["cpp".to_string()];
+    let at_root = plan(dir.path(), &config(vec![clang.clone()]));
+    assert_eq!(planned(&at_root[0]).command.program, "scip-clang");
+    assert_eq!(planned(&at_root[0]).command.args, ["--compdb-path=compile_commands.json"]);
+
+    std::fs::create_dir_all(dir.path().join("build")).expect("mkdir");
+    std::fs::write(dir.path().join("build/compile_commands.json"), "[]").expect("write");
+    let in_build = plan(dir.path(), &config(vec![clang]));
+    assert_eq!(
+        planned(&in_build[0]).command.args,
+        ["--compdb-path=build/compile_commands.json"]
+    );
+}
+
+#[test]
+fn the_ruby_preset_adds_the_root_only_without_a_sorbet_config() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut ruby = entry("index.scip");
+    ruby.languages = vec!["ruby".to_string()];
+    let bare = plan(dir.path(), &config(vec![ruby.clone()]));
+    assert_eq!(planned(&bare[0]).command.args, ["--index-file", "index.scip", "."]);
+
+    std::fs::create_dir_all(dir.path().join("sorbet")).expect("mkdir");
+    std::fs::write(dir.path().join("sorbet/config"), "--dir=.\n").expect("write");
+    let sorbet = plan(dir.path(), &config(vec![ruby]));
+    assert_eq!(planned(&sorbet[0]).command.args, ["--index-file", "index.scip"]);
+}

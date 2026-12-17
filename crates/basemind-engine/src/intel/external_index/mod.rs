@@ -8,6 +8,10 @@
 //! - [`discover`] finds artefacts on disk and resolves the configured entries.
 //! - [`toolchain`] names, per family, the indexer, its build inputs and the command that would
 //!   produce an index, and reports which of them are present.
+//! - [`prepare`] checks what an indexer needs beyond its binary (a compilation database for
+//!   `scip-clang`, a Sorbet-style input for `scip-ruby`) and names the fix.
+//! - [`release`] pins the downloadable indexer releases and plans a download under the offline and
+//!   mirror rules.
 //! - [`run`] is the opt-in runner behind `scan --external-indexes`: a child process under a
 //!   wall-clock limit, its output captured to a log and its output path checked.
 //! - [`runner`] plans one command per configured entry (its `command`, or its family's preset) and
@@ -18,7 +22,9 @@
 //! With the default configuration none of them is called, which the tests assert.
 
 pub mod discover;
+pub mod prepare;
 pub mod record;
+pub mod release;
 pub mod run;
 pub mod runner;
 pub mod staleness;

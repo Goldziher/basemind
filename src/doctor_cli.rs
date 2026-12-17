@@ -221,7 +221,7 @@ fn age_label(modified: Option<std::time::SystemTime>) -> String {
 /// would produce an index. It reads the file system and runs each found indexer once with its
 /// version flag; it never runs a build and reads no index.
 fn check_external_indexes(root: &Path) -> Vec<Check> {
-    use basemind::intel::external_index::{discover, resolve_configured, toolchain};
+    use basemind::intel::external_index::{discover, prepare, resolve_configured, toolchain};
     let config = match basemind::config::overrides::load_with_overrides(root, None, None) {
         Ok(loaded) => loaded.config,
         Err(_) => basemind::config::default_for_root(root),
@@ -262,6 +262,11 @@ fn check_external_indexes(root: &Path) -> Vec<Check> {
     if applicable.is_empty() {
         checks.push(Check::new("indexers", Level::Ok, "no indexer build inputs found"));
     }
+    checks.extend(
+        prepare::setup_notes(root, &path_dirs)
+            .into_iter()
+            .map(|note| Check::new("indexers", Level::Warn, note)),
+    );
     checks.extend(
         applicable
             .into_iter()
