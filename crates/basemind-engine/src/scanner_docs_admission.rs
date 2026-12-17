@@ -77,10 +77,10 @@ const BINARY_MIME: &[&str] = &[
 /// never offered to the helper and its content is never indexed: PDF, email, HTML and the Office
 /// and OpenDocument families were missing once, which left `docs_search` with no hit for them.
 /// The values are the ones the xberg detector reports for the same extensions — the table is
-/// compared against it in this module's tests — so the ungated lane and the xberg lane
+/// compared against it in `scanner_docs`'s tests — so the ungated lane and the xberg lane
 /// store the same `mime_type` for the same file. A format this table does not name has no type in
 /// this build, and therefore no extraction.
-const UNSTACKED_MIME: &[(&str, &str)] = &[
+pub(crate) const UNSTACKED_MIME: &[(&str, &str)] = &[
     ("md", "text/markdown"),
     ("markdown", "text/markdown"),
     ("txt", "text/plain"),
@@ -303,20 +303,6 @@ mod tests {
                 should_extract_document_unstacked(Path::new(name), &DocumentsConfig::default(), None, true).as_deref(),
                 Some(mime),
                 "{name} is admitted to the component lane"
-            );
-        }
-    }
-
-    /// Every type the table reports is the one the xberg detector reports.
-    #[cfg(all(feature = "documents", feature = "intelligence"))]
-    #[test]
-    fn every_unstacked_type_is_the_one_the_xberg_detector_reports() {
-        for (extension, mime) in UNSTACKED_MIME {
-            let name = format!("sample.{extension}");
-            assert_eq!(
-                crate::scanner_docs::detect_document_mime(Path::new(&name)).as_deref(),
-                Some(*mime),
-                "{name}: the table and the xberg detector disagree"
             );
         }
     }
