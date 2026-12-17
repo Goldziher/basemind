@@ -48,6 +48,7 @@ pub(super) fn next_window(texts: &[&str], start: usize, max_texts: usize, max_to
 
 /// Split `texts` into consecutive [`next_window`]s under one fixed budget. Order is preserved; the
 /// ranges cover `texts` exactly once.
+#[cfg(test)]
 pub(super) fn plan_windows(texts: &[&str], max_texts: usize, max_tokens: usize) -> Vec<Range<usize>> {
     let mut windows = Vec::new();
     let mut start = 0;

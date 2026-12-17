@@ -117,7 +117,8 @@ pub fn generate_compdb(root: &Path, path_dirs: &[PathBuf], timeout: Duration) ->
             let mut args: Vec<String> = CMAKE_ARGS.iter().map(ToString::to_string).collect();
             args.push(CMAKE_EXPORT.to_string());
             let command = IndexerCommand {
-                program: "cmake".to_string(),
+                program: find_on_path("cmake", path_dirs)
+                    .map_or_else(|| "cmake".to_string(), |found| found.display().to_string()),
                 args,
                 output: root.join(BUILD_COMPDB),
                 directory: false,

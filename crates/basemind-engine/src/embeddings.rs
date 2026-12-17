@@ -205,7 +205,7 @@ pub struct SharedEmbedder {
     /// global pool.
     max_embed_threads: usize,
     /// Padded-token budget of one model call (`[resources] embed_batch_tokens`); see
-    /// [`windows::plan_windows`].
+    /// [`windows::next_window`].
     batch_tokens: usize,
     /// Resident-memory ceiling the window budget backs off under (`[resources] embed_memory_mb`).
     memory_ceiling: Option<u64>,

@@ -102,7 +102,7 @@ fn generating_runs_the_cmake_configure_step_and_returns_the_build_database() {
     touch(dir.path(), CMAKE_LISTS);
     let bin = repo();
     let stub = bin.path().join("cmake");
-    std::fs::write(&stub, "#!/bin/sh\nprintf '%s ' \"$@\" > build/args.txt\necho '[]' > build/compile_commands.json\n")
+    std::fs::write(&stub, "#!/bin/sh\nmkdir -p build\nprintf '%s ' \"$@\" > build/args.txt\necho '[]' > build/compile_commands.json\n")
         .expect("write");
     std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).expect("chmod");
     let dirs = vec![bin.path().to_path_buf()];
