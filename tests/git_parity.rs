@@ -52,6 +52,27 @@ fn git_one(repo: &Path, args: &[&str]) -> Option<String> {
     git_lines(repo, args).into_iter().next()
 }
 
+/// Asserts `got` lists the same commits as `expected` in the same order, except that commits sharing a
+/// committer timestamp may swap: git breaks such a tie by its walk's queue order, which an index of
+/// stored commits does not reproduce and which carries no history meaning.
+fn assert_same_order_up_to_ties(repo: &Path, got: &[String], expected: &[String], what: &str) {
+    let timestamps = |shas: &[String]| -> Vec<String> {
+        shas.iter()
+            .map(|sha| git_one(repo, &["show", "-s", "--format=%ct", sha]).expect("commit time"))
+            .collect()
+    };
+    let mut got_sorted = got.to_vec();
+    let mut expected_sorted = expected.to_vec();
+    got_sorted.sort();
+    expected_sorted.sort();
+    assert_eq!(got_sorted, expected_sorted, "{what}: the commit sets differ");
+    assert_eq!(
+        timestamps(got),
+        timestamps(expected),
+        "{what}: order differs beyond commits sharing a timestamp"
+    );
+}
+
 /// The repo under test, or `None` to skip.
 fn target_repo() -> Option<PathBuf> {
     let raw = std::env::var("BASEMIND_GIT_PARITY_REPO").ok()?;
@@ -144,9 +165,11 @@ fn recent_and_path_history_match_real_git() {
         .into_iter()
         .map(|c| c.sha)
         .collect();
-    assert_eq!(
-        idx_recent, git_recent,
-        "recent_commits must match `git log <head>` newest-first, exactly"
+    assert_same_order_up_to_ties(
+        &repo,
+        &idx_recent,
+        &git_recent,
+        "recent_commits must match `git log <head>` newest-first",
     );
 
     // The index lists a merge only for what it changed against every parent (`git log --cc`), where
@@ -177,9 +200,11 @@ fn recent_and_path_history_match_real_git() {
             .into_iter()
             .map(|c| c.sha)
             .collect();
-        assert_eq!(
-            idx_touch, git_touch,
-            "commits_touching({path}) must match `git log --full-history -- <path>`"
+        assert_same_order_up_to_ties(
+            &repo,
+            &idx_touch,
+            &git_touch,
+            &format!("commits_touching({path}) must match `git log --full-history -- <path>`"),
         );
         eprintln!(
             "git_parity: commits_touching({path}) — {} commits match",
