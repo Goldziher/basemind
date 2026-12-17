@@ -342,6 +342,7 @@ fn grep_cases(root: &Path) -> Vec<Case> {
 
 fn refs_cases(root: &Path) -> Vec<Case> {
     let call = line_of(root, FIND, "any(|target| within_one_edit(");
+    let defined = line_of(root, FIND, "fn within_one_edit(");
     let grade = move |only_in: Option<&'static str>| {
         judge(move |body| {
             let (mut judgement, places) = grade_refs(body, only_in);
@@ -371,15 +372,14 @@ fn refs_cases(root: &Path) -> Vec<Case> {
             json!({ "name": "within_one_edit", "relation": "definition", "path": FIND, "line": call }),
             judge(move |body| {
                 let mut judgement = Judgement::default();
-                let text = body.to_string();
-                // Rust has no precise engine and no locals query (`intel::resolve::supports`), so the
-                // relation answers the reference's own location with the documented note. Pin that
-                // refusal; a definition it cannot resolve would be a false canary.
-                if text.contains(FIND) && text.contains("unsupported for rust") {
+                // Rust has a tree-sitter `locals` query (`intel::resolve::supports`), so the relation
+                // resolves the call to the function's own definition.
+                let definition = &body["definition"];
+                if definition["path"] == FIND && definition["name"] == "within_one_edit" && definition["line"] == defined {
                     judgement.hit();
                 } else {
                     judgement.miss(format!(
-                        "expected the documented Rust refusal at {FIND}:{call}; answered {text}"
+                        "expected the definition of within_one_edit at {FIND}:{defined} for the call at {FIND}:{call}; answered {body}"
                     ));
                 }
                 judgement
