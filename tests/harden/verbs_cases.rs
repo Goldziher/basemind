@@ -375,7 +375,10 @@ fn refs_cases(root: &Path) -> Vec<Case> {
                 // Rust has a tree-sitter `locals` query (`intel::resolve::supports`), so the relation
                 // resolves the call to the function's own definition.
                 let definition = &body["definition"];
-                if definition["path"] == FIND && definition["name"] == "within_one_edit" && definition["line"] == defined {
+                if definition["path"] == FIND
+                    && definition["name"] == "within_one_edit"
+                    && definition["line"] == defined
+                {
                     judgement.hit();
                 } else {
                     judgement.miss(format!(
