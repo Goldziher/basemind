@@ -14,8 +14,9 @@
 #   ty      gated: peak RSS <= 25% of stackgraph's, wall <= stackgraph's
 #   hybrid  gated: wall <= 1.35x stackgraph's; peak RSS is reported as a percentage over stackgraph's
 #           (measured +16% on pallets/flask, so it is not held to a budget)
-# The attribute coverage bar (hybrid keeps >= 95% of stackgraph's attribute edges) is read from
-# vs_hybrid/summary.tsv: `only_a_attribute` counts the attribute edges stackgraph has and hybrid lacks.
+# The attribute coverage bar (hybrid keeps >= 95% of stackgraph's attribute uses) is asserted by
+# python_resolver_sample.py coverage. The 60 + 60 sample judgement material is written to
+# <out-dir>/sample.md (seeded by --seed, default 11; --sample sets the per-kind count, default 60).
 # Needs a build with ty: cargo build --release --example python_resolver_dump --features code-intel-ty
 set -euo pipefail
 
@@ -29,10 +30,13 @@ corpus="$1"
 out="$2"
 shift 2
 extra=()
+seed=11
+count=60
 while [[ $# -gt 0 ]]; do
   case "$1" in
   --sample | --seed)
     extra+=("$1" "${2:?missing value for $1}")
+    [[ "$1" == --seed ]] && seed="$2" || count="$2"
     shift 2
     ;;
   *) usage ;;
@@ -93,5 +97,10 @@ check "ty peak RSS <= 25% of stackgraph" "$(awk -v a="$ty_rss" -v b="$sg_rss" 'B
 check "ty wall <= stackgraph" "$(awk -v a="$ty_wall" -v b="$sg_wall" 'BEGIN {print (a <= b)}')"
 awk -v a="$hy_rss" -v b="$sg_rss" 'BEGIN {printf "INFO  hybrid peak RSS %+.1f%% over stackgraph (opt-in cost, not gated)\n", (a / b - 1) * 100}'
 check "hybrid wall <= 1.35x stackgraph" "$(awk -v a="$hy_wall" -v b="$sg_wall" 'BEGIN {print (a <= 1.35 * b)}')"
-echo "Judge the 60 + 60 samples by reading the source, then record the numbers (docs/hardening.md)."
+sampler="$root/scripts/python_resolver_sample.py"
+check "hybrid keeps >= 95% of stackgraph's attribute uses" \
+  "$(python3 -I "$sampler" coverage --root "$corpus" --runs "$out" --min 0.95 >"$out/coverage.txt" && echo 1 || echo 0)"
+cat "$out/coverage.txt"
+python3 -I "$sampler" sample --root "$corpus" --runs "$out" --out "$out/sample.md" --seed "$seed" --count "$count"
+echo "Grade $out/sample.md by reading the source, then record the numbers (docs/hardening.md)."
 exit "$verdict"

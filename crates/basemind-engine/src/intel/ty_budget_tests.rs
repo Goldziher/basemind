@@ -1,11 +1,15 @@
 //! The per-worker memory and CPU budgets of the ty engine (#773), measured over a corpus named by
 //! `BASEMIND_TY_BUDGET_CORPUS` (a directory of Python files; synthetic or public, never committed).
-//! The tests are `#[ignore]`d because they need that corpus and a quiet machine:
+//! Unset, the corpus is `target/python-corpus/flask`, which `scripts/fetch_python_corpus.sh`
+//! fetches at a pinned commit. The tests are `#[ignore]`d because they need that corpus and a quiet
+//! machine:
 //!
 //! ```text
-//! BASEMIND_TY_BUDGET_CORPUS=/path/to/corpus cargo test --release -p basemind-engine \
-//!     --features code-intel-ty -- --ignored ty_budget
+//! bash scripts/fetch_python_corpus.sh
+//! cargo test --release -p basemind-engine --features code-intel-ty -- --ignored ty_budget
 //! ```
+//!
+//! Set `BASEMIND_TY_BUDGET_CORPUS=/path/to/corpus` to measure another tree.
 //!
 //! The cross-engine budgets (peak RSS and wall time against the stack-graph rules, the `__text`
 //! growth of the `full` binary) need one process per engine and are checked by
@@ -26,8 +30,15 @@ const CONTENDING_WORKERS: usize = 8;
 /// The most files the budget tests resolve.
 const MAX_FILES: usize = 2_000;
 
+/// The corpus `scripts/fetch_python_corpus.sh` fetches when `BASEMIND_TY_BUDGET_CORPUS` is unset.
+fn default_corpus() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/python-corpus/flask")
+}
+
 fn corpus() -> Option<PathBuf> {
-    std::env::var_os("BASEMIND_TY_BUDGET_CORPUS").map(PathBuf::from)
+    std::env::var_os("BASEMIND_TY_BUDGET_CORPUS")
+        .map(PathBuf::from)
+        .or_else(|| Some(default_corpus()).filter(|root| root.is_dir()))
 }
 
 fn python_files(root: &Path) -> Vec<PathBuf> {
@@ -64,9 +75,9 @@ fn rss_bytes() -> u64 {
 }
 
 #[test]
-#[ignore = "needs BASEMIND_TY_BUDGET_CORPUS and a quiet machine"]
+#[ignore = "needs the corpus (scripts/fetch_python_corpus.sh or BASEMIND_TY_BUDGET_CORPUS) and a quiet machine"]
 fn ty_budget_worker_retention_stays_under_the_cap() {
-    let root = corpus().expect("set BASEMIND_TY_BUDGET_CORPUS to a directory of Python files");
+    let root = corpus().expect("run scripts/fetch_python_corpus.sh or set BASEMIND_TY_BUDGET_CORPUS");
     let files = python_files(&root);
     assert!(!files.is_empty(), "no .py files under {}", root.display());
     let handle = std::thread::spawn(move || {
@@ -102,9 +113,9 @@ fn ty_budget_worker_retention_stays_under_the_cap() {
 }
 
 #[test]
-#[ignore = "needs BASEMIND_TY_BUDGET_CORPUS"]
+#[ignore = "needs the corpus (scripts/fetch_python_corpus.sh or BASEMIND_TY_BUDGET_CORPUS)"]
 fn ty_budget_results_do_not_depend_on_the_files_resolved_before() {
-    let root = corpus().expect("set BASEMIND_TY_BUDGET_CORPUS to a directory of Python files");
+    let root = corpus().expect("run scripts/fetch_python_corpus.sh or set BASEMIND_TY_BUDGET_CORPUS");
     let files = python_files(&root);
     let sources: Vec<Vec<u8>> = files
         .iter()
@@ -132,9 +143,9 @@ fn ty_budget_results_do_not_depend_on_the_files_resolved_before() {
 }
 
 #[test]
-#[ignore = "needs BASEMIND_TY_BUDGET_CORPUS and a quiet machine"]
+#[ignore = "needs the corpus (scripts/fetch_python_corpus.sh or BASEMIND_TY_BUDGET_CORPUS) and a quiet machine"]
 fn ty_budget_many_workers_share_a_bounded_number_of_databases() {
-    let root = corpus().expect("set BASEMIND_TY_BUDGET_CORPUS to a directory of Python files");
+    let root = corpus().expect("run scripts/fetch_python_corpus.sh or set BASEMIND_TY_BUDGET_CORPUS");
     let files = python_files(&root);
     assert!(!files.is_empty(), "no .py files under {}", root.display());
     let before = rss_bytes();
