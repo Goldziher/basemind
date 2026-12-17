@@ -18,6 +18,9 @@ pub mod edge_diff;
 /// Opt-in use of indexes built by a language's own indexer: discovery, toolchain detection, the runner and staleness.
 pub mod external_index;
 pub mod file_resolver;
+/// Spike #827: Terraform address references resolved with `hcl-edit` (feature `code-intel-hcl-spike`).
+#[cfg(feature = "code-intel-hcl-spike")]
+pub mod hcl_spike;
 /// Imports, exports and name-based import uses of the languages whose `locals` query binds no import (Swift, Scala).
 #[cfg(feature = "code-intel-stack")]
 pub(crate) mod import_use_facts;
