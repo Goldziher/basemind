@@ -41,6 +41,21 @@ executable = { build = "bash ../../scripts/build-component.sh resolver-python {t
   "scripts/build-component.sh",
 ] }
 
+# ~keep rust-analyzer's name resolution as an opt-in helper (#842). It lives in a Cargo workspace of its
+# ~keep own, because rust-analyzer needs salsa `^0.28.6` and the root lockfile holds ty's `=0.28.5`, so its
+# ~keep fingerprint covers that crate's own lockfile and the build script takes its manifest path.
+[[crates.components]]
+name = "resolver-rust"
+producer_language = "executable"
+producer_dir = "crates/basemind-component-resolver-rust"
+provides = [{ contract = "basemind", implementation = "RustComponent" }]
+targets = ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
+executable = { build = "bash ../../scripts/build-component.sh resolver-rust {target} {profile} {out}", toolchain_version_cmd = "rustc --version", inputs = [
+  "crates/basemind-component-resolver-rust",
+  "crates/basemind-component-protocol",
+  "scripts/build-component.sh",
+] }
+
 # ~keep The document tier's extraction as a helper (#855). It links xberg, which the release ships
 # ~keep to the core today too; the next slice removes that dependency from the core.
 [[crates.components]]

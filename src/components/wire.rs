@@ -15,7 +15,7 @@ use std::time::Duration;
 use ahash::AHashMap;
 
 use basemind_component_protocol::Configure;
-use basemind_engine::config::{ComponentInstall, ComponentOnMissing, ConfigV1};
+use basemind_engine::config::{ComponentInstall, ComponentOnMissing, ConfigV1, RustResolver};
 use basemind_engine::embed_seam::{Embedder, install_host as install_embed_host};
 #[cfg(feature = "intelligence")]
 use basemind_engine::embeddings::{Reranker, install_host as install_rerank_host};
@@ -34,6 +34,7 @@ use basemind_engine::workspace_id::GroupId;
 use super::host::RerankHelperProxy;
 use super::host::{DocumentHelperProxy, SemanticHelperProxy};
 use super::host::{Limits, ModuleHelperProxy, Supervisor, SupervisorOptions};
+use super::routed::RoutedResolver;
 use super::{InstallPolicy, Registry, RegistryOptions};
 
 /// The module component this build knows how to run.
@@ -41,6 +42,13 @@ pub const MODULE_COMPONENT: &str = "resolver-python";
 
 /// The engine id the component answers targets for.
 pub const MODULE_ENGINE: &str = "ty";
+
+/// The Rust module component this build knows how to run (`[code_intel] rust_resolver =
+/// "rust-analyzer"`).
+pub const RUST_COMPONENT: &str = "resolver-rust";
+
+/// The engine id the Rust module component answers targets for.
+pub const RUST_ENGINE: &str = "rust-analyzer";
 
 /// The documents component this build knows how to run.
 pub const DOCUMENTS_COMPONENT: &str = "documents";
@@ -78,6 +86,7 @@ pub fn background_installs() -> bool {
 pub fn component_languages(component: &str) -> &'static [&'static str] {
     match component {
         MODULE_COMPONENT => &["python"],
+        RUST_COMPONENT => &["rust"],
         _ => &[],
     }
 }
@@ -242,36 +251,101 @@ fn vector_for(request: &VectorHostRequest<'_>) -> Option<Arc<dyn VectorBackend>>
     Some(Arc::new(backend))
 }
 
-/// The module resolver `root`'s installed component backs, when it may run for that repository.
+/// The module resolver `root`'s installed components back, when they may run for that repository:
+/// the Python helper, and the Rust one when `[code_intel] rust_resolver = "rust-analyzer"`.
 fn resolver_for(root: &Path) -> Option<Arc<dyn ModuleResolver>> {
     let config = crate::config::load(root).unwrap_or_else(|_| ConfigV1::with_defaults());
+    let python = python_resolver_for(root, &config);
+    match rust_resolver_for(root, &config) {
+        Some(rust) => Some(Arc::new(RoutedResolver::new(python, rust))),
+        None => python,
+    }
+}
+
+/// The Python module resolver the `resolver-python` component backs.
+fn python_resolver_for(root: &Path, config: &ConfigV1) -> Option<Arc<dyn ModuleResolver>> {
     if !config.components.allows(MODULE_COMPONENT) {
         return None;
     }
-    let options = RegistryOptions::from_config();
-    let registry = match Registry::embedded(&options) {
-        Ok(Some(registry)) => registry,
-        Ok(None) => return unavailable(&config),
-        Err(error) => {
-            tracing::warn!(%error, "the component lock could not be read; the built-in engines answer");
-            return unavailable(&config);
-        }
+    let Some(registry) = embedded_registry(MODULE_COMPONENT) else {
+        return unavailable(config, MODULE_COMPONENT);
     };
-    let supervisor = Supervisor::new(Arc::new(registry), supervisor_options(root, &config));
+    let supervisor = Supervisor::new(registry, supervisor_options(root, config));
     let proxy = ModuleHelperProxy::new(supervisor, MODULE_COMPONENT, MODULE_ENGINE)
         .required(config.components.on_missing == ComponentOnMissing::Fail);
     Some(Arc::new(proxy))
 }
 
+/// The Rust module resolver the `resolver-rust` component backs, only when the repository asked for
+/// it. The helper is configured with the repository root, the deep mode's budgets and the memory
+/// ceiling it holds itself to.
+fn rust_resolver_for(root: &Path, config: &ConfigV1) -> Option<Arc<dyn ModuleResolver>> {
+    if config.code_intel.rust_resolver != RustResolver::RustAnalyzer || !config.components.allows(RUST_COMPONENT) {
+        return None;
+    }
+    let Some(registry) = embedded_registry(RUST_COMPONENT) else {
+        return unavailable(config, RUST_COMPONENT);
+    };
+    let mut options = supervisor_options(root, config);
+    options.configure = Some(rust_configure(root, config));
+    let supervisor = Supervisor::new(registry, options);
+    let proxy = ModuleHelperProxy::new(supervisor, RUST_COMPONENT, RUST_ENGINE)
+        .required(config.components.on_missing == ComponentOnMissing::Fail);
+    Some(Arc::new(proxy))
+}
+
+/// The embedded component registry, or `None` (with the reason logged) when this build has no
+/// usable lock for `component`.
+fn embedded_registry(component: &str) -> Option<Arc<Registry>> {
+    match Registry::embedded(&RegistryOptions::from_config()) {
+        Ok(Some(registry)) => Some(Arc::new(registry)),
+        Ok(None) => None,
+        Err(error) => {
+            tracing::warn!(%error, component, "the component lock could not be read; the built-in engines answer");
+            None
+        }
+    }
+}
+
 /// The resolver a `fail` policy needs when no usable lock exists: every lookup misses, and the first
 /// one makes the scan report the missing component. `fallback` answers `None`.
-fn unavailable(config: &ConfigV1) -> Option<Arc<dyn ModuleResolver>> {
+fn unavailable(config: &ConfigV1, component: &str) -> Option<Arc<dyn ModuleResolver>> {
     match config.components.on_missing {
         ComponentOnMissing::Fail => Some(Arc::new(UnavailableResolver {
-            component: MODULE_COMPONENT.to_owned(),
+            component: component.to_owned(),
             called: std::sync::atomic::AtomicBool::new(false),
         })),
         ComponentOnMissing::Fallback => None,
+    }
+}
+
+/// The session configuration a `resolver-rust` helper runs under: the repository root, the deep
+/// mode's budgets with the mode switched on, and the memory ceiling, as `basemind.toml` syntax, with
+/// a generation derived from them so a changed setting is a new session.
+fn rust_configure(root: &Path, config: &ConfigV1) -> Configure {
+    use std::hash::{Hash, Hasher};
+
+    let analyzer = &config.code_intel.rust_analyzer;
+    let root = toml::Value::String(root.to_string_lossy().into_owned());
+    let mut toml = format!(
+        "root = {root}\n\n[code_intel.rust_analyzer]\nenabled = true\nmax_files = {}\nload_timeout_secs = {}\n\
+         batch_timeout_secs = {}\nbuild_scripts = {}\nproc_macros = {}\n",
+        analyzer.max_files,
+        analyzer.load_timeout_secs,
+        analyzer.batch_timeout_secs,
+        analyzer.build_scripts,
+        analyzer.proc_macros,
+    );
+    if let Some(memory_mb) = config.components.limits.memory_mb {
+        toml.push_str(&format!("\n[components.limits]\nmemory_mb = {memory_mb}\n"));
+    }
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    toml.hash(&mut hasher);
+    let generation = hasher.finish();
+    Configure {
+        config_id: generation,
+        fingerprint: format!("resolver-rust:{generation}"),
+        toml,
     }
 }
 
@@ -566,6 +640,7 @@ mod tests {
     #[test]
     fn should_scope_a_component_to_its_languages() {
         assert_eq!(component_languages(MODULE_COMPONENT), ["python"]);
+        assert_eq!(component_languages(RUST_COMPONENT), ["rust"]);
         assert!(component_languages("documents").is_empty());
         assert!(component_languages("").is_empty());
     }
@@ -641,5 +716,59 @@ mod tests {
         assert_eq!(retired, ["gone"], "only the vanished root's supervisor is stopped");
         assert!(cache.contains_key(kept.path()));
         assert!(!cache.contains_key(&gone_root));
+    }
+
+    fn rust_analyzer_config() -> ConfigV1 {
+        let mut config = ConfigV1::with_defaults();
+        config.code_intel.rust_resolver = RustResolver::RustAnalyzer;
+        config
+    }
+
+    #[test]
+    fn should_send_the_rust_helper_its_root_budgets_and_memory_ceiling() {
+        let mut config = rust_analyzer_config();
+        config.code_intel.rust_analyzer.max_files = 7;
+        config.code_intel.rust_analyzer.proc_macros = true;
+        config.components.limits.memory_mb = Some(1536);
+        let configure = rust_configure(Path::new("/work/repo"), &config);
+        let table: toml::Table = toml::from_str(&configure.toml).expect("the payload is TOML");
+        assert_eq!(table["root"].as_str(), Some("/work/repo"));
+        let analyzer = &table["code_intel"]["rust_analyzer"];
+        assert_eq!(analyzer["enabled"].as_bool(), Some(true));
+        assert_eq!(analyzer["max_files"].as_integer(), Some(7));
+        assert_eq!(analyzer["proc_macros"].as_bool(), Some(true));
+        assert_eq!(table["components"]["limits"]["memory_mb"].as_integer(), Some(1536));
+
+        config.code_intel.rust_analyzer.max_files = 8;
+        let changed = rust_configure(Path::new("/work/repo"), &config);
+        assert_ne!(configure.config_id, changed.config_id, "a changed setting is a new session");
+    }
+
+    #[test]
+    fn should_leave_the_ceiling_out_of_the_payload_when_none_is_set() {
+        let configure = rust_configure(Path::new("/work/repo"), &rust_analyzer_config());
+        assert!(!configure.toml.contains("memory_mb"), "{}", configure.toml);
+    }
+
+    #[test]
+    fn should_run_no_rust_helper_unless_the_repository_chose_rust_analyzer() {
+        let root = Path::new("/work/repo");
+        assert!(rust_resolver_for(root, &ConfigV1::with_defaults()).is_none());
+        let mut disabled = rust_analyzer_config();
+        disabled.components.disable = vec![RUST_COMPONENT.to_owned()];
+        assert!(rust_resolver_for(root, &disabled).is_none(), "a disabled component never runs");
+    }
+
+    #[test]
+    fn should_fall_back_or_fail_for_rust_when_this_build_has_no_lock() {
+        let root = Path::new("/work/repo");
+        let mut config = rust_analyzer_config();
+        assert!(rust_resolver_for(root, &config).is_none(), "a fallback policy answers with the built-in engine");
+        config.components.on_missing = ComponentOnMissing::Fail;
+        let resolver = rust_resolver_for(root, &config).expect("a fail policy keeps a resolver to report with");
+        assert!(resolver.required());
+        resolver.resolve("lib.rs", &import());
+        let failure = resolver.failure().expect("a lookup was asked and unanswered");
+        assert!(failure.contains(RUST_COMPONENT), "{failure}");
     }
 }

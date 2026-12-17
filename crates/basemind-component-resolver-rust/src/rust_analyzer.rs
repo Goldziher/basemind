@@ -12,7 +12,7 @@ use ra_ap_load_cargo::{LoadCargoConfig, ProcMacroServerChoice, load_workspace_at
 use ra_ap_project_model::CargoConfig;
 use ra_ap_vfs::{Vfs, VfsPath};
 
-use crate::analyzer::{Analyzer, AnalyzerError, Loader};
+use crate::analyzer::{Analyzer, AnalyzerError, DefinitionSpan, Loader};
 use crate::settings::Settings;
 
 /// Loads a Cargo workspace into rust-analyzer's analysis host.
@@ -66,9 +66,11 @@ impl RustAnalyzer {
     }
 }
 
-impl Analyzer for RustAnalyzer {
-    fn definition_file(&mut self, importer: &str, offset: usize) -> Result<Option<String>, AnalyzerError> {
-        let path = VfsPath::new_real_path(format!("{}/{importer}", self.root));
+impl RustAnalyzer {
+    /// The name span of the item named at `offset` of `file`, with its file's repository path, or
+    /// `None` when the engine names nothing or a file outside the repository.
+    fn target(&self, file: &str, offset: usize) -> Result<Option<DefinitionSpan>, AnalyzerError> {
+        let path = VfsPath::new_real_path(format!("{}/{file}", self.root));
         let Some((file_id, excluded)) = self.vfs.file_id(&path) else {
             return Ok(None);
         };
@@ -76,7 +78,7 @@ impl Analyzer for RustAnalyzer {
             return Ok(None);
         }
         let offset = TextSize::try_from(offset)
-            .map_err(|error| AnalyzerError::new(format!("offset {offset} in {importer}: {error}")))?;
+            .map_err(|error| AnalyzerError::new(format!("offset {offset} in {file}: {error}")))?;
         let config = GotoDefinitionConfig {
             ra_fixture: RaFixtureConfig::default(),
         };
@@ -84,9 +86,28 @@ impl Analyzer for RustAnalyzer {
             .host
             .analysis()
             .goto_definition(FilePosition { file_id, offset }, &config)
-            .map_err(|_| AnalyzerError::new(format!("the analysis of {importer} was cancelled")))?;
-        Ok(definitions
-            .and_then(|found| found.info.into_iter().next())
-            .and_then(|target| self.relative(self.vfs.file_path(target.file_id))))
+            .map_err(|_| AnalyzerError::new(format!("the analysis of {file} was cancelled")))?;
+        let Some(target) = definitions.and_then(|found| found.info.into_iter().next()) else {
+            return Ok(None);
+        };
+        let Some(relative) = self.relative(self.vfs.file_path(target.file_id)) else {
+            return Ok(None);
+        };
+        let name = target.focus_range.unwrap_or(target.full_range);
+        Ok(Some(DefinitionSpan {
+            file: relative,
+            start: name.start().into(),
+            end: name.end().into(),
+        }))
+    }
+}
+
+impl Analyzer for RustAnalyzer {
+    fn definition_file(&mut self, importer: &str, offset: usize) -> Result<Option<String>, AnalyzerError> {
+        Ok(self.target(importer, offset)?.map(|span| span.file))
+    }
+
+    fn definition_span(&mut self, file: &str, offset: usize) -> Result<Option<DefinitionSpan>, AnalyzerError> {
+        self.target(file, offset)
     }
 }

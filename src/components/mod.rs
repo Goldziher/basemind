@@ -21,6 +21,7 @@ pub mod bundle;
 pub mod cache;
 pub mod host;
 pub mod network;
+mod routed;
 pub mod status;
 pub mod store;
 /// The `semantic` helper as the engine's vector backend (ADR-0065). Needs the retrieval types the

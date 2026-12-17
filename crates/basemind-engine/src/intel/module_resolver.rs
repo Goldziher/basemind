@@ -192,6 +192,17 @@ impl ModuleResolver {
         !rel.contains('/') && is_go_file(rel)
     }
 
+    /// The resolver for `language`, with the component the host installed for it when there is one.
+    fn for_stitch(language: &str, store: &Store) -> Option<Self> {
+        match language {
+            "rust" => {
+                let helper = store.module_resolver().and_then(|resolver| resolver.for_language(language));
+                Some(Self::Rust(RustModules::default().with_helper(helper)))
+            }
+            _ => Self::for_language(language),
+        }
+    }
+
     fn for_language(language: &str) -> Option<Self> {
         match language {
             "rust" => Some(Self::Rust(RustModules::default())),
@@ -478,7 +489,7 @@ fn resolve_importer<'a>(
     let entry = store.lookup(importer.as_str())?;
     let resolver = resolvers
         .entry(entry.language.clone())
-        .or_insert_with_key(|lang| ModuleResolver::for_language(lang))
+        .or_insert_with_key(|lang| ModuleResolver::for_stitch(lang, store))
         .as_mut()?;
     let l1 = match store.read_l1_by_hex(&entry.hash_hex) {
         Ok(l1) => l1?,

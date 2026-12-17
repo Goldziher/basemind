@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use basemind_component_protocol::ModuleItem;
@@ -276,4 +276,54 @@ fn should_keep_its_configuration_when_a_payload_is_refused() {
 fn should_report_the_configured_batch_budget() {
     let (_dir, session) = session(Fake::default(), "batch_timeout_secs = 5\n");
     assert_eq!(session.batch_budget(), Duration::from_secs(5));
+}
+
+fn with_ceiling(fake: Fake, memory_mb: u64) -> (TempDir, Session<Fake>) {
+    let (dir, mut session) = session(fake, "");
+    session
+        .configure(&format!(
+            "root = {:?}\n[code_intel.rust_analyzer]\nenabled = true\n[components.limits]\nmemory_mb = {memory_mb}\n",
+            dir.path().to_str().expect("a utf-8 temp path")
+        ))
+        .expect("a payload with a ceiling");
+    session.index(&files(&["a.rs", "b.rs"]));
+    (dir, session)
+}
+
+#[test]
+fn should_give_up_a_load_whose_resident_set_passes_the_ceiling() {
+    let fake = Fake {
+        load_delay: Duration::from_secs(5),
+        ..Fake::answering("a.rs", ITEM_OFFSET, "b.rs")
+    };
+    let (_dir, mut session) = with_ceiling(fake, 100);
+    session.set_reader(|| Some(900));
+    let started = Instant::now();
+    let result = session.resolve(&[lookup("a.rs", "crate::b::Item")], far());
+    assert_eq!(result.targets, [None]);
+    assert!(started.elapsed() < Duration::from_secs(4), "the load was not abandoned");
+    let reason = session.memory_failure().expect("a memory failure");
+    assert!(reason.contains("900 MiB") && reason.contains("100 MiB"), "{reason}");
+}
+
+#[test]
+fn should_drop_a_loaded_engine_once_its_resident_set_passes_the_ceiling() {
+    static RSS: AtomicU64 = AtomicU64::new(10);
+    let (_dir, mut session) = with_ceiling(Fake::answering("a.rs", ITEM_OFFSET, "b.rs"), 100);
+    session.set_reader(|| Some(RSS.load(Ordering::SeqCst)));
+    let lookups = [lookup("a.rs", "crate::b::Item")];
+    assert_eq!(session.resolve(&lookups, far()).targets, [Some("b.rs".to_owned())]);
+    assert_eq!(session.memory_failure(), None);
+    RSS.store(900, Ordering::SeqCst);
+    assert_eq!(session.resolve(&lookups, far()).targets, [None]);
+    assert!(session.memory_failure().is_some());
+}
+
+#[test]
+fn should_not_measure_without_a_ceiling() {
+    let (_dir, mut session) = session(Fake::answering("a.rs", ITEM_OFFSET, "b.rs"), "");
+    session.set_reader(|| Some(u64::MAX));
+    let result = session.resolve(&[lookup("a.rs", "crate::b::Item")], far());
+    assert_eq!(result.targets, [Some("b.rs".to_owned())]);
+    assert_eq!(session.memory_failure(), None);
 }

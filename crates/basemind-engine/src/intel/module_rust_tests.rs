@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::index::keys::EdgeKinds;
+use crate::intel::module_seam::ModuleAnswer;
 use crate::intel::resolver::ProbeSet;
 
 fn paths(raw: &str) -> Vec<String> {
@@ -125,6 +126,15 @@ fn outline(source: &str) -> (Vec<Symbol>, Vec<Import>) {
 
 /// Resolve `importer` in a repository holding `files` (all indexed) on disk.
 fn resolve(files: &[(&str, &str)], importer: &str) -> (Vec<(String, ModuleTarget)>, ProbeSet) {
+    resolve_with(files, importer, None)
+}
+
+/// [`resolve`], asking `helper` (the rust-analyzer component's seam) about internal `use` paths.
+fn resolve_with(
+    files: &[(&str, &str)],
+    importer: &str,
+    helper: Option<Arc<dyn SeamResolver>>,
+) -> (Vec<(String, ModuleTarget)>, ProbeSet) {
     let dir = tempfile::tempdir().unwrap();
     for (rel, body) in files {
         let path = dir.path().join(rel);
@@ -141,7 +151,7 @@ fn resolve(files: &[(&str, &str)], importer: &str) -> (Vec<(String, ModuleTarget
     let mut probes = ProbeSet::default();
     let (symbols, imports) = outline(source);
     let content_hash = crate::hashing::hex(&crate::hashing::hash_bytes(source.as_bytes()));
-    let imports = RustModules::default().resolve(
+    let imports = RustModules::default().with_helper(helper).resolve(
         &mut Probe {
             root: dir.path(),
             indexed: &lookup,
@@ -569,4 +579,73 @@ fn workspace_crate_paths_resolve_into_the_member_crate() {
         [("lost::X".to_string(), ModuleTarget::Unresolved)],
         "a path dependency with no indexed library root"
     );
+}
+
+/// A stand-in for the rust-analyzer component: answers by spelled path and records what it was asked.
+struct Analyzer {
+    answers: Vec<(&'static str, &'static str)>,
+    asked: std::sync::Mutex<Vec<String>>,
+}
+
+impl Analyzer {
+    fn answering(answers: &[(&'static str, &'static str)]) -> Arc<Self> {
+        Arc::new(Self {
+            answers: answers.to_vec(),
+            asked: std::sync::Mutex::default(),
+        })
+    }
+
+    fn asked(&self) -> Vec<String> {
+        self.asked.lock().unwrap().clone()
+    }
+}
+
+impl SeamResolver for Analyzer {
+    fn resolve(&self, _importer: &str, import: &ImportEdge) -> ModuleAnswer {
+        self.asked.lock().unwrap().push(import.specifier.clone());
+        let reads = vec!["vendor/analysis.rs".to_string()];
+        match self.answers.iter().find(|(spelled, _)| *spelled == import.specifier) {
+            Some((_, file)) => ModuleAnswer::hit(RelPath::new((*file).to_string()), reads),
+            None => ModuleAnswer::missed(reads),
+        }
+    }
+
+    fn resolve_submodule(&self, _importer: &str, _package: Option<&RelPath>, _import: &ImportEdge) -> ModuleAnswer {
+        ModuleAnswer::none()
+    }
+}
+
+const FACADE: &[(&str, &str)] = &[
+    ("Cargo.toml", MANIFEST),
+    ("src/lib.rs", ""),
+    ("src/a.rs", "pub use crate::b::Thing;\n"),
+    ("src/b.rs", ""),
+    ("src/m.rs", "use crate::a::Thing;\nuse crate::a::*;\nuse std::fmt;\n"),
+];
+
+#[test]
+fn the_component_names_the_file_that_defines_a_reexported_item() {
+    let analyzer = Analyzer::answering(&[("crate::a::Thing", "src/b.rs")]);
+    let (resolved, probes) = resolve_with(FACADE, "src/m.rs", Some(analyzer.clone()));
+    assert_eq!(resolved[0], ("crate::a::Thing".to_string(), files(&["src/b.rs"])));
+    assert!(probes.contains("src/b.rs"), "the answered target is a probe of the importer");
+    assert!(probes.contains("vendor/analysis.rs"), "a path the component read is a probe too");
+    let (built_in, _) = resolve(FACADE, "src/m.rs");
+    assert_eq!(built_in[0], ("crate::a::Thing".to_string(), files(&["src/a.rs"])));
+}
+
+#[test]
+fn a_miss_from_the_component_keeps_the_module_tree_answer() {
+    let analyzer = Analyzer::answering(&[]);
+    let (resolved, _) = resolve_with(FACADE, "src/m.rs", Some(analyzer));
+    let (built_in, _) = resolve(FACADE, "src/m.rs");
+    assert_eq!(resolved, built_in);
+}
+
+#[test]
+fn the_component_is_not_asked_about_external_crates_or_globs() {
+    let analyzer = Analyzer::answering(&[]);
+    let (resolved, _) = resolve_with(FACADE, "src/m.rs", Some(analyzer.clone()));
+    assert_eq!(analyzer.asked(), ["crate::a::Thing"]);
+    assert!(resolved.contains(&("std::fmt".to_string(), ModuleTarget::External)));
 }

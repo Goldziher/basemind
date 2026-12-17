@@ -1,5 +1,6 @@
 //! The configuration a session receives in `Configure`: the host's `[code_intel.rust_analyzer]`
-//! table, plus the repository root the workspace is loaded from.
+//! table, the repository root the workspace is loaded from, and the `[components.limits]` memory
+//! ceiling the session holds itself to.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -72,6 +73,9 @@ pub struct Configuration {
     pub root: Option<PathBuf>,
     /// The deep-mode settings.
     pub settings: Settings,
+    /// The resident-set ceiling of this helper in MiB (`[components.limits] memory_mb`); `None`
+    /// leaves the session unmeasured.
+    pub memory_mb: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -79,6 +83,19 @@ struct Envelope {
     root: Option<PathBuf>,
     #[serde(default)]
     code_intel: CodeIntel,
+    #[serde(default)]
+    components: Components,
+}
+
+#[derive(Default, Deserialize)]
+struct Components {
+    #[serde(default)]
+    limits: Limits,
+}
+
+#[derive(Default, Deserialize)]
+struct Limits {
+    memory_mb: Option<u64>,
 }
 
 #[derive(Default, Deserialize)]
@@ -94,7 +111,7 @@ impl Configuration {
     /// # Errors
     ///
     /// The TOML is malformed, a `[code_intel.rust_analyzer]` key is unknown or mistyped, or a
-    /// numeric budget is zero.
+    /// numeric budget or the memory ceiling is zero.
     pub fn parse(toml: &str) -> Result<Self, String> {
         let envelope: Envelope =
             toml::from_str(toml).map_err(|error| format!("reading the Configure payload: {error}"))?;
@@ -108,9 +125,14 @@ impl Configuration {
                 return Err(format!("[code_intel.rust_analyzer] {key} must be at least 1"));
             }
         }
+        let memory_mb = envelope.components.limits.memory_mb;
+        if memory_mb == Some(0) {
+            return Err("[components.limits] memory_mb must be at least 1".to_owned());
+        }
         Ok(Self {
             root: envelope.root,
             settings,
+            memory_mb,
         })
     }
 }
