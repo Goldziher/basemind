@@ -83,9 +83,9 @@ fn group_vector_bytes(root: &Path) -> u64 {
 
 /// Journal and keyspace bytes of the group index of `root`.
 fn group_index_bytes(root: &Path) -> Option<(u64, u64)> {
-    Some(index_bytes(
-        &basemind::store_layout::group_index_dir(root).join(INDEX_DB_DIR),
-    ))
+    Some(index_bytes(&basemind::store_layout::group_index_path_in(
+        &basemind::store_layout::group_index_dir(root),
+    )))
 }
 
 /// What the worktree's cache directory holds. In the group layout its index rows live in the group
@@ -107,7 +107,9 @@ fn disk_bytes(cache_dir: &Path, root: &Path, group_before: Option<(u64, u64)>, v
     let other = dir_size(cache_dir).saturating_sub(own_journal + own_keyspaces + manifest);
     DiskBytes {
         journal,
-        journal_logical: basemind::index::journal_bytes_on_disk(&basemind::store_layout::group_index_dir(root)),
+        journal_logical: basemind::index::journal_bytes_on_disk(&basemind::store_layout::group_db_dir_in(
+            &basemind::store_layout::group_index_dir(root),
+        )),
         keyspaces,
         vectors,
         manifest,

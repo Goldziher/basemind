@@ -200,7 +200,12 @@ fn a_degraded_file_records_the_cause_the_build_failed_with() {
     let refs = resolve_file("java", std::path::Path::new("Bad.java"), &[0xff, 0xfe, 0x00], true);
     assert_eq!(refs.degraded_cause.as_deref(), Some("non_utf8"));
 
-    let refs = resolve_file("java", std::path::Path::new("Ok.java"), b"class A { int x; int y() { return x; } }", true);
+    let refs = resolve_file(
+        "java",
+        std::path::Path::new("Ok.java"),
+        b"class A { int x; int y() { return x; } }",
+        true,
+    );
     assert_eq!((refs.degraded_reason, refs.degraded_cause), (None, None));
 }
 

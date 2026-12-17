@@ -4,26 +4,26 @@ The code tools answer structural questions from the index and return paths, 1-ba
 and signatures rather than file bodies. Outline a file before opening it, then read only the
 symbol or span you need. Paths are repository-relative with forward slashes.
 
-| Question | MCP call | CLI |
-|---|---|---|
-| What is in this file? | `code_outline {"path":"src/store.rs"}` | `basemind code outline src/store.rs` |
-| Where is X defined? | `code_symbols {"name":"open_store"}` | `basemind code symbols open_store` |
-| Where is X defined under a directory? | `code_symbols {"name":"Config","path":"src/mcp/"}` | `basemind code symbols Config --path src/mcp/` |
-| Show one symbol's body | `code_read {"path":"src/store.rs","symbol":"open"}` | `basemind code read src/store.rs --symbol open` |
-| Show a line span | `code_read {"path":"src/store.rs","line":120,"end_line":160}` | `basemind code read src/store.rs --line 120 --end-line 160` |
-| Where does this text appear? | `code_grep {"pattern":"cache_root("}` | `basemind code grep "cache_root("` |
-| Find code by what it does | `code_search {"query":"retry with backoff"}` | `basemind code search "retry with backoff"` |
-| What calls X? | `code_refs {"name":"open_store"}` | `basemind code refs open_store` |
-| What calls this one definition? | `code_refs {"name":"open","path":"src/store.rs"}` | `basemind code callers src/store.rs open` |
-| What implements X? | `code_refs {"name":"Drawable","relation":"implementations"}` | `basemind code implementations Drawable` |
-| What imports module M? | `code_refs {"name":"tokio::sync","relation":"importers"}` | `basemind code dependents tokio::sync` |
-| Which files import this file? | `code_refs {"relation":"importers","path":"src/store.rs","depth":2}` | `basemind code refs --relation importers --path src/store.rs --depth 2` |
-| Which import cycles are there? | `code_refs {"relation":"cycles"}` | `basemind code refs --relation cycles` |
-| Which definition does this bind to? | `code_refs {"name":"open","relation":"definition","path":"src/main.rs","line":42}` | `basemind code definition src/main.rs 42 open` |
-| Which HTTP calls reach this route? | `code_refs {"name":"GET /users/:param"}` | `basemind code refs "GET /users/:param"` |
-| Which file is named like X? | `find_files {"query":"readme"}` | `basemind code find readme` |
-| List files under a directory | `find_files {"path":"src/mcp/"}` | `basemind code files --path src/mcp/` |
-| List files matching a glob | `find_files {"path":"src/**/*.rs"}` | `basemind code files --path "src/**/*.rs"` |
+| Question                              | MCP call                                                                           | CLI                                                                     |
+| ------------------------------------- | ---------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| What is in this file?                 | `code_outline {"path":"src/store.rs"}`                                             | `basemind code outline src/store.rs`                                    |
+| Where is X defined?                   | `code_symbols {"name":"open_store"}`                                               | `basemind code symbols open_store`                                      |
+| Where is X defined under a directory? | `code_symbols {"name":"Config","path":"src/mcp/"}`                                 | `basemind code symbols Config --path src/mcp/`                          |
+| Show one symbol's body                | `code_read {"path":"src/store.rs","symbol":"open"}`                                | `basemind code read src/store.rs --symbol open`                         |
+| Show a line span                      | `code_read {"path":"src/store.rs","line":120,"end_line":160}`                      | `basemind code read src/store.rs --line 120 --end-line 160`             |
+| Where does this text appear?          | `code_grep {"pattern":"cache_root("}`                                              | `basemind code grep "cache_root("`                                      |
+| Find code by what it does             | `code_search {"query":"retry with backoff"}`                                       | `basemind code search "retry with backoff"`                             |
+| What calls X?                         | `code_refs {"name":"open_store"}`                                                  | `basemind code refs open_store`                                         |
+| What calls this one definition?       | `code_refs {"name":"open","path":"src/store.rs"}`                                  | `basemind code callers src/store.rs open`                               |
+| What implements X?                    | `code_refs {"name":"Drawable","relation":"implementations"}`                       | `basemind code implementations Drawable`                                |
+| What imports module M?                | `code_refs {"name":"tokio::sync","relation":"importers"}`                          | `basemind code dependents tokio::sync`                                  |
+| Which files import this file?         | `code_refs {"relation":"importers","path":"src/store.rs","depth":2}`               | `basemind code refs --relation importers --path src/store.rs --depth 2` |
+| Which import cycles are there?        | `code_refs {"relation":"cycles"}`                                                  | `basemind code refs --relation cycles`                                  |
+| Which definition does this bind to?   | `code_refs {"name":"open","relation":"definition","path":"src/main.rs","line":42}` | `basemind code definition src/main.rs 42 open`                          |
+| Which HTTP calls reach this route?    | `code_refs {"name":"GET /users/:param"}`                                           | `basemind code refs "GET /users/:param"`                                |
+| Which file is named like X?           | `find_files {"query":"readme"}`                                                    | `basemind code find readme`                                             |
+| List files under a directory          | `find_files {"path":"src/mcp/"}`                                                   | `basemind code files --path src/mcp/`                                   |
+| List files matching a glob            | `find_files {"path":"src/**/*.rs"}`                                                | `basemind code files --path "src/**/*.rs"`                              |
 
 ## Contracts
 
@@ -230,15 +230,15 @@ The freshness sample compares the text at a definition or use with the last name
 indexers anchor a symbol on text that does not spell it, so those occurrences are not read as a
 mismatch (the indexer is identified by the scheme of its symbols):
 
-| Indexer | Command | Unspelled at a use |
-| --- | --- | --- |
-| `scip-go` | `scip-go --output index.scip` (module root) | none |
-| `scip-clang` | `scip-clang --compdb-path=compile_commands.json` | `operator...` |
-| `scip-java` | `scip-java index` (Java, Kotlin, Scala) | Kotlin operator conventions (`invoke`, `get`, `iterator`, `componentN`, ...); Scala `apply`, `unapply`, `unapplySeq`, `update` |
-| `scip-dotnet` | `scip-dotnet index <solution or project>` | `op_*`, indexer `Item`; `.ctor` and `.cctor` at definitions too |
-| `scip-ruby` | `scip-ruby --index-file index.scip` | `initialize` (a `new` call) |
-| `scip-dart` | `dart pub global run scip_dart .` | `call` |
-| `scip-python` | `scip-python index . --project-name <name>` | dunder methods (`__init__` for `Foo()`) |
+| Indexer       | Command                                          | Unspelled at a use                                                                                                             |
+| ------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
+| `scip-go`     | `scip-go --output index.scip` (module root)      | none                                                                                                                           |
+| `scip-clang`  | `scip-clang --compdb-path=compile_commands.json` | `operator...`                                                                                                                  |
+| `scip-java`   | `scip-java index` (Java, Kotlin, Scala)          | Kotlin operator conventions (`invoke`, `get`, `iterator`, `componentN`, ...); Scala `apply`, `unapply`, `unapplySeq`, `update` |
+| `scip-dotnet` | `scip-dotnet index <solution or project>`        | `op_*`, indexer `Item`; `.ctor` and `.cctor` at definitions too                                                                |
+| `scip-ruby`   | `scip-ruby --index-file index.scip`              | `initialize` (a `new` call)                                                                                                    |
+| `scip-dart`   | `dart pub global run scip_dart .`                | `call`                                                                                                                         |
+| `scip-python` | `scip-python index . --project-name <name>`      | dunder methods (`__init__` for `Foo()`)                                                                                        |
 
 Each indexer needs a toolchain and a build that succeeds; `doctor` lists the binaries missing from
 `PATH` per family: `go` (scip-go), `node` (scip-python, scip-typescript), `java` (scip-java), `dotnet`
@@ -297,6 +297,7 @@ format = "indexstore"   # a directory, printed with `c-index-test core -print-re
 The adapters' tests run on synthetic fixtures under `tests/fixtures/external_index/`; the `hiedb`
 schema and the `c-index-test` text format are taken from the tools' sources and are not yet checked
 against a database or dump from a real toolchain.
+
 - Both follow the freshness rule of SCIP documents: a file modified after the index was built
   contributes nothing, so an edit never leaves an edge on a wrong span. A name defined outside the
   indexed files (a package or framework) yields no edge. The `languages` of an entry decide which

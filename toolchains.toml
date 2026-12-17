@@ -1,2 +1,6 @@
 baseline = "v1.25.0"
 task_sets = ["governance", "governance-check", "lint-format"]
+
+[overrides."github:Goldziher/poly"]
+version = "0.38.0"
+reason = "CI formats and lints with poly 0.38.0, which poly.toml and the formatted tree are written for; baseline v1.25.0 names 0.36.1. Drop at baseline v1.26.0+, which pins 0.38.0 together with newer node, pnpm and rust pins this repository has not taken."

@@ -175,7 +175,7 @@ impl Writer {
                         warm_terms(&cache);
                     }
                     return Err(TreePassFailure {
-                        error: super::daemon_forward::pool_error("host rescan", *source),
+                        error: Box::new(super::daemon_forward::pool_error("host rescan", *source)),
                         wrote,
                     });
                 }
@@ -203,7 +203,8 @@ impl Writer {
 
 /// A whole-tree pass that failed, and whether an attempt of it committed files first.
 struct TreePassFailure {
-    error: EngineError,
+    /// Boxed: an `EngineError` is over 128 bytes on Windows, too large for a `Result` error.
+    error: Box<EngineError>,
     /// Files the pass indexed or removed before it failed.
     #[cfg_attr(
         not(all(feature = "comms", any(unix, windows))),
@@ -217,7 +218,10 @@ struct TreePassFailure {
 
 impl TreePassFailure {
     fn of(error: EngineError) -> Self {
-        Self { error, wrote: false }
+        Self {
+            error: Box::new(error),
+            wrote: false,
+        }
     }
 }
 
