@@ -59,7 +59,9 @@ fn a_named_client_rescan_cancels_the_background_pass_holding_the_store() {
             let outcome = pool.rescan(ws.path(), named, false, false, &ScanCancel::new());
             (outcome, started.elapsed())
         });
-        wait_until("the client to ask the background pass to stop", || background.is_cancelled());
+        wait_until("the client to ask the background pass to stop", || {
+            background.is_cancelled()
+        });
         // The pass ends: its registration and the lock it held go.
         drop(hold);
         drop(guard);
@@ -67,7 +69,10 @@ fn a_named_client_rescan_cancels_the_background_pass_holding_the_store() {
         let (stats, cancelled) = outcome.expect("the client rescan ran");
         assert!(!cancelled);
         assert!(stats.updated >= 1, "the named file was indexed: {stats:?}");
-        assert!(waited < SCAN_WAIT, "the client did not wait out `scan_wait`: {waited:?}");
+        assert!(
+            waited < SCAN_WAIT,
+            "the client did not wait out `scan_wait`: {waited:?}"
+        );
     });
 }
 
@@ -82,7 +87,9 @@ fn a_whole_tree_client_rescan_leaves_the_background_pass_alone() {
 
     std::thread::scope(|scope| {
         let client = scope.spawn(|| pool.rescan(ws.path(), None, false, false, &ScanCancel::new()));
-        wait_until("the client to wait for the store", || entry.preemption.clients_waiting());
+        wait_until("the client to wait for the store", || {
+            entry.preemption.clients_waiting()
+        });
         std::thread::sleep(Duration::from_millis(300));
         assert!(!background.is_cancelled(), "only a named-path rescan preempts");
         drop(hold);
@@ -118,7 +125,10 @@ fn a_background_pass_waits_for_the_clients_ahead_of_it() {
             guard.is_ok()
         });
         std::thread::sleep(Duration::from_millis(300));
-        assert!(!got_it.load(Ordering::SeqCst), "the background pass took the store past a waiting client");
+        assert!(
+            !got_it.load(Ordering::SeqCst),
+            "the background pass took the store past a waiting client"
+        );
         drop(waiting);
         assert!(background.join().expect("background thread"));
     });
@@ -135,7 +145,12 @@ fn a_background_pass_preempted_by_a_client_resumes_and_finishes_the_tree() {
     std::thread::scope(|scope| {
         let background = scope.spawn(|| pool.rescan_background(ws.path(), None, true, false, false, &drain));
         wait_until("the background pass to hold the store", || {
-            entry.preemption.holder.lock().unwrap_or_else(PoisonError::into_inner).is_some()
+            entry
+                .preemption
+                .holder
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_some()
         });
         let named = Some(vec![ws.path().join("f0.rs")]);
         let (_, client_cancelled) = pool
@@ -144,10 +159,22 @@ fn a_background_pass_preempted_by_a_client_resumes_and_finishes_the_tree() {
         assert!(!client_cancelled);
 
         let (stats, cancelled) = background.join().expect("background thread").expect("background pass");
-        assert!(!cancelled, "a preempted pass resumes, it does not report itself cancelled");
+        assert!(
+            !cancelled,
+            "a preempted pass resumes, it does not report itself cancelled"
+        );
         assert!(!drain.is_cancelled());
-        let indexed = entry.store.lock().unwrap_or_else(PoisonError::into_inner).index.files.len();
-        assert_eq!(indexed, FILES, "every file is indexed once the pass has resumed ({stats:?})");
+        let indexed = entry
+            .store
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .index
+            .files
+            .len();
+        assert_eq!(
+            indexed, FILES,
+            "every file is indexed once the pass has resumed ({stats:?})"
+        );
     });
 }
 
@@ -212,11 +239,17 @@ fn resumed_passes_add_up_their_counts() {
     };
     let total = accumulate(first, &ran(second, false));
     assert_eq!((total.scanned, total.updated, total.removed), (16, 4, 3));
-    assert_eq!((total.docs_degraded, total.docs_text_fallback, total.doc_timeouts), (2, 3, 4));
+    assert_eq!(
+        (total.docs_degraded, total.docs_text_fallback, total.doc_timeouts),
+        (2, 3, 4)
+    );
     assert!(total.escalated_to_full.is_some());
 
     let kept = accumulate(total, &ran(ScanStats::default(), false));
-    assert!(kept.escalated_to_full.is_some(), "an earlier escalation is not forgotten");
+    assert!(
+        kept.escalated_to_full.is_some(),
+        "an earlier escalation is not forgotten"
+    );
 }
 
 #[test]
@@ -226,7 +259,11 @@ fn a_coalesced_attempt_adds_nothing_to_the_total() {
     assert_eq!((total.scanned, total.updated), (5, 2));
 
     let alone = accumulate(ScanStats::default(), &PassEnd::coalesced(counted(900, 400)));
-    assert_eq!((alone.scanned, alone.updated), (0, 0), "a pass that only coalesced changed nothing");
+    assert_eq!(
+        (alone.scanned, alone.updated),
+        (0, 0),
+        "a pass that only coalesced changed nothing"
+    );
 }
 
 #[test]
@@ -270,7 +307,11 @@ fn a_timeout_on_the_lock_after_a_preemption_is_retried_with_a_growing_wait_and_k
     );
     let (stats, cancelled) = outcome.expect("the pass ends");
     assert!(!cancelled);
-    assert_eq!((stats.scanned, stats.updated), (9, 4), "the preempted attempt's counts survive the timeouts");
+    assert_eq!(
+        (stats.scanned, stats.updated),
+        (9, 4),
+        "the preempted attempt's counts survive the timeouts"
+    );
     assert_eq!(
         waits,
         vec![BUSY_BACKOFF_START, BUSY_BACKOFF_START * 2, BUSY_BACKOFF_START * 4]
@@ -286,7 +327,11 @@ fn the_retry_wait_stops_growing_at_its_ceiling() {
         &drain,
         |_| {
             calls += 1;
-            if calls <= 12 { Err(busy()) } else { Ok(ran(counted(1, 0), false)) }
+            if calls <= 12 {
+                Err(busy())
+            } else {
+                Ok(ran(counted(1, 0), false))
+            }
         },
         |wait| waits.push(wait),
     );
@@ -302,7 +347,11 @@ fn a_pass_that_times_out_on_its_first_attempt_retries_instead_of_returning_busy(
         &drain,
         |_| {
             calls += 1;
-            if calls == 1 { Err(busy()) } else { Ok(ran(counted(3, 3), false)) }
+            if calls == 1 {
+                Err(busy())
+            } else {
+                Ok(ran(counted(3, 3), false))
+            }
         },
         |_| {},
     );
@@ -369,7 +418,10 @@ fn a_failure_before_any_work_is_returned_as_it_is() {
         },
         |_| {},
     );
-    assert!(matches!(outcome, Err(WorkspacePoolError::RootRefused { .. })), "{outcome:?}");
+    assert!(
+        matches!(outcome, Err(WorkspacePoolError::RootRefused { .. })),
+        "{outcome:?}"
+    );
 }
 
 #[test]
@@ -391,7 +443,10 @@ fn a_whole_tree_client_rescan_that_times_out_names_the_background_holder_and_how
     match outcome {
         Err(WorkspacePoolError::Busy { waiting_on, .. }) => {
             assert!(waiting_on.contains("another scan of this workspace"), "{waiting_on}");
-            assert!(waiting_on.contains("background pass that has held it for"), "{waiting_on}");
+            assert!(
+                waiting_on.contains("background pass that has held it for"),
+                "{waiting_on}"
+            );
         }
         other => panic!("expected Busy naming the holder: {other:?}"),
     }

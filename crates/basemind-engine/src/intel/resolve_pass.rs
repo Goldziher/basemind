@@ -856,7 +856,9 @@ mod tests {
             resolve_chunk_cut(8),
             |s| s.size_bytes,
             |chunk| {
-                sizes.borrow_mut().push((chunk.len(), chunk.iter().map(|s| s.size_bytes).sum::<u64>()));
+                sizes
+                    .borrow_mut()
+                    .push((chunk.len(), chunk.iter().map(|s| s.size_bytes).sum::<u64>()));
                 Vec::<()>::new()
             },
             |_| {},
@@ -874,7 +876,11 @@ mod tests {
                 .all(|(_, bytes)| *bytes <= RESOLVE_CHUNK_SOURCE_BYTES + ORDINARY_FILE_BYTES),
             "a chunk exceeded the source-byte bound: {sizes:?}"
         );
-        assert!(sizes.len() >= 16, "4000 ordinary files must take many chunks: {}", sizes.len());
+        assert!(
+            sizes.len() >= 16,
+            "4000 ordinary files must take many chunks: {}",
+            sizes.len()
+        );
     }
 
     /// A repo of ordinary files still rides the cheap count bound — the byte budget must not turn
