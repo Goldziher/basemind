@@ -4,7 +4,8 @@
 //!
 //! * [`resolve_paths`] turns user spellings (`./a.rs`, an absolute path, `src//b.rs`) into the
 //!   repo-relative keys the index uses, and refuses anything that cannot be a rescan target —
-//!   escaping the repo, naming the repo root, or neither existing on disk nor indexed.
+//!   escaping the repo or naming the repo root. A path neither on disk nor indexed has nothing to
+//!   rescan and is left out, so a list of only such paths resolves to nothing.
 //! * `rescan_via_daemon` ships the scan to the daemon when one is running. The CLI never runs an
 //!   unlocked in-process scan next to a live daemon.
 //!
@@ -260,9 +261,9 @@ mod tests {
     }
 
     #[test]
-    fn should_reject_a_path_that_is_neither_on_disk_nor_indexed() {
+    fn should_leave_out_a_path_that_is_neither_on_disk_nor_indexed() {
         let dir = tree();
-        let error = resolve_paths(dir.path(), &["src/typo.rs".to_string()]).expect_err("typo");
-        assert!(error.to_string().contains("does not exist"), "{error}");
+        let resolved = resolve_paths(dir.path(), &["src/typo.rs".to_string()]).expect("a missing path is a no-op");
+        assert!(resolved.is_empty(), "{resolved:?}");
     }
 }

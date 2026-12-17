@@ -202,13 +202,12 @@ impl Drop for Daemon {
 fn rescan_rejects_invalid_paths_with_the_usage_code() {
     let env = Env::new();
     assert_eq!(code(&env.run(&["scan", "--quiet"])), 0);
-    for bad in ["../escape.rs", "no_such_file.rs"] {
-        let out = env.run(&["rescan", bad]);
-        assert_eq!(code(&out), 2, "`rescan {bad}`: {}", text(&out));
-        assert!(text(&out).contains("invalid rescan path"), "{}", text(&out));
-    }
-    let out = env.run(&["rescan", "no_such_file.rs"]);
-    assert_eq!(code(&out), 2, "admin rescan shares the validation: {}", text(&out));
+    let out = env.run(&["rescan", "../escape.rs"]);
+    assert_eq!(code(&out), 2, "`rescan ../escape.rs`: {}", text(&out));
+    assert!(text(&out).contains("invalid rescan path"), "{}", text(&out));
+    let missing = env.run(&["rescan", "no_such_file.rs"]);
+    assert_eq!(code(&missing), 0, "a path neither on disk nor indexed is a no-op: {}", text(&missing));
+    assert!(text(&missing).contains("nothing to do"), "{}", text(&missing));
     let ok = env.run(&["rescan", "./a.rs", "--quiet"]);
     assert_eq!(code(&ok), 0, "{}", text(&ok));
 }
