@@ -175,7 +175,7 @@ impl FootprintGate {
     /// (`"off"`, or auto with no detectable limit) yields a disabled gate whose
     /// [`admit`](FootprintGate::admit) is a no-op.
     pub fn new(setting: MaxFootprint) -> Self {
-        FootprintGate::with_sampler(setting.resolve_mb(), crate::sysres::phys_footprint).floor_aware()
+        FootprintGate::with_sampler(setting.resolve_mb(), crate::sysres::phys_footprint as fn() -> Option<u64>).floor_aware()
     }
 }
 

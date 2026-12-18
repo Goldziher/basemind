@@ -8,8 +8,6 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::memory_probe::MemoryProbe;
-
 /// The baseline of the pass in progress, in bytes; `0` when no pass declared one.
 static BASELINE_BYTES: AtomicU64 = AtomicU64::new(0);
 
