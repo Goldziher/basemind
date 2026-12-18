@@ -359,16 +359,20 @@ fn scanned_store(root: &Path) -> Store {
         .unwrap();
     }
     let mut store = Store::open(root, VIEW_WORKING).unwrap();
+    rescan(root, &mut store);
+    store
+}
+
+fn rescan(root: &Path, store: &mut Store) {
     crate::scanner::scan(
         root,
-        &mut store,
+        store,
         &crate::config::ConfigV1::with_defaults(),
         crate::scanner::ScanSource::WorkingTree,
         crate::scanner::EmbedMode::Inline,
         crate::retrieval_wiring::backend(),
     )
     .expect("scan");
-    store
 }
 
 /// A second process over an unchanged index answers from the sidecar: no outline is decoded.
@@ -464,4 +468,94 @@ fn a_term_index_missing_a_file_derives_no_names() {
     let dir = tempfile::tempdir().unwrap();
     let cache = cache_at(corpus(), &dir.path().join("term_index.bin"));
     assert!(cache.derived_names(&TermIndex::default()).is_none());
+}
+
+/// A snapshot derived by `with_delta` answers from the edited file, not from the term index and
+/// name list of the snapshot it came from.
+#[test]
+fn with_delta_leaves_no_stale_term_or_name_in_the_derived_snapshot() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut store = scanned_store(root);
+    let before = MapCache::build(&store, 0);
+    let old_terms = before.terms();
+    let old_dump = dump(old_terms);
+    assert!(before.names().is_some(), "the first snapshot holds a name list");
+
+    let edited = RelPath::from("f0.rs");
+    std::fs::write(root.join("f0.rs"), "pub fn renamed_after_delta_zz() {}\n").unwrap();
+    rescan(root, &mut store);
+    let after = before.with_delta(&store, std::slice::from_ref(&edited), &[]);
+
+    assert!(after.names.get().is_none(), "a name list is never carried over");
+    let new_terms = after.terms();
+    assert!(!std::ptr::eq(old_terms, new_terms), "the index is a new one");
+    assert_ne!(dump(new_terms), old_dump);
+    assert_eq!(dump(new_terms), dump(MapCache::build(&store, 0).terms()));
+
+    let names = after.names().expect("derived from the patched index");
+    let has = |needle: &str| {
+        let finder = memchr::memmem::Finder::new(needle.as_bytes());
+        names.matching(&finder, 16).is_some_and(|found| !found.is_empty())
+    };
+    assert!(has("renamed_after_delta_zz"));
+    assert!(!has("term_sidecar_0"), "the replaced name is gone");
+    assert!(has("term_sidecar_1"), "an untouched name stays");
+}
+
+const WIDE_FILES: usize = 60;
+const RARE_HOLDERS: [usize; 2] = [7, 41];
+
+/// A workspace over a reopened store of `WIDE_FILES` files, two of which define a name starting
+/// `rare_prefix_hit`; the term index and name list are persisted before it opens.
+fn wide_workspace(root: &Path) -> crate::engine::workspace::Workspace {
+    crate::store::init_isolated_cache();
+    for n in 0..WIDE_FILES {
+        let rare = if RARE_HOLDERS.contains(&n) {
+            format!("pub fn rare_prefix_hit_{n}() {{}}\n")
+        } else {
+            String::new()
+        };
+        std::fs::write(root.join(format!("w{n:02}.rs")), format!("pub fn wide_{n}() {{}}\n{rare}")).unwrap();
+    }
+    let mut store = Store::open(root, VIEW_WORKING).unwrap();
+    rescan(root, &mut store);
+    MapCache::build(&store, 0).terms();
+    crate::engine::workspace::Workspace::new(
+        store,
+        root.to_path_buf(),
+        Arc::new(crate::config::Config::with_defaults()),
+        None,
+        Arc::new(crate::git_cache::GitCache::open(root, 1, false).expect("git cache")),
+        None,
+        crate::engine::workspace::OpenOptions {
+            background: false,
+            read_only: false,
+            forwards_writes: false,
+            lazy_cache: false,
+            history_sync: None,
+            memory_owner: |_| "owner".to_string(),
+        },
+    )
+}
+
+/// A prefix or rare-name `code_symbols` query reads the outlines of the files that hold a match,
+/// about the hit count, and not one per indexed file.
+#[test]
+fn a_rare_name_query_loads_about_the_hit_count_of_outlines_not_the_file_count() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = wide_workspace(dir.path());
+    for needle in ["rare_prefix_hit", "rare_prefix_hit_41"] {
+        let loaded = ws.cache.load_full().l1_cache().misses();
+        let response = ws
+            .code_symbols(serde_json::from_value(serde_json::json!({ "name": needle })).expect("arguments"))
+            .expect("code_symbols");
+        let decoded = ws.cache.load_full().l1_cache().misses() - loaded;
+        let hits = response.results.len();
+        assert!(hits >= 1, "{needle} matches");
+        assert!(
+            decoded <= RARE_HOLDERS.len() as u64,
+            "{needle}: {decoded} outlines decoded for {hits} hits over {WIDE_FILES} files"
+        );
+    }
 }
