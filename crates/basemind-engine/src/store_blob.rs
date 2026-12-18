@@ -453,6 +453,7 @@ pub(crate) fn write_bytes_atomic(path: PathBuf, bytes: &[u8]) -> Result<(), Stor
             source,
         })?;
     }
+    crate::fs_call_stats::note(crate::fs_call_stats::FsCall::BlobRename);
     #[cfg(test)]
     crate::store_blob_layout::counters::note_rename();
     if let Err(source) = std::fs::rename(&tmp, &path) {
@@ -496,6 +497,7 @@ pub(crate) fn write_blob_bytes(path: PathBuf, bytes: &[u8]) -> Result<(), StoreE
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => return replace_blob(path, bytes),
         Err(source) => return Err(io_error(&path, source)),
     };
+    crate::fs_call_stats::note(crate::fs_call_stats::FsCall::BlobCreate);
     if let Err(source) = file.write_all(bytes) {
         drop(file);
         let _ = std::fs::remove_file(&path);

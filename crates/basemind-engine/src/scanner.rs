@@ -580,6 +580,8 @@ pub(crate) fn scan_with_observer_capped_with_sink(
         )
     });
     debug!(count = candidates.len(), kind = source.label(), "scan candidates");
+    let candidate_count = candidates.len();
+    let _ = crate::fs_call_stats::FsCallSnapshot::take();
     crate::scanner_integrity::ensure_scan_space(store, root, &source, &filters, config, &candidates, &tree_sizes)?;
     store.reap_legacy_index()?;
     advance(
@@ -814,6 +816,8 @@ pub(crate) fn scan_with_observer_capped_with_sink(
 
     if matches!(source, ScanSource::WorkingTree) {
         advance(&mut breadcrumb, &mut phase_span, &phase_peaks, PHASE_RESOLVE, None);
+        let fs_calls = crate::fs_call_stats::FsCallSnapshot::take();
+        debug!(files = candidate_count, per_file = fs_calls.per_file(candidate_count), ?fs_calls, "scan extract filesystem calls");
         if let Some(warmer) = warmer {
             let warmed = warmer.finish();
             debug!(
