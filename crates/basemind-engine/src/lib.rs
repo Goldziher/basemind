@@ -422,6 +422,9 @@ internal_module!(
     pub mod store_blob_layout;
 );
 internal_module!(
+    pub mod fs_call_stats;
+);
+internal_module!(
     pub mod store_blob_presence;
 );
 internal_module!(
