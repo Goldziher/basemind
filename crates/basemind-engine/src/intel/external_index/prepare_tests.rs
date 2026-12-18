@@ -40,9 +40,14 @@ fn the_database_cmake_left_in_build_is_used_when_the_root_has_none() {
 fn only_the_preset_arguments_are_rewritten() {
     let args = |parts: &[&str]| parts.iter().map(ToString::to_string).collect::<Vec<_>>();
     assert!(is_preset_clang_args(&args(&["--compdb-path=compile_commands.json"])));
-    assert!(is_preset_clang_args(&args(&["--compdb-path=build/compile_commands.json"])));
+    assert!(is_preset_clang_args(&args(&[
+        "--compdb-path=build/compile_commands.json"
+    ])));
     assert!(!is_preset_clang_args(&args(&["--compdb-path=out/db.json"])));
-    assert!(!is_preset_clang_args(&args(&["--compdb-path=compile_commands.json", "-j4"])));
+    assert!(!is_preset_clang_args(&args(&[
+        "--compdb-path=compile_commands.json",
+        "-j4"
+    ])));
 }
 
 #[test]
@@ -102,8 +107,11 @@ fn generating_runs_the_cmake_configure_step_and_returns_the_build_database() {
     touch(dir.path(), CMAKE_LISTS);
     let bin = repo();
     let stub = bin.path().join("cmake");
-    std::fs::write(&stub, "#!/bin/sh\nmkdir -p build\nprintf '%s ' \"$@\" > build/args.txt\necho '[]' > build/compile_commands.json\n")
-        .expect("write");
+    std::fs::write(
+        &stub,
+        "#!/bin/sh\nmkdir -p build\nprintf '%s ' \"$@\" > build/args.txt\necho '[]' > build/compile_commands.json\n",
+    )
+    .expect("write");
     std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).expect("chmod");
     let dirs = vec![bin.path().to_path_buf()];
 

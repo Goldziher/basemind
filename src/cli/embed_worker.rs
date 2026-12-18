@@ -26,7 +26,6 @@
 //! that is killed is resumed by the next one, and `index_status` reports the progress meanwhile.
 
 use std::fs::File;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -47,6 +46,11 @@ pub const EMBED_BACKGROUND_ENV: &str = "BASEMIND_EMBED_BACKGROUND";
 
 /// The advisory lock the one worker of a workspace holds, in the workspace cache dir.
 const WORKER_LOCK_FILE: &str = "embed-worker.lock";
+
+/// The pid of the worker holding [`WORKER_LOCK_FILE`], written while it holds it and removed when it
+/// lets go. A file of its own because Windows refuses every other handle a read of a byte range
+/// the lock covers, so a pid kept in the lock file could not be read by the process asking.
+const WORKER_PID_FILE: &str = "embed-worker.pid";
 
 /// Where a detached worker writes its log, in the workspace cache dir.
 #[cfg(all(feature = "comms", any(unix, windows)))]
@@ -253,19 +257,23 @@ pub fn json(pending: Pending, background: Background) -> serde_json::Value {
 }
 
 /// The worker lock of a workspace cache dir, held for the worker's life.
-struct WorkerLock(File);
+struct WorkerLock {
+    lock: File,
+    pid_file: PathBuf,
+}
 
 impl WorkerLock {
     /// Take the lock, or `None` when another worker holds it.
     fn take(cache_dir: &Path) -> anyhow::Result<Option<Self>> {
-        let mut file = open_worker_lock(cache_dir)?;
+        let file = open_worker_lock(cache_dir)?;
         if file.try_lock_exclusive().is_err() {
             return Ok(None);
         }
         // Recorded under the lock, so a pid read while the lock is held names its holder.
-        file.set_len(0).context("truncate the worker lock")?;
-        write!(file, "{}", std::process::id()).context("record the worker pid")?;
-        Ok(Some(Self(file)))
+        let pid_file = cache_dir.join(WORKER_PID_FILE);
+        std::fs::write(&pid_file, std::process::id().to_string())
+            .with_context(|| format!("record the worker pid in {}", pid_file.display()))?;
+        Ok(Some(Self { lock: file, pid_file }))
     }
 }
 
@@ -280,7 +288,7 @@ fn held_worker_pid(cache_dir: &Path) -> Option<u32> {
     if !worker_running(cache_dir) {
         return None;
     }
-    parse_worker_pid(&std::fs::read_to_string(cache_dir.join(WORKER_LOCK_FILE)).ok()?)
+    parse_worker_pid(&std::fs::read_to_string(cache_dir.join(WORKER_PID_FILE)).ok()?)
 }
 
 /// The pids of the embedding workers running under `workspaces_dir` (the `workspaces` directory of
@@ -299,7 +307,8 @@ pub fn running_worker_pids(workspaces_dir: &Path) -> Vec<u32> {
 
 impl Drop for WorkerLock {
     fn drop(&mut self) {
-        let _ = FileExt::unlock(&self.0);
+        let _ = std::fs::remove_file(&self.pid_file);
+        let _ = FileExt::unlock(&self.lock);
     }
 }
 
@@ -321,7 +330,7 @@ fn worker_running(cache_dir: &Path) -> bool {
     // that holds the lock cannot see it from a second handle. Only the holder writes the pid under
     // the lock, so a file naming this process is this process's own lock.
     #[cfg(windows)]
-    if std::fs::read_to_string(cache_dir.join(WORKER_LOCK_FILE))
+    if std::fs::read_to_string(cache_dir.join(WORKER_PID_FILE))
         .ok()
         .and_then(|contents| parse_worker_pid(&contents))
         == Some(std::process::id())

@@ -83,11 +83,15 @@ fn facts(outcome: FileOutcome) -> Vec<WireResolvedEdge> {
 fn should_edge_a_use_to_its_definition_in_the_same_file() {
     let (use_at, def_at) = (at("helper", 1), at("helper", 0));
     let mut fake = Fake::default();
-    fake.spans
-        .insert(("a.rs".to_owned(), use_at), span("a.rs", def_at, def_at + "helper".len()));
+    fake.spans.insert(
+        ("a.rs".to_owned(), use_at),
+        span("a.rs", def_at, def_at + "helper".len()),
+    );
     // The definition names itself: no edge.
-    fake.spans
-        .insert(("a.rs".to_owned(), def_at), span("a.rs", def_at, def_at + "helper".len()));
+    fake.spans.insert(
+        ("a.rs".to_owned(), def_at),
+        span("a.rs", def_at, def_at + "helper".len()),
+    );
     let (_dir, mut session) = session(fake);
     let intra = facts(session.resolve_file("a.rs", SOURCE.as_bytes(), far()));
     assert_eq!(

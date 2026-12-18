@@ -244,9 +244,7 @@ const ATTRIBUTE_CASES: &[Case] = &[
         name: "a member of an imported class across files binds no edge in this file",
         source: "from pkg.mod import Widget\n\ndef g():\n    return Widget().draw()  # call\n",
         expect: &[],
-        forbid: &[
-            (("Widget().draw()  # call", "draw", 0), ("import Widget", "Widget", 0)),
-        ],
+        forbid: &[(("Widget().draw()  # call", "draw", 0), ("import Widget", "Widget", 0))],
     },
 ];
 

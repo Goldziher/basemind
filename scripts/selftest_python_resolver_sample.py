@@ -32,7 +32,9 @@ def main() -> int:
         root.mkdir()
         runs.mkdir()
         (root / "m.py").write_text(SOURCE)
-        name_edge = f"m.py\t{offset('print(x)') + 6}\t{offset('print(x)') + 7}\t{offset('x = 1')}\t{offset('x = 1') + 1}\n"
+        name_edge = (
+            f"m.py\t{offset('print(x)') + 6}\t{offset('print(x)') + 7}\t{offset('x = 1')}\t{offset('x = 1') + 1}\n"
+        )
         attr = row("getcwd", "import os")
         both = name_edge + attr
         (runs / "stackgraph.tsv").write_text(both + row("sep", "import os"))
@@ -40,9 +42,14 @@ def main() -> int:
         (runs / "ty.tsv").write_text(name_edge)
         out = Path(tmp, "s.md")
         for _ in range(2):
-            assert run("sample", "--root", str(root), "--runs", str(runs), "--out", str(out), "--count", "5").returncode == 0
+            assert (
+                run("sample", "--root", str(root), "--runs", str(runs), "--out", str(out), "--count", "5").returncode
+                == 0
+            )
         first = out.read_text()
-        assert run("sample", "--root", str(root), "--runs", str(runs), "--out", str(out), "--count", "5").returncode == 0
+        assert (
+            run("sample", "--root", str(root), "--runs", str(runs), "--out", str(out), "--count", "5").returncode == 0
+        )
         assert out.read_text() == first, "the same seed must give the same file"
         assert "DISAGREE" in first and "agree" in first
         assert "## Attribute edges (2, 2 disagreements)" in first, first

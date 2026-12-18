@@ -4,20 +4,15 @@
 //! A host that is the machine's **sole fjall writer** keeps each workspace's read-write [`Store`]
 //! open behind its own lock. Front-ends (`basemind serve`) open the store *read-only* and forward
 //! every write (scan / rescan) to it, so exactly one process ever holds a workspace's exclusive
-//! index lock — dissolving the multi-session single-holder problem where a second read-write
-//! session would degrade to read-only.
-//!
+//! index lock, dissolving the multi-session single-holder problem.
 //! Each hot workspace is a [`WorkspaceEntry`] holding an open read-write [`Store`] behind its own
-//! `Mutex`. The outer map lock is held only for lookup / insertion / LRU bookkeeping — never across
-//! a scan — so scans of distinct workspaces run concurrently while concurrent scans of the *same*
-//! workspace serialize on that workspace's store lock (one writer, no double-open). The pool is
-//! bounded: opening a cold workspace past the cap evicts the least-recently-used entry.
+//! `Mutex`. The outer map lock is held only for lookup / insertion / LRU bookkeeping, never across
+//! a scan, so scans of distinct workspaces run concurrently while scans of the *same* workspace
+//! serialize on its store lock. Opening a cold workspace past the cap evicts the LRU entry.
 //!
-//! The transport shell in the `basemind` crate keeps what is not synchronous: the hosted read
-//! stacks it builds over these entries, its notification and its response rendering. It plugs into
-//! this core through the [`HostedStacks`] and [`CleanupSignal`] seams, so the core never names a
-//! runtime type. Everything here is concrete (ADR-0042): the shell reaches the pool by value, not
-//! through a trait object.
+//! The transport shell in the `basemind` crate keeps what is not synchronous (hosted read stacks,
+//! notification, rendering) and plugs in through the [`HostedStacks`] and [`CleanupSignal`] seams,
+//! so the core never names a runtime type. Everything here is concrete (ADR-0042).
 
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
@@ -973,7 +968,7 @@ impl WorkspacePool {
         self.evict_idle_read_stacks(self.config.read_stack_idle_ttl)
     }
 
-    /// Number of hot workspaces currently held. Exposed for tests and diagnostics.
+    /// Number of hot workspaces currently held.
     pub fn len(&self) -> usize {
         self.lock_map().len()
     }
@@ -984,8 +979,7 @@ impl WorkspacePool {
     }
 }
 
-/// The component refresh ([`WorkspacePool::refresh_resolution`]) lives beside the pool, as a child
-/// module so it keeps the pool's private seams.
+/// The component refresh ([`WorkspacePool::refresh_resolution`]), a child module for the pool's seams.
 #[path = "refresh_resolution.rs"]
 mod refresh;
 

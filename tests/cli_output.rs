@@ -282,12 +282,26 @@ fn docs_search_and_its_old_name_give_the_same_answer() {
         assert_eq!(new.0, Some(0), "the keyword lane answers instead of failing: {new:?}");
         let page = new.3.expect("the answer is JSON");
         assert!(page.get("hits").is_some(), "a page of hits: {page}");
-        assert!(
-            page.get("notice")
-                .and_then(serde_json::Value::as_str)
-                .is_some_and(|notice| notice.contains("keyword only")),
-            "the answer says the ranking is keyword-only: {page}"
+        // The lifecycle notice of a workspace still settling takes the page's one notice slot, so the
+        // keyword-only statement is read from the lanes, which are always present; a text notice, when
+        // it is the page's own, must say the same.
+        assert_eq!(
+            page["lanes_ran"],
+            serde_json::json!(["lexical"]),
+            "the answer ran the keyword lane alone: {page}"
         );
+        assert!(
+            page["lanes_unavailable"]
+                .as_array()
+                .is_some_and(|lanes| lanes.iter().any(|lane| lane["lane"] == "vector")),
+            "the answer names the vector lane as unavailable: {page}"
+        );
+        if let Some(notice) = page.get("notice").and_then(serde_json::Value::as_str) {
+            assert!(
+                notice.contains("keyword only"),
+                "the answer says the ranking is keyword-only: {page}"
+            );
+        }
     }
 }
 

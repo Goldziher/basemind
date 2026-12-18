@@ -71,7 +71,6 @@ Memory is bounded by the model calls in flight, not by the size of the tree:
   cost more calls. `[code_search] embed_include` and `embed_exclude` narrow what is embedded.
 - `[resources] max_footprint_mb` parks workers before an embed call while the process is over the
   ceiling.
-
 - `[resources] embed_memory_mb` is the ceiling on resident embedding memory, the model and every
   call in flight (`0`, the default, takes the resolved `max_footprint_mb`; none when that is
   `"off"`). It is a budget, not a limit the process is killed at, and it degrades speed instead of

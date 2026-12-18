@@ -31,7 +31,10 @@ fn should_skip_an_escaped_quote_inside_a_string() {
 
 #[test]
 fn should_skip_raw_and_byte_strings() {
-    assert_eq!(words(r###"a(r#"one "two" three"#, b"four", br"five", c)"###), ["a", "c"]);
+    assert_eq!(
+        words(r###"a(r#"one "two" three"#, b"four", br"five", c)"###),
+        ["a", "c"]
+    );
 }
 
 #[test]

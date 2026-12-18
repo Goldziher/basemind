@@ -112,7 +112,7 @@ idle_exit_secs = 300      # a helper unused this long is stopped
 
 `[components.limits]` sets memory_mb (the resident-set ceiling of one helper) and deadline_secs (the
 deadline of one call). Leaving either unset keeps the supervisor's default. `resolver-rust` also
-reads `memory_mb` itself, so a workspace load that passes it is abandoned mid-call instead of after
+reads memory_mb itself, so a workspace load that passes it is abandoned mid-call instead of after
 it (see `Rust deep mode` in the resolution manual).
 
 A component is attempted when a scan actually needs it, so a repository with no Python never

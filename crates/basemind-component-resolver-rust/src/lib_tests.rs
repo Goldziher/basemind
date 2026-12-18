@@ -236,11 +236,15 @@ fn should_refuse_a_file_batch_for_another_engine_or_configuration() {
 #[test]
 fn should_refuse_a_request_that_is_neither_a_module_lookup_nor_a_file_batch() {
     let component = RustComponent::new(AlwaysB);
-    let error = call(&component, Request::Tokenize(TokenizeBatch {
+    let error = call(
+        &component,
+        Request::Tokenize(TokenizeBatch {
             config_id: 0,
             engine: ENGINE.to_owned(),
             texts: Vec::new(),
-        })).unwrap_err();
+        }),
+    )
+    .unwrap_err();
     assert!(error.contains("module lookups and Rust file facts only"), "{error}");
 }
 
@@ -265,7 +269,10 @@ fn should_fail_the_call_with_the_memory_message_and_run_the_exit_hook() {
     let error = call(&component, batch(ENGINE, 7));
     if crate::memory::resident_mb().is_some() {
         let error = error.unwrap_err();
-        assert!(error.starts_with("memory:") && error.contains("`memory_mb` under `[components.limits]`"), "{error}");
+        assert!(
+            error.starts_with("memory:") && error.contains("`memory_mb` under `[components.limits]`"),
+            "{error}"
+        );
         assert_eq!(EXITS.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 }

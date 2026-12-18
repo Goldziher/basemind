@@ -628,8 +628,14 @@ fn the_component_names_the_file_that_defines_a_reexported_item() {
     let analyzer = Analyzer::answering(&[("crate::a::Thing", "src/b.rs")]);
     let (resolved, probes) = resolve_with(FACADE, "src/m.rs", Some(analyzer.clone()));
     assert_eq!(resolved[0], ("crate::a::Thing".to_string(), files(&["src/b.rs"])));
-    assert!(probes.contains("src/b.rs"), "the answered target is a probe of the importer");
-    assert!(probes.contains("vendor/analysis.rs"), "a path the component read is a probe too");
+    assert!(
+        probes.contains("src/b.rs"),
+        "the answered target is a probe of the importer"
+    );
+    assert!(
+        probes.contains("vendor/analysis.rs"),
+        "a path the component read is a probe too"
+    );
     let (built_in, _) = resolve(FACADE, "src/m.rs");
     assert_eq!(built_in[0], ("crate::a::Thing".to_string(), files(&["src/a.rs"])));
 }

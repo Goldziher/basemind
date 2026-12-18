@@ -129,7 +129,10 @@ pub fn resolve(files: &[SourceFile]) -> SpikeOutput {
     let mut dirs: BTreeMap<String, Vec<(&SourceFile, Scan)>> = BTreeMap::new();
     for file in files {
         match scan(&file.text) {
-            Ok(scanned) => dirs.entry(parent(&file.path).to_string()).or_default().push((file, scanned)),
+            Ok(scanned) => dirs
+                .entry(parent(&file.path).to_string())
+                .or_default()
+                .push((file, scanned)),
             Err(message) => out.parse_failures.push((file.path.clone(), message)),
         }
     }
@@ -156,7 +159,10 @@ fn bind_directory(
         facts.exports = scanned
             .decls
             .iter()
-            .map(|decl| ExportEdge { name: decl.name.clone(), name_start: decl.start })
+            .map(|decl| ExportEdge {
+                name: decl.name.clone(),
+                name_start: decl.start,
+            })
             .collect();
         for local in &scanned.owned {
             out.edges.push(SpikeEdge {
@@ -227,7 +233,10 @@ fn declarations<'a>(members: &'a [(&'a SourceFile, Scan)]) -> Declared<'a> {
     let mut declared: Declared<'a> = BTreeMap::new();
     for (file, scanned) in members {
         for decl in &scanned.decls {
-            declared.entry(decl.name.as_str()).or_default().push((file.path.as_str(), decl));
+            declared
+                .entry(decl.name.as_str())
+                .or_default()
+                .push((file.path.as_str(), decl));
         }
     }
     declared
@@ -245,7 +254,11 @@ fn targets_of(
             .into_iter()
             .flatten()
             .map(|(path, decl)| {
-                let scope = if in_dir == dir { EdgeScope::SameModule } else { EdgeScope::ChildModule };
+                let scope = if in_dir == dir {
+                    EdgeScope::SameModule
+                } else {
+                    EdgeScope::ChildModule
+                };
                 (path.to_string(), (*decl).clone(), scope)
             })
             .collect()
@@ -278,7 +291,11 @@ fn parent(path: &str) -> &str {
 }
 
 fn join(dir: &str, relative: &str) -> String {
-    if dir.is_empty() { relative.to_string() } else { format!("{dir}/{relative}") }
+    if dir.is_empty() {
+        relative.to_string()
+    } else {
+        format!("{dir}/{relative}")
+    }
 }
 
 fn normalize(path: &str) -> String {
@@ -297,7 +314,12 @@ fn normalize(path: &str) -> String {
 
 fn scan(text: &str) -> Result<Scan, String> {
     let body = parse_body(text).map_err(|error| error.to_string())?;
-    let mut walker = Walker { text, scan: Scan::default(), depth: 0, owner: None };
+    let mut walker = Walker {
+        text,
+        scan: Scan::default(),
+        depth: 0,
+        owner: None,
+    };
     walker.visit_body(&body);
     Ok(walker.scan)
 }
@@ -324,7 +346,11 @@ impl Walker<'_> {
         let quoted = range.end - range.start >= 2
             && self.text.as_bytes().get(range.start) == Some(&b'"')
             && self.text.as_bytes().get(range.end - 1) == Some(&b'"');
-        let (start, end) = if quoted { (range.start + 1, range.end - 1) } else { (range.start, range.end) };
+        let (start, end) = if quoted {
+            (range.start + 1, range.end - 1)
+        } else {
+            (range.start, range.end)
+        };
         Some((u32::try_from(start).ok()?, u32::try_from(end).ok()?))
     }
 
@@ -343,8 +369,18 @@ impl Walker<'_> {
         if let (false, Some((start, end))) = (name.is_empty(), last) {
             self.scan.decls.push(Decl { name, start, end });
         }
-        let self_def = if matches!(kind, "resource" | "data") { last } else { None };
-        self.owner = Some(Owner { kind: kind.to_string(), self_def, for_each: None, count: None, pending: Vec::new() });
+        let self_def = if matches!(kind, "resource" | "data") {
+            last
+        } else {
+            None
+        };
+        self.owner = Some(Owner {
+            kind: kind.to_string(),
+            self_def,
+            for_each: None,
+            count: None,
+            pending: Vec::new(),
+        });
     }
 
     fn finish_owner(&mut self) {
@@ -370,7 +406,8 @@ impl Walker<'_> {
     fn address(&mut self, root: &str, root_span: Option<Range<usize>>, steps: &[(String, Option<Range<usize>>)]) {
         match root {
             "each" | "count" | "self" => {
-                if let (Some(owner), Some((start, end))) = (self.owner.as_mut(), self.range(root_span)) {
+                let range = self.range(root_span);
+                if let (Some(owner), Some((start, end))) = (self.owner.as_mut(), range) {
                     owner.pending.push((root.to_string(), start, end));
                 }
             }
@@ -387,7 +424,9 @@ impl Walker<'_> {
 
     fn push_ref(&mut self, root: &str, steps: &[(String, Option<Range<usize>>)]) {
         let Some((_, last)) = steps.last() else { return };
-        let Some((start, end)) = self.range(last.clone()) else { return };
+        let Some((start, end)) = self.range(last.clone()) else {
+            return;
+        };
         let mut path = vec![root.to_string()];
         path.extend(steps.iter().map(|(name, _)| name.clone()));
         self.scan.refs.push(AddrRef { path, start, end });
@@ -401,8 +440,8 @@ fn label(label: &BlockLabel) -> (&str, Option<Range<usize>>) {
     }
 }
 
-impl<'ast> Visit<'ast> for Walker<'_> {
-    fn visit_block(&mut self, node: &'ast Block) {
+impl Visit for Walker<'_> {
+    fn visit_block(&mut self, node: &Block) {
         if self.depth == 0 {
             self.declare_block(node);
         }
@@ -414,14 +453,14 @@ impl<'ast> Visit<'ast> for Walker<'_> {
         }
     }
 
-    fn visit_attr(&mut self, node: &'ast Attribute) {
+    fn visit_attr(&mut self, node: &Attribute) {
         if self.depth == 1 {
             self.top_level_attribute(node);
         }
         visit_attr(self, node);
     }
 
-    fn visit_expr(&mut self, node: &'ast Expression) {
+    fn visit_expr(&mut self, node: &Expression) {
         match node {
             Expression::Variable(root) => self.address(root.as_str(), root.span(), &[]),
             Expression::Traversal(traversal) => {
@@ -433,7 +472,7 @@ impl<'ast> Visit<'ast> for Walker<'_> {
                     .operators
                     .iter()
                     .map_while(|operator| match operator.value() {
-                        TraversalOperator::AttrAccess(name) => Some((name.as_str().to_string(), name.span())),
+                        TraversalOperator::GetAttr(name) => Some((name.as_str().to_string(), name.span())),
                         _ => None,
                     })
                     .collect();
@@ -454,18 +493,31 @@ impl Walker<'_> {
     /// `for_each` / `count` the in-block roots bind to.
     fn top_level_attribute(&mut self, node: &Attribute) {
         let key = node.key.as_str();
-        let Some(kind) = self.owner.as_ref().map(|owner| owner.kind.clone()) else { return };
+        let Some(kind) = self.owner.as_ref().map(|owner| owner.kind.clone()) else {
+            return;
+        };
         let span = self.range(node.key.span());
         match (kind.as_str(), key) {
             ("locals", _) => {
                 if let Some((start, end)) = span {
-                    self.scan.decls.push(Decl { name: format!("local.{key}"), start, end });
+                    self.scan.decls.push(Decl {
+                        name: format!("local.{key}"),
+                        start,
+                        end,
+                    });
                 }
             }
             ("module", "source") => {
                 if let Expression::String(source) = &node.value {
-                    let name = self.scan.decls.last().map(|decl| decl.name.trim_start_matches("module.").to_string());
-                    self.scan.sources.extend(name.map(|name| ModuleSource { name, source: source.as_str().to_string() }));
+                    let name = self
+                        .scan
+                        .decls
+                        .last()
+                        .map(|decl| decl.name.trim_start_matches("module.").to_string());
+                    self.scan.sources.extend(name.map(|name| ModuleSource {
+                        name,
+                        source: source.as_str().to_string(),
+                    }));
                 }
             }
             (_, "for_each") => self.set_owner(span, |owner| &mut owner.for_each),

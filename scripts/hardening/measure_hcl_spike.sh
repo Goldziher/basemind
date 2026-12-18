@@ -25,16 +25,16 @@ cargo build --release -p basemind-engine --example hcl_spike --features code-int
 bin="${CARGO_TARGET_DIR:-${repo}/target}/release/examples/hcl_spike"
 
 case "$(uname -s)" in
-  Darwin)
-    time_cmd=(/usr/bin/time -l)
-    rss_pattern='maximum resident set size'
-    rss_div=1048576
-    ;;
-  *)
-    time_cmd=(/usr/bin/time -v)
-    rss_pattern='Maximum resident set size'
-    rss_div=1024
-    ;;
+Darwin)
+  time_cmd=(/usr/bin/time -l)
+  rss_pattern='maximum resident set size'
+  rss_div=1048576
+  ;;
+*)
+  time_cmd=(/usr/bin/time -v)
+  rss_pattern='Maximum resident set size'
+  rss_div=1024
+  ;;
 esac
 
 run_engine() {
