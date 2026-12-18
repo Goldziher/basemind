@@ -61,6 +61,9 @@ internal_module!(
     pub mod backpressure;
 );
 internal_module!(
+    pub mod footprint_floor;
+);
+internal_module!(
     pub mod blob_gc_gate;
 );
 internal_module!(
@@ -348,6 +351,8 @@ pub(crate) mod scanner_gate;
 internal_module!(
     pub mod scanner_hold;
 );
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
+pub(crate) mod scanner_resolve_scope;
 internal_module!(
     pub mod scanner_incremental;
 );
