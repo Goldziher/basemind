@@ -49,8 +49,8 @@
 //! [`FileResolvedRefs::intra`] carries one edge per resolved identifier use, which makes it by far
 //! the largest per-file structure this pass touches — and materialising every file's at once was a
 //! whole-corpus peak on top of the primary scan's. It is needed for exactly two things, and both
-//! are **per-file**: `upsert_resolved_file` staging, and the [`import_bound_edges`] filter that
-//! projects out the handful of import-bound edges the cross-file stitch consumes. So the pass runs
+//! are **per-file**: `upsert_resolved_file` staging, and the [`crate::intel::xfile::ImportUses`] reduction that
+//! projects out the handful of import-bound uses the cross-file stitch consumes. So the pass runs
 //! through [`crate::chunk_drive`]: compute a chunk in parallel, stage it, project it into
 //! `xfile::FileFacts` — a type with no field capable of holding `intra` — and drop the chunk's
 //! `FileResolvedRefs` before the next chunk is computed. What survives a chunk is the join's
@@ -666,22 +666,6 @@ fn stage_facts(index_db: &IndexDb, facts: &[(String, FileResolvedRefs)]) -> bool
     batch.finish()
 }
 
-/// This file's intra edges whose definition is one of its own import bindings — the in-file use
-/// sites of an imported name. Pre-filtered here (not in the stitch) so `FileFacts` carries only the
-/// import-relevant slice of what can be a large `intra` vector.
-#[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
-fn import_bound_edges(refs: &FileResolvedRefs) -> Vec<crate::intel::model::ResolvedEdge> {
-    if refs.imports.is_empty() || refs.intra.is_empty() {
-        return Vec::new();
-    }
-    let import_starts: ahash::AHashSet<u32> = refs.imports.iter().map(|i| i.local_start).collect();
-    refs.intra
-        .iter()
-        .filter(|e| import_starts.contains(&e.def_start))
-        .cloned()
-        .collect()
-}
-
 /// Project one chunk's facts into the map the cross-file stitch consumes, then let the chunk's
 /// [`FileResolvedRefs`] die. Only files that import or export something are kept (the join ignores
 /// the rest). The stitch itself picks a per-language resolver, so this harvest is
@@ -699,7 +683,7 @@ fn harvest_cross_file_facts(
         if refs.imports.is_empty() && refs.exports.is_empty() && refs.reexports.is_empty() {
             continue;
         }
-        let import_uses = import_bound_edges(&refs);
+        let import_uses = crate::intel::xfile::ImportUses::from_edges(&refs.imports, &refs.intra);
         let mut file_facts = crate::intel::xfile::FileFacts {
             imports: refs.imports,
             exports: refs.exports,

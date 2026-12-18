@@ -13,7 +13,7 @@ use super::parallel::{Exec, stitch};
 use super::*;
 use crate::index::ResolutionRow;
 use crate::index::keys::{importers_by_probe_prefix, probe_hash, refs_by_def_prefix};
-use crate::intel::model::{FileResolvedRefs, NamedReexport};
+use crate::intel::model::{FileResolvedRefs, NamedReexport, ResolvedEdge};
 use crate::intel::resolver::FsProbeCache;
 use crate::path::RelPath;
 use crate::store::{FileEntry, Store, VIEW_WORKING, init_isolated_cache};
@@ -277,13 +277,14 @@ fn world(salt: u64) -> World {
             },
         );
         if spec.resident && !spec.imports.is_empty() {
+            let import_uses = ImportUses::from_edges(&spec.imports, &spec.uses);
             importers.insert(
                 spec.rel.clone(),
                 FileFacts {
                     imports: spec.imports,
                     exports: spec.exports,
                     reexports: spec.reexports,
-                    import_uses: spec.uses,
+                    import_uses,
                 },
             );
         }

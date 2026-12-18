@@ -77,7 +77,7 @@ fn shrinking_facts_releases_slack_and_changes_no_value() {
         imports,
         exports: exported,
         reexports: vec![reexport.clone()],
-        import_uses: Vec::with_capacity(32),
+        import_uses: ImportUses::default(),
     };
 
     facts.shrink_to_fit();
@@ -105,12 +105,7 @@ fn sized_facts() -> FileFacts {
         }],
         exports: exports(&["xyz"]),
         reexports: Vec::new(),
-        import_uses: vec![ResolvedEdge {
-            use_start: 0,
-            use_end: 1,
-            def_start: 2,
-            def_end: 3,
-        }],
+        import_uses: ImportUses::default(),
     };
     facts.shrink_to_fit();
     facts
@@ -124,7 +119,7 @@ fn heap_bytes_counts_every_string_and_vector_of_the_facts() {
         + facts.imports[0].imported.as_ref().map_or(0, String::capacity)
         + facts.exports[0].name.capacity();
     let vectors =
-        std::mem::size_of::<ImportEdge>() + std::mem::size_of::<ExportEdge>() + std::mem::size_of::<ResolvedEdge>();
+        std::mem::size_of::<ImportEdge>() + std::mem::size_of::<ExportEdge>();
 
     assert_eq!(facts.heap_bytes(), strings + vectors);
 }

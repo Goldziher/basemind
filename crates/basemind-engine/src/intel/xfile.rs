@@ -43,7 +43,7 @@ use ahash::AHashMap;
 
 use crate::index::IndexDb;
 use crate::index::keys::{EdgeKinds, FileEdge, FileEdges, MAX_UNRESOLVED_SPECIFIERS};
-use crate::intel::model::{ExportEdge, ImportEdge, ReexportEdge, ResolvedEdge};
+use crate::intel::model::{ExportEdge, ImportEdge, ReexportEdge};
 use crate::intel::resolver::{ProbeSet, SpecifierResolver};
 use crate::once_map::OnceMap;
 use crate::store::Store;
@@ -56,11 +56,11 @@ pub struct FileFacts {
     /// Names this file forwards from other modules — the hops a barrel file adds to an import's
     /// resolution.
     pub reexports: Vec<ReexportEdge>,
-    /// This file's in-file use sites of an imported name — intra edges whose `def_start` is one of
-    /// the file's import bindings (`local_start`). The stitch redirects each of these across the
-    /// import boundary so a `foo()` call resolves to the *exported* definition, not merely the
-    /// `import` statement. Pre-filtered to import-bound edges at harvest time to bound memory.
-    pub import_uses: Vec<ResolvedEdge>,
+    /// This file's in-file use sites of an imported name — the uses of its import bindings
+    /// (`local_start`). The stitch redirects each of these across the import boundary so a `foo()`
+    /// call resolves to the *exported* definition, not merely the `import` statement. Reduced at
+    /// harvest time to what the stitch reads, to bound memory (see [`ImportUses`]).
+    pub import_uses: ImportUses,
 }
 
 impl FileFacts {
@@ -117,7 +117,7 @@ impl FileFacts {
             + self.imports.capacity() * size_of::<ImportEdge>()
             + self.exports.capacity() * size_of::<ExportEdge>()
             + self.reexports.capacity() * size_of::<ReexportEdge>()
-            + self.import_uses.capacity() * size_of::<ResolvedEdge>()
+            + self.import_uses.heap_bytes()
     }
 }
 
@@ -205,7 +205,7 @@ impl<'a> FactsCatalog<'a> {
             imports: refs.imports,
             exports: refs.exports,
             reexports: refs.reexports,
-            import_uses: Vec::new(),
+            import_uses: ImportUses::default(),
         })
     }
 
@@ -569,6 +569,10 @@ impl FileEdgesBuilder {
 
 #[path = "xfile_parallel.rs"]
 mod parallel;
+
+#[path = "xfile_uses.rs"]
+mod uses;
+pub use uses::ImportUses;
 
 #[cfg(test)]
 #[path = "xfile_catalog_tests.rs"]
