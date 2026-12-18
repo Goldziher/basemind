@@ -72,7 +72,7 @@ def save_rule(v: Verdict, records: list[dict[str, Any]], args: argparse.Namespac
         if not save.get("ok"):
             continue
         for name, value in save.get("rewritten_bytes", {}).items():
-            if name in ("total", "index.msgpack"):
+            if name in ("total", "index.msgpack", "journals"):
                 continue
             stores.setdefault(name, []).append(value)
     largest = max(((statistics.median(values), name) for name, values in stores.items()), default=None)
