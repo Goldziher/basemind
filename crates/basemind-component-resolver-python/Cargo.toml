@@ -16,10 +16,10 @@ basemind-component-protocol = { path = "../basemind-component-protocol" }
 # ~keep ty's module resolver and the ruff crates its database is built from. Internal components of
 # ~keep ruff with no stable API: the carets on `0.0.x` match exactly one release each, and the salsa
 # ~keep pin is what keeps rust-analyzer's newer salsa out of the core's graph (ADR-0063, #853).
-ruff_db = { version = "0.0.23", default-features = false }
-ruff_python_ast = { version = "0.0.23", default-features = false }
-salsa = { version = "=0.28.5", default-features = false, features = ["macros"] }
-ty_module_resolver = { version = "0.0.23" }
+ruff_db = { version = "0.0.25", default-features = false }
+ruff_python_ast = { version = "0.0.25", default-features = false }
+salsa = { version = "=0.29.0", default-features = false, features = ["macros"] }
+ty_module_resolver = { version = "0.0.25" }
 
 [dev-dependencies]
 alef-component-runtime = { workspace = true }

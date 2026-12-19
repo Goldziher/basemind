@@ -128,6 +128,7 @@ impl DocConfig {
             language: None,
             yake_params: None,
             rake_params: None,
+            ..Default::default()
         };
         if let Some(v) = self.keywords.yake_params.as_ref() {
             match serde_json::from_value::<xberg::keywords::YakeParams>(v.clone()) {

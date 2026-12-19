@@ -25,11 +25,11 @@ fn offline_refusal(missing: &[&str], cache_dir: Option<&std::path::Path>) -> Str
 pub(crate) fn refuse_offline_download(lang: &str) -> Result<(), LangError> {
     offline_gate(
         grammars_offline(),
-        || tree_sitter_language_pack::has_parser(lang),
+        || pack().has_parser(lang),
         || offline_refusal(&[lang], grammar_cache_dir().as_deref()),
     )
     .map_err(LangError::Download)?;
-    if !grammars_offline() && !tree_sitter_language_pack::has_parser(lang) {
+    if !grammars_offline() && !pack().has_parser(lang) {
         crate::grammar_pins::enforce_bundle_pin()?;
     }
     Ok(())
@@ -48,13 +48,13 @@ fn offline_gate(
     }
 }
 
-/// Point the language pack at this process's grammar cache, once, before its first use: the
-/// configured [`crate::config::engine::GrammarPolicy::cache_dir`], else
+/// The process's language pack, built once on its grammar cache: the configured
+/// [`crate::config::engine::GrammarPolicy::cache_dir`], else
 /// [`crate::data_root::DataRoot::grammars_dir`]. Every entry into the pack that can load or
-/// download a grammar calls it.
-pub(crate) fn configure_grammar_dir() {
-    static CONFIGURED: OnceLock<()> = OnceLock::new();
-    CONFIGURED.get_or_init(|| {
+/// download a grammar goes through it.
+pub(crate) fn pack() -> &'static tree_sitter_language_pack::Pack {
+    static PACK: OnceLock<tree_sitter_language_pack::Pack> = OnceLock::new();
+    PACK.get_or_init(|| {
         let dir = crate::config::engine::with(|config| {
             config
                 .grammars
@@ -62,14 +62,20 @@ pub(crate) fn configure_grammar_dir() {
                 .clone()
                 .unwrap_or_else(|| config.data_root.grammars_dir())
         });
-        let pack = tree_sitter_language_pack::PackConfig {
+        let config = tree_sitter_language_pack::PackConfig {
             cache_dir: Some(dir.clone()),
             ..Default::default()
         };
-        if let Err(error) = tree_sitter_language_pack::configure(&pack) {
+        tree_sitter_language_pack::Pack::with_config(config).unwrap_or_else(|error| {
             tracing::warn!(dir = %dir.display(), %error, "grammar cache directory not applied");
-        }
-    });
+            tree_sitter_language_pack::Pack::new()
+        })
+    })
+}
+
+/// Build the language pack on this process's grammar cache before its first use.
+pub(crate) fn configure_grammar_dir() {
+    let _ = pack();
 }
 
 /// Result of the one-shot grammar bootstrap.
@@ -107,11 +113,11 @@ pub fn ensure_grammars() -> Result<Arc<BootstrapSummary>, Arc<LangError>> {
     configure_grammar_dir();
     GRAMMAR_BOOTSTRAP
         .get_or_init(|| {
-            let cache_dir_str = tree_sitter_language_pack::cache_dir()
+            let cache_dir_str = pack().cache_dir()
                 .map_err(|e| Arc::new(LangError::Pack(format!("resolve cache dir: {e}"))))?;
             let cache_dir = PathBuf::from(&cache_dir_str);
 
-            let installed = tree_sitter_language_pack::downloaded_languages();
+            let installed = pack().downloaded_languages();
             let mut already_cached: Vec<String> = Vec::new();
             let mut missing: Vec<&'static str> = Vec::new();
             for &name in OVERRIDE_LANGUAGES {
@@ -129,7 +135,7 @@ pub fn ensure_grammars() -> Result<Arc<BootstrapSummary>, Arc<LangError>> {
                     ))));
                 }
                 crate::grammar_pins::enforce_bundle_pin().map_err(Arc::new)?;
-                tree_sitter_language_pack::prefetch(&missing)
+                pack().prefetch(missing.iter().map(|name| (*name).to_string()).collect())
                     .map_err(|e| Arc::new(LangError::Download(format!("{e}"))))?;
             }
             Ok(Arc::new(BootstrapSummary {
@@ -146,7 +152,7 @@ pub fn ensure_grammars() -> Result<Arc<BootstrapSummary>, Arc<LangError>> {
 /// Returns the names that were downloaded.
 pub fn ensure_extra_grammars(names: &[LangId]) -> Result<Vec<String>, LangError> {
     configure_grammar_dir();
-    let installed = tree_sitter_language_pack::downloaded_languages();
+    let installed = pack().downloaded_languages();
     let mut missing: Vec<&str> = names
         .iter()
         .copied()
@@ -164,26 +170,26 @@ pub fn ensure_extra_grammars(names: &[LangId]) -> Result<Vec<String>, LangError>
         )));
     }
     crate::grammar_pins::enforce_bundle_pin()?;
-    tree_sitter_language_pack::prefetch(&missing).map_err(|e| LangError::Download(format!("{e}")))?;
+    pack().prefetch(missing.iter().map(|name| (*name).to_string()).collect()).map_err(|e| LangError::Download(format!("{e}")))?;
     Ok(missing.into_iter().map(str::to_string).collect())
 }
 
 /// Languages currently downloaded in the tslp cache (does not hit the network).
 pub fn downloaded_languages() -> Vec<String> {
     configure_grammar_dir();
-    tree_sitter_language_pack::downloaded_languages()
+    pack().downloaded_languages()
 }
 
 /// Path to the tslp cache directory, if it can be resolved.
 pub fn grammar_cache_dir() -> Option<PathBuf> {
     configure_grammar_dir();
-    tree_sitter_language_pack::cache_dir().ok().map(PathBuf::from)
+    pack().cache_dir().ok().map(PathBuf::from)
 }
 
 /// Clear the tslp grammar cache. Forces re-download on next use.
 pub fn clean_grammar_cache() -> Result<(), LangError> {
     configure_grammar_dir();
-    tree_sitter_language_pack::clean_cache().map_err(|e| LangError::Pack(format!("{e}")))
+    pack().clean_cache().map_err(|e| LangError::Pack(format!("{e}")))
 }
 
 #[cfg(test)]
