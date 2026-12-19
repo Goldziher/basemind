@@ -254,7 +254,7 @@ fn a_mode_with_no_registered_engine_degrades_as_unsupported() {
     assert_eq!(hybrid.engine, Some(ResolveEngine::Stackgraph));
     assert_eq!(hybrid.degraded_reason, Some(DegradedReason::Unsupported));
     let ty = resolve_with(PythonResolver::Ty, None, b"", &SIDES);
-    assert_eq!(ty.engine, Some(ResolveEngine::Locals));
+    assert_eq!(ty.engine, Some(ResolveEngine::Stackgraph));
     assert_eq!(ty.degraded_reason, Some(DegradedReason::Unsupported));
 }
 
@@ -262,7 +262,7 @@ fn a_mode_with_no_registered_engine_degrades_as_unsupported() {
 fn a_panicking_engine_degrades_the_file_as_an_error() {
     let facts = resolve_with(PythonResolver::Ty, Some(&Panicking), b"", &SIDES);
     assert_eq!(facts.degraded_reason, Some(DegradedReason::Error));
-    assert_eq!(facts.engine, Some(ResolveEngine::Locals));
+    assert_eq!(facts.engine, Some(ResolveEngine::Stackgraph));
 }
 
 #[test]

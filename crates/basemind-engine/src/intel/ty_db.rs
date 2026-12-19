@@ -28,7 +28,7 @@ const MODULE: &str = "/module.py";
 #[derive(Clone)]
 pub(crate) struct TyDb {
     storage: salsa::Storage<Self>,
-    files: Files,
+    files: Arc<Files>,
     system: InMemorySystem,
     memory: MemoryFileSystem,
     vendored: &'static VendoredFileSystem,
@@ -53,7 +53,7 @@ impl TyDb {
             .ok()?;
         let db = Self {
             storage: salsa::Storage::default(),
-            files: Files::default(),
+            files: Arc::default(),
             system,
             memory,
             vendored,
@@ -130,6 +130,10 @@ impl ty_python_semantic::Db for TyDb {
 
     fn analysis_settings(&self, _file: File) -> &AnalysisSettings {
         &self.analysis_settings
+    }
+
+    fn project_root(&self, _file: File) -> &SystemPath {
+        SystemPath::new(ROOT)
     }
 
     fn dependency_metadata(&self, _file: File) -> Option<&DependencyMetadata> {

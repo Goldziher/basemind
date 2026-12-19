@@ -255,11 +255,17 @@ fn answer_for(db: &TyDb, file: File, text: &str) -> Answer {
             }
             let focus = definition.focus_range(db, &parsed);
             let use_span = span(attribute.attr.range());
+            let def_span = attribute_binding(text, span(focus.range()));
             // A `self.x = 1` target is the definition ty finds for itself: not a use of it.
-            if span(focus.range()) == use_span {
+            if def_span == use_span {
                 continue;
             }
-            answer.attributes.push(edge(use_span, span(focus.range()), text));
+            answer.attributes.push(ResolvedEdge {
+                use_start: use_span.0,
+                use_end: use_span.1,
+                def_start: def_span.0,
+                def_end: def_span.1,
+            });
         }
     }
     answer.names.sort_by_key(|edge| edge.use_start);
@@ -299,6 +305,24 @@ pub(crate) fn binding_identifier(text: &str, (start, end): (u32, u32)) -> (u32, 
         Some(dot) if slice[..dot].chars().all(|c| c.is_alphanumeric() || c == '_') && dot > 0 => {
             (start, start + u32::try_from(dot).unwrap_or(0))
         }
+        _ => (start, end),
+    }
+}
+
+/// The identifier an attribute's definition binds. ty focuses an instance attribute assigned as
+/// `self.x = 1` on the whole target, so the binding is the segment after the last dot; an import
+/// is narrowed like a name, because its dotted path binds the first segment.
+fn attribute_binding(text: &str, (start, end): (u32, u32)) -> (u32, u32) {
+    let Some(slice) = text.get(start as usize..end as usize) else {
+        return (start, end);
+    };
+    let line_start = text[..start as usize].rfind('\n').map_or(0, |newline| newline + 1);
+    let statement = text[line_start..start as usize].trim_start();
+    if statement.starts_with("import ") || statement.starts_with("from ") || statement.contains(" as ") {
+        return binding_identifier(text, (start, end));
+    }
+    match slice.rfind('.') {
+        Some(dot) if dot + 1 < slice.len() => (start + u32::try_from(dot + 1).unwrap_or(0), end),
         _ => (start, end),
     }
 }

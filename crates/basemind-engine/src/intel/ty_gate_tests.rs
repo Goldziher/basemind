@@ -1,7 +1,7 @@
 //! The precision gate (#772, #774): synthetic Python with golden edges, one case per class of
 //! error the stack-graph rules make. A wrong or missing edge fails the test and prints the case and
-//! the location. The attribute cases are graded per engine and stay `#[ignore]`d until the
-//! engine has been measured (see `docs/hardening.md`, "Python resolver gate").
+//! the location. The attribute cases are graded per engine; the precision sample is
+//! measured separately (see `docs/hardening.md`, "Python resolver gate").
 
 use super::tests::locate;
 use super::*;
@@ -255,7 +255,6 @@ const ATTRIBUTE_CASES: &[Case] = &[
 ];
 
 #[test]
-#[ignore = "the attribute goldens have not been run against ty yet (#774); run with --ignored ty_attribute and drop this attribute once green"]
 fn ty_attribute_cases_match_their_golden_edges() {
     let failed = failures(ATTRIBUTE_CASES, |source| TyNameEngine.resolve_attributes(source));
     assert!(failed.is_empty(), "{}", failed.join("\n"));
