@@ -130,8 +130,7 @@ impl BlobPresence {
 
     fn probe(&self, hash_hex: &str, suffix: &str) -> bool {
         self.probed.fetch_add(1, Ordering::Relaxed);
-        crate::fs_call_stats::note(crate::fs_call_stats::FsCall::PresenceProbe);
-        locate_blob(&self.dir, hash_hex, suffix).exists()
+        crate::store_blob_layout::blob_exists(&locate_blob(&self.dir, hash_hex, suffix))
     }
 
     fn is_listed(&self, bucket: &Path, name: &str) -> bool {

@@ -121,18 +121,24 @@ pub(crate) fn locate_blob(blobs_dir: &Path, hash_hex: &str, suffix: &str) -> Pat
     locate_in(current_layout(), blobs_dir, hash_hex, suffix)
 }
 
+/// Whether a blob file exists, counted as the filesystem presence check it is.
+pub(crate) fn blob_exists(path: &Path) -> bool {
+    crate::fs_call_stats::note(crate::fs_call_stats::FsCall::PresenceProbe);
+    path.exists()
+}
+
 fn locate_in(layout: Layout, blobs_dir: &Path, hash_hex: &str, suffix: &str) -> PathBuf {
     #[cfg(test)]
     counters::note_locate();
     let placed = layout.path(blobs_dir, hash_hex, suffix);
-    if placed.exists() {
+    if blob_exists(&placed) {
         return placed;
     }
     let displaced = layout.other().path(blobs_dir, hash_hex, suffix);
-    if !displaced.exists() {
+    if !blob_exists(&displaced) {
         return placed;
     }
-    if move_blob(&displaced, &placed) || placed.exists() {
+    if move_blob(&displaced, &placed) || blob_exists(&placed) {
         placed
     } else {
         displaced

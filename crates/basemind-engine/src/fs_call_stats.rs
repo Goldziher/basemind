@@ -7,12 +7,6 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-static UNCHANGED_STATS: AtomicU64 = AtomicU64::new(0);
-static PRESENCE_PROBES: AtomicU64 = AtomicU64::new(0);
-static PRESENCE_LISTINGS: AtomicU64 = AtomicU64::new(0);
-static BLOB_CREATES: AtomicU64 = AtomicU64::new(0);
-static BLOB_RENAMES: AtomicU64 = AtomicU64::new(0);
-
 /// Which per-file filesystem call a [`note`] counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FsCall {
@@ -28,21 +22,65 @@ pub enum FsCall {
     BlobRename,
 }
 
-impl FsCall {
-    fn counter(self) -> &'static AtomicU64 {
-        match self {
-            Self::UnchangedStat => &UNCHANGED_STATS,
-            Self::PresenceProbe => &PRESENCE_PROBES,
-            Self::PresenceListing => &PRESENCE_LISTINGS,
-            Self::BlobCreate => &BLOB_CREATES,
-            Self::BlobRename => &BLOB_RENAMES,
+/// One set of call counters. The process keeps one ([`COUNTERS`]); a test builds its own.
+#[derive(Debug, Default)]
+pub(crate) struct FsCounters {
+    unchanged_stats: AtomicU64,
+    presence_probes: AtomicU64,
+    presence_listings: AtomicU64,
+    blob_creates: AtomicU64,
+    blob_renames: AtomicU64,
+}
+
+impl FsCounters {
+    const fn new() -> Self {
+        Self {
+            unchanged_stats: AtomicU64::new(0),
+            presence_probes: AtomicU64::new(0),
+            presence_listings: AtomicU64::new(0),
+            blob_creates: AtomicU64::new(0),
+            blob_renames: AtomicU64::new(0),
+        }
+    }
+
+    fn counter(&self, call: FsCall) -> &AtomicU64 {
+        match call {
+            FsCall::UnchangedStat => &self.unchanged_stats,
+            FsCall::PresenceProbe => &self.presence_probes,
+            FsCall::PresenceListing => &self.presence_listings,
+            FsCall::BlobCreate => &self.blob_creates,
+            FsCall::BlobRename => &self.blob_renames,
+        }
+    }
+
+    pub(crate) fn note(&self, call: FsCall) {
+        self.counter(call).fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub(crate) fn read(&self) -> FsCallSnapshot {
+        self.snapshot(|counter| counter.load(Ordering::Relaxed))
+    }
+
+    pub(crate) fn take(&self) -> FsCallSnapshot {
+        self.snapshot(|counter| counter.swap(0, Ordering::Relaxed))
+    }
+
+    fn snapshot(&self, read: impl Fn(&AtomicU64) -> u64) -> FsCallSnapshot {
+        FsCallSnapshot {
+            unchanged_stats: read(&self.unchanged_stats),
+            presence_probes: read(&self.presence_probes),
+            presence_listings: read(&self.presence_listings),
+            blob_creates: read(&self.blob_creates),
+            blob_renames: read(&self.blob_renames),
         }
     }
 }
 
+static COUNTERS: FsCounters = FsCounters::new();
+
 /// Count one call of kind `call`.
 pub(crate) fn note(call: FsCall) {
-    call.counter().fetch_add(1, Ordering::Relaxed);
+    COUNTERS.note(call);
 }
 
 /// The counters at one moment.
@@ -63,24 +101,12 @@ pub struct FsCallSnapshot {
 impl FsCallSnapshot {
     /// The calls counted so far, without resetting them.
     pub fn read() -> Self {
-        Self {
-            unchanged_stats: UNCHANGED_STATS.load(Ordering::Relaxed),
-            presence_probes: PRESENCE_PROBES.load(Ordering::Relaxed),
-            presence_listings: PRESENCE_LISTINGS.load(Ordering::Relaxed),
-            blob_creates: BLOB_CREATES.load(Ordering::Relaxed),
-            blob_renames: BLOB_RENAMES.load(Ordering::Relaxed),
-        }
+        COUNTERS.read()
     }
 
     /// The calls counted since the last take, resetting every counter.
     pub fn take() -> Self {
-        Self {
-            unchanged_stats: UNCHANGED_STATS.swap(0, Ordering::Relaxed),
-            presence_probes: PRESENCE_PROBES.swap(0, Ordering::Relaxed),
-            presence_listings: PRESENCE_LISTINGS.swap(0, Ordering::Relaxed),
-            blob_creates: BLOB_CREATES.swap(0, Ordering::Relaxed),
-            blob_renames: BLOB_RENAMES.swap(0, Ordering::Relaxed),
-        }
+        COUNTERS.take()
     }
 
     /// Every counted call.

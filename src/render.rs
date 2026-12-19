@@ -872,6 +872,7 @@ mod tests {
                 path: crate::path::RelPath::from("big.py"),
                 reason: "node_cap".to_string(),
                 cause: None,
+                detail: None,
             }],
             component: None,
         };

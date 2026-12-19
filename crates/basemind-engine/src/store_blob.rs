@@ -497,7 +497,6 @@ pub(crate) fn write_blob_bytes(path: PathBuf, bytes: &[u8]) -> Result<(), StoreE
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => return replace_blob(path, bytes),
         Err(source) => return Err(io_error(&path, source)),
     };
-    crate::fs_call_stats::note(crate::fs_call_stats::FsCall::BlobCreate);
     if let Err(source) = file.write_all(bytes) {
         drop(file);
         let _ = std::fs::remove_file(&path);
@@ -508,7 +507,10 @@ pub(crate) fn write_blob_bytes(path: PathBuf, bytes: &[u8]) -> Result<(), StoreE
 
 /// Create `path`, failing when it exists, making its bucket directory when that is missing.
 fn create_new_blob_file(path: &Path) -> std::io::Result<std::fs::File> {
-    let open = || std::fs::OpenOptions::new().write(true).create_new(true).open(path);
+    let open = || {
+        crate::fs_call_stats::note(crate::fs_call_stats::FsCall::BlobCreate);
+        std::fs::OpenOptions::new().write(true).create_new(true).open(path)
+    };
     open().or_else(|error| match (error.kind(), path.parent()) {
         // The blob's bucket directory is created by its first writer.
         (std::io::ErrorKind::NotFound, Some(bucket)) => std::fs::create_dir_all(bucket).and_then(|()| open()),

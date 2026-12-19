@@ -33,6 +33,7 @@ fn stackgraph_gives_up(_: &[u8]) -> Result<FileResolvedRefs, GiveUp> {
     Err(GiveUp {
         reason: DegradedReason::NodeCap,
         cause: Some("step_cap"),
+        detail: None,
     })
 }
 
