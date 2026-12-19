@@ -86,7 +86,8 @@ fn a_pinned_release_downloads_from_github() {
 #[test]
 fn a_mirror_replaces_the_host_and_ignores_a_trailing_slash() {
     let release = pinned(release_of("ruby").expect("ruby"));
-    let download = plan_download(release, "x86_64-linux", false, Some("https://mirror.example/idx/")).expect("download");
+    let download =
+        plan_download(release, "x86_64-linux", false, Some("https://mirror.example/idx/")).expect("download");
     assert_eq!(
         download.url,
         "https://mirror.example/idx/scip-ruby/v0.5.1/scip-ruby-x86_64-linux"

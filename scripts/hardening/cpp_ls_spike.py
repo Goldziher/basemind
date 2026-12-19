@@ -295,8 +295,13 @@ def collect_edges(
                     continue
                 if def_rel != rel:
                     edges.append(
-                        {"name": use.name, "use_path": rel, "use_line": use.line + 1, "def_path": def_rel,
-                         "def_line": def_line + 1}
+                        {
+                            "name": use.name,
+                            "use_path": rel,
+                            "use_line": use.line + 1,
+                            "def_path": def_rel,
+                            "def_line": def_line + 1,
+                        }
                     )
         client.notify("textDocument/didClose", {"textDocument": {"uri": uri}})
     return edges, asked, answered
@@ -314,7 +319,9 @@ def read_tsv(path: Path) -> list[dict[str, Any]]:
 
 def render_sample(project: Path, edges: list[dict[str, Any]]) -> str:
     """The grading table of gce.render, with the engine's `resolution` column fixed to cpp_ls."""
-    rows = [{**e, "resolution": "cpp_ls", "use_line": int(e["use_line"]), "def_line": int(e["def_line"])} for e in edges]
+    rows = [
+        {**e, "resolution": "cpp_ls", "use_line": int(e["use_line"]), "def_line": int(e["def_line"])} for e in edges
+    ]
     return gce.render(project, "cpp (cpp_ls)", rows)
 
 
@@ -354,10 +361,19 @@ def cmd_run(args: argparse.Namespace) -> int:
     sample = sampler.sample(edges, min(args.samples, len(edges)))
     (out / "sample.md").write_text(render_sample(project, sample))
     summary = {
-        "engine": "cpp_ls", "project": str(project), "files": len(rels), "index_ready": indexed,
-        "index_secs": round(index_secs, 2), "query_secs": round(query_secs, 2), "peak_rss_mib": round(peak_mib, 1),
-        "uses_asked": asked, "uses_answered": answered, "cross_file_edges": len(edges), "sampled": len(sample),
-        "rss_gate_mib": RSS_GATE_MIB, "rss_gate": "PASS" if peak_mib <= RSS_GATE_MIB else "FAIL",
+        "engine": "cpp_ls",
+        "project": str(project),
+        "files": len(rels),
+        "index_ready": indexed,
+        "index_secs": round(index_secs, 2),
+        "query_secs": round(query_secs, 2),
+        "peak_rss_mib": round(peak_mib, 1),
+        "uses_asked": asked,
+        "uses_answered": answered,
+        "cross_file_edges": len(edges),
+        "sampled": len(sample),
+        "rss_gate_mib": RSS_GATE_MIB,
+        "rss_gate": "PASS" if peak_mib <= RSS_GATE_MIB else "FAIL",
     }
     (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     for key, value in summary.items():
@@ -409,8 +425,10 @@ def cmd_compare(args: argparse.Namespace) -> int:
     print(f"cpp_ls_edges={len(spike)}\nin_core_edges={len(base)}\nboth={len(both)}")
     print(f"only_cpp_ls={len(spike - base)}\nonly_in_core={len(base - spike)}")
     print(f"cpp_ls_over_in_core={len(spike) / len(base):.2f}" if base else "cpp_ls_over_in_core=n/a")
-    print("note: in-core edges come from declared-symbol queries, cpp_ls edges from every identifier use; "
-          "compare the overlap and grade the only_* sides by hand, not the raw ratio alone.")
+    print(
+        "note: in-core edges come from declared-symbol queries, cpp_ls edges from every identifier use; "
+        "compare the overlap and grade the only_* sides by hand, not the raw ratio alone."
+    )
     return 0
 
 

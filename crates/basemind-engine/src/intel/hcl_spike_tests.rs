@@ -15,7 +15,10 @@ fn files() -> Vec<SourceFile> {
         ("root/broken.tf", BROKEN),
     ]
     .into_iter()
-    .map(|(path, text)| SourceFile { path: path.to_string(), text: text.to_string() })
+    .map(|(path, text)| SourceFile {
+        path: path.to_string(),
+        text: text.to_string(),
+    })
     .collect()
 }
 
@@ -48,7 +51,12 @@ fn a_var_reference_binds_to_the_variable_block_of_a_sibling_file() {
 #[test]
 fn a_local_reference_binds_to_its_attribute_in_the_same_file() {
     let out = resolve(&files());
-    let found = edge(&out, "root/main.tf", at(MAIN, "${local.prefix}", "prefix"), "local.prefix");
+    let found = edge(
+        &out,
+        "root/main.tf",
+        at(MAIN, "${local.prefix}", "prefix"),
+        "local.prefix",
+    );
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].def_start, at(MAIN, "  prefix =", "prefix"));
     assert_eq!(found[0].scope, EdgeScope::SameFile);
@@ -57,10 +65,23 @@ fn a_local_reference_binds_to_its_attribute_in_the_same_file() {
 #[test]
 fn resource_and_data_references_bind_to_the_last_label_of_their_block() {
     let out = resolve(&files());
-    let resource = edge(&out, "root/main.tf", at(MAIN, "aws_s3_bucket.logs[", "logs"), "aws_s3_bucket.logs");
+    let resource = edge(
+        &out,
+        "root/main.tf",
+        at(MAIN, "aws_s3_bucket.logs[", "logs"),
+        "aws_s3_bucket.logs",
+    );
     assert_eq!(resource.len(), 1);
-    assert_eq!(resource[0].def_start, at(MAIN, "resource \"aws_s3_bucket\" \"logs\"", "logs"));
-    let data = edge(&out, "root/main.tf", at(MAIN, "data.aws_ami.base.id", "base"), "data.aws_ami.base");
+    assert_eq!(
+        resource[0].def_start,
+        at(MAIN, "resource \"aws_s3_bucket\" \"logs\"", "logs")
+    );
+    let data = edge(
+        &out,
+        "root/main.tf",
+        at(MAIN, "data.aws_ami.base.id", "base"),
+        "data.aws_ami.base",
+    );
     assert_eq!(data.len(), 1);
     assert_eq!(data[0].def_start, at(MAIN, "data \"aws_ami\" \"base\"", "base"));
 }
@@ -76,15 +97,27 @@ fn each_count_and_self_bind_to_the_enclosing_block() {
     assert_eq!(count[0].def_start, at(MAIN, "  count  ", "count"));
     let this = edge(&out, "root/main.tf", at(MAIN, "Self = self.id", "self"), "self");
     assert_eq!(this.len(), 1);
-    assert_eq!(this[0].def_start, at(MAIN, "resource \"aws_s3_bucket\" \"logs\"", "logs"));
+    assert_eq!(
+        this[0].def_start,
+        at(MAIN, "resource \"aws_s3_bucket\" \"logs\"", "logs")
+    );
 }
 
 #[test]
 fn a_module_output_reference_binds_through_the_module_source_directory() {
     let out = resolve(&files());
     let module = edge(&out, "root/main.tf", at(MAIN, "module.net.vpc_id", "net"), "module.net");
-    assert_eq!(module.len(), 0, "module.net.vpc_id is one address for the output, not for the module");
-    let output = edge(&out, "root/main.tf", at(MAIN, "module.net.vpc_id", "vpc_id"), "module.net.vpc_id");
+    assert_eq!(
+        module.len(),
+        0,
+        "module.net.vpc_id is one address for the output, not for the module"
+    );
+    let output = edge(
+        &out,
+        "root/main.tf",
+        at(MAIN, "module.net.vpc_id", "vpc_id"),
+        "module.net.vpc_id",
+    );
     assert_eq!(output.len(), 1);
     assert_eq!(output[0].def_file, "root/modules/net/outputs.tf");
     assert_eq!(output[0].def_start, at(NET_OUTPUTS, "output \"vpc_id\"", "vpc_id"));
@@ -108,10 +141,23 @@ fn the_per_file_facts_carry_exports_and_in_file_edges_in_the_engine_model() {
     let names: Vec<&str> = facts.exports.iter().map(|export| export.name.as_str()).collect();
     assert_eq!(
         names,
-        ["local.prefix", "aws_s3_bucket.logs", "aws_instance.web", "data.aws_ami.base", "module.net", "output.vpc", "output.bad"]
+        [
+            "local.prefix",
+            "aws_s3_bucket.logs",
+            "aws_instance.web",
+            "data.aws_ami.base",
+            "module.net",
+            "output.vpc",
+            "output.bad"
+        ]
     );
     assert!(facts.unbound.iter().any(|unbound| unbound.path == ["var", "region"]));
-    assert!(facts.intra.iter().any(|edge| edge.use_start == at(MAIN, "${local.prefix}", "prefix")));
+    assert!(
+        facts
+            .intra
+            .iter()
+            .any(|edge| edge.use_start == at(MAIN, "${local.prefix}", "prefix"))
+    );
 }
 
 #[test]

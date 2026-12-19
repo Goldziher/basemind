@@ -237,7 +237,7 @@ fn only_a_held_worker_lock_yields_its_recorded_pid() {
     let live = workspaces.path().join("live");
     let stale = workspaces.path().join("stale");
     std::fs::create_dir_all(&stale).expect("stale dir");
-    std::fs::write(stale.join(WORKER_LOCK_FILE), "999999").expect("stale pid");
+    std::fs::write(stale.join(WORKER_PID_FILE), "999999").expect("stale pid");
     let _held = WorkerLock::take(&live).expect("take").expect("free lock");
     assert_eq!(running_worker_pids(workspaces.path()), vec![std::process::id()]);
     assert_eq!(held_worker_pid(&stale), None, "a dead worker's pid is never signalled");

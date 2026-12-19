@@ -20,11 +20,11 @@ samples="${3:-60}"
 basemind_bin="${BASEMIND_BIN:-basemind}"
 
 case "${indexer}" in
-  go | clang | java | dotnet | ruby | dart | python) ;;
-  *)
-    echo "error: unknown indexer '${indexer}' (go, clang, java, dotnet, ruby, dart, python)" >&2
-    exit 2
-    ;;
+go | clang | java | dotnet | ruby | dart | python) ;;
+*)
+  echo "error: unknown indexer '${indexer}' (go, clang, java, dotnet, ruby, dart, python)" >&2
+  exit 2
+  ;;
 esac
 [ -d "${corpus}" ] || {
   echo "error: ${corpus} is not a directory" >&2
@@ -33,16 +33,16 @@ esac
 corpus="$(cd "${corpus}" && pwd -P)"
 
 case "$(uname -s)" in
-  Darwin)
-    time_flag="-l"
-    rss_pattern='maximum resident set size'
-    rss_divisor=1024
-    ;;
-  *)
-    time_flag="-v"
-    rss_pattern='Maximum resident set size'
-    rss_divisor=1
-    ;;
+Darwin)
+  time_flag="-l"
+  rss_pattern='maximum resident set size'
+  rss_divisor=1024
+  ;;
+*)
+  time_flag="-v"
+  rss_pattern='Maximum resident set size'
+  rss_divisor=1
+  ;;
 esac
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/measure-external-index.XXXXXX")"
@@ -70,10 +70,10 @@ export RUST_LOG=info
 start="$(date +%s)"
 (cd "${corpus}" && /usr/bin/time "${time_flag}" -o "${work}/time.txt" "${basemind_bin}" "${scan_args[@]}") \
   >"${work}/scan.log" 2>&1 || {
-  echo "error: the scan failed; its output:" >&2
-  tail -n 40 "${work}/scan.log" >&2
-  exit 1
-}
+    echo "error: the scan failed; its output:" >&2
+    tail -n 40 "${work}/scan.log" >&2
+    exit 1
+  }
 end="$(date +%s)"
 
 rss_raw="$(grep -i "${rss_pattern}" "${work}/time.txt" | grep -Eo '[0-9]+' | tail -n 1 || true)"
