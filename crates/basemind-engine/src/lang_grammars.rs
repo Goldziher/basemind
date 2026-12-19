@@ -99,7 +99,7 @@ fn is_transient(error: &tree_sitter_language_pack::Error) -> bool {
     use tree_sitter_language_pack::Error as PackError;
     matches!(
         error,
-        PackError::Download(_)
+        PackError::Download { .. }
             | PackError::CacheLock(_)
             | PackError::AcquisitionTimeout { .. }
             | PackError::Io(_)
@@ -157,7 +157,7 @@ pub(crate) fn acquire_language(lang: &str) -> Result<tree_sitter::Language, Lang
         ACQUIRE_MAX_BACKOFF,
         std::thread::sleep,
         is_transient,
-        || tree_sitter_language_pack::get_language(lang),
+        || pack().language(lang),
     );
     outcome.map_err(|error| {
         if is_transient(&error) {
@@ -369,7 +369,7 @@ mod tests {
     #[test]
     fn only_failures_another_process_can_resolve_are_transient() {
         use tree_sitter_language_pack::Error as PackError;
-        assert!(is_transient(&PackError::Download("timed out".into())));
+        assert!(is_transient(&PackError::download("timed out")));
         assert!(is_transient(&PackError::CacheLock("held".into())));
         assert!(is_transient(&PackError::DynamicLoad("truncated".into())));
         assert!(!is_transient(&PackError::LanguageNotFound("nope".into())));

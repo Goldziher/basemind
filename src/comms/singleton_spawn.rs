@@ -477,7 +477,11 @@ mod tests {
         let chunk = vec![b'x'; usize::try_from(DAEMON_LOG_MAX_BYTES).expect("fits") / 2 + 1];
         let mut peak = 0;
         for _ in 0..20 {
-            let mut file = std::fs::OpenOptions::new().create(true).append(true).open(&log).expect("open");
+            let mut file = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&log)
+                .expect("open");
             std::io::Write::write_all(&mut file, &chunk).expect("write");
             std::io::Write::write_all(&mut file, &chunk).expect("write");
             trim_daemon_log(dir.path());
@@ -488,7 +492,10 @@ mod tests {
                 .sum();
             peak = peak.max(total);
         }
-        assert!(peak <= 2 * (DAEMON_LOG_MAX_BYTES + 2), "peak {peak} exceeds twice the cap");
+        assert!(
+            peak <= 2 * (DAEMON_LOG_MAX_BYTES + 2),
+            "peak {peak} exceeds twice the cap"
+        );
     }
 
     /// Issue #62's root cause in one assertion: a daemon that inherits the spawner's cwd inherits
