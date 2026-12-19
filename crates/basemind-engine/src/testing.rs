@@ -33,6 +33,7 @@ pub fn unavailable(allow: &str, what: &str) {
 /// # Panics
 ///
 /// When the grammars cannot be fetched (offline with a cold cache, no network).
+#[cfg(any(feature = "test-support", test))]
 pub fn warm_grammars() -> Option<std::path::PathBuf> {
     crate::store_layout::init_isolated_cache();
     if let Err(error) = crate::lang::ensure_grammars() {
