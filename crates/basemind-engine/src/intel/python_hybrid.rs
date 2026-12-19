@@ -1,16 +1,17 @@
 //! Python resolution through ty (feature `code-intel-ty`): the engine seam, the merge policy of the
 //! `hybrid` mode and the per-worker memory budget.
 //!
-//! ty resolves plain names more precisely than the stack-graph rules but has no attribute or
-//! member edges; the rules have both. The modes of `[code_intel] python_resolver` combine them:
+//! ty resolves plain names more precisely than the stack-graph rules; the rules also answer the
+//! attribute and member accesses that `hybrid` leaves to them and `ty` takes from ty. The modes of `[code_intel] python_resolver` combine them:
 //!
 //! - `hybrid`: ty answers plain names, the stack-graph rules answer attribute accesses, and a use
 //!   never gets edges from both. An edge of the rules is kept only when its use span is the
 //!   identifier after the dot of an attribute expression (`self.method`, `Class.CONST`,
 //!   `module.attr`). When ty fails the file keeps the full stack-graph facts; when the rules fail
 //!   it keeps ty's edges. The engine and reason of whichever side gave up are recorded.
-//! - `ty`: ty answers plain names, no stack graph is built, and a ty failure falls back to
-//!   tree-sitter `locals`.
+//! - `ty`: ty answers plain names and attribute accesses (`self.method`, `self._attr`,
+//!   `Class.CONST`) and no stack graph is built. A ty failure on a file, in either pass, falls back to
+//!   that file's stack-graph facts, and to tree-sitter `locals` when the rules give up too.
 //!
 //! ty itself is reached through [`NameEngine`]: [`python_resolver::configure`](crate::intel::python_resolver::configure)
 //! registers [`TyNameEngine`](crate::intel::ty_engine::TyNameEngine) when none is installed, and an embedder may
@@ -148,7 +149,10 @@ pub(crate) fn resolve_with(
     match (mode, names) {
         (PythonResolver::Stackgraph | PythonResolver::Ruff, _) => unreachable!("answered above"),
         (PythonResolver::Ty, Ok(edges)) => ty_facts(edges, source, sides),
-        (PythonResolver::Ty, Err(reason)) => degraded((sides.locals)(source), reason),
+        (PythonResolver::Ty, Err(reason)) => match (sides.stackgraph)(source) {
+            Ok(full) => degraded(full, reason),
+            Err(_) => degraded((sides.locals)(source), reason),
+        },
         (PythonResolver::Hybrid, Ok(edges)) => hybrid_facts(edges, source, sides),
         (PythonResolver::Hybrid, Err(reason)) => match (sides.stackgraph)(source) {
             Ok(full) => degraded(full, reason),

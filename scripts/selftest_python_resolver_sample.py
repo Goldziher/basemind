@@ -58,6 +58,17 @@ def main() -> int:
         assert low.returncode == 1 and "1 of 2" in low.stdout, low.stdout
         ok = run("coverage", "--root", str(root), "--runs", str(runs), "--min", "0.5")
         assert ok.returncode == 0, ok.stdout
+        # A stackgraph edge from an attribute use to itself is not counted against hybrid.
+        self_edge = Path(tmp, "self_edge")
+        self_edge.mkdir()
+        sep_start = offset("sep")
+        (self_edge / "stackgraph.tsv").write_text(
+            both + f"m.py\t{sep_start}\t{sep_start + 3}\t{sep_start}\t{sep_start + 3}\n"
+        )
+        (self_edge / "hybrid.tsv").write_text(both)
+        (self_edge / "ty.tsv").write_text(name_edge)
+        kept = run("coverage", "--root", str(root), "--runs", str(self_edge))
+        assert kept.returncode == 0 and "1 of 1" in kept.stdout, kept.stdout
     print("selftest_python_resolver_sample: ok")
     return 0
 

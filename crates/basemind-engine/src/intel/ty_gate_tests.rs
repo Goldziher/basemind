@@ -1,7 +1,7 @@
 //! The precision gate (#772, #774): synthetic Python with golden edges, one case per class of
 //! error the stack-graph rules make. A wrong or missing edge fails the test and prints the case and
-//! the location. The attribute cases are graded per engine and stay `#[ignore]`d until the
-//! engine has been measured (see `docs/hardening.md`, "Python resolver gate").
+//! the location. The attribute cases are graded per engine; the precision sample is
+//! measured separately (see `docs/hardening.md`, "Python resolver gate").
 
 use super::tests::locate;
 use super::*;
@@ -200,6 +200,12 @@ const ATTRIBUTE_CASES: &[Case] = &[
         forbid: &[],
     },
     Case {
+        name: "a private attribute resolves to its assignment and a store target is not its own use",
+        source: "class A:\n    def __init__(self):\n        self._cache = {}\n\n    def get(self):\n        return self._cache  # read\n",
+        expect: &[(("self._cache  # read", "_cache", 0), ("self._cache = {}", "_cache", 0))],
+        forbid: &[(("self._cache = {}", "_cache", 0), ("self._cache = {}", "_cache", 0))],
+    },
+    Case {
         name: "module.attr outside the file yields no edge",
         source: "import os\nos.getcwd()\n",
         expect: &[],
@@ -249,7 +255,6 @@ const ATTRIBUTE_CASES: &[Case] = &[
 ];
 
 #[test]
-#[ignore = "the attribute goldens have not been run against ty yet (#774); run with --ignored ty_attribute and drop this attribute once green"]
 fn ty_attribute_cases_match_their_golden_edges() {
     let failed = failures(ATTRIBUTE_CASES, |source| TyNameEngine.resolve_attributes(source));
     assert!(failed.is_empty(), "{}", failed.join("\n"));

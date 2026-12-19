@@ -123,7 +123,12 @@ def write_sample(runs: Runs, sources: Sources, out: Path, seed: int, count: int)
 
 
 def coverage(runs: Runs, sources: Sources, minimum: float) -> int:
-    stack = [use for use in runs["stackgraph"] if sources.is_attribute(use)]
+    # An edge from a use to itself (the `util` of `import importlib.util`) is not a resolution: leave it out.
+    stack = [
+        use
+        for use, definitions in runs["stackgraph"].items()
+        if sources.is_attribute(use) and definitions != {(use[1], use[2])}
+    ]
     kept = sum(1 for use in stack if use in runs["hybrid"])
     ratio = kept / len(stack) if stack else 1.0
     print(f"hybrid keeps {kept} of {len(stack)} stackgraph attribute uses ({ratio:.1%}, need {minimum:.0%})")
