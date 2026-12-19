@@ -288,7 +288,10 @@ fn held_worker_pid(cache_dir: &Path) -> Option<u32> {
     if !worker_running(cache_dir) {
         return None;
     }
-    parse_worker_pid(&std::fs::read_to_string(cache_dir.join(WORKER_PID_FILE)).ok()?)
+    // A worker started before the pid file existed records its pid in the lock file itself.
+    [WORKER_PID_FILE, WORKER_LOCK_FILE]
+        .into_iter()
+        .find_map(|name| parse_worker_pid(&std::fs::read_to_string(cache_dir.join(name)).ok()?))
 }
 
 /// The pids of the embedding workers running under `workspaces_dir` (the `workspaces` directory of

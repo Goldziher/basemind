@@ -197,6 +197,11 @@ fn bind_directory(
                 continue;
             }
             for (def_file, decl, scope) in targets {
+                let scope = if def_file == file.path && scope == EdgeScope::SameModule {
+                    EdgeScope::SameFile
+                } else {
+                    scope
+                };
                 if def_file == file.path {
                     facts.intra.push(ResolvedEdge {
                         use_start: reference.start,
