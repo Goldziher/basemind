@@ -948,7 +948,7 @@ pub fn daemon_is_up() -> bool {
 #[path = "singleton_spawn.rs"]
 mod spawn;
 pub use spawn::{
-    DAEMON_BINARY_ENV, Grants, daemon_log_path, spawn_detached_daemon, spawn_detached_process, trim_daemon_log,
+    DAEMON_BINARY_ENV, DAEMON_LOG_TRIM_EVERY, Grants, daemon_log_path, spawn_detached_daemon, spawn_detached_process, trim_daemon_log,
 };
 
 #[cfg(test)]
