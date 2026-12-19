@@ -242,3 +242,13 @@ fn only_a_held_worker_lock_yields_its_recorded_pid() {
     assert_eq!(running_worker_pids(workspaces.path()), vec![std::process::id()]);
     assert_eq!(held_worker_pid(&stale), None, "a dead worker's pid is never signalled");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_held_lock_of_a_worker_without_a_pid_file_yields_the_pid_in_the_lock_file() {
+    let cache = tempfile::tempdir().expect("cache");
+    std::fs::write(cache.path().join(WORKER_LOCK_FILE), "4242").expect("legacy pid");
+    let legacy = open_worker_lock(cache.path()).expect("open lock");
+    legacy.try_lock_exclusive().expect("hold lock");
+    assert_eq!(held_worker_pid(cache.path()), Some(4242));
+}

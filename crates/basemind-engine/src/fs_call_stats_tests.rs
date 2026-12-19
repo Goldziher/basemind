@@ -1,17 +1,18 @@
 use super::*;
 
-/// Counters are process-wide, so the cases that assert exact values share one test.
+/// The exact values are asserted on a counter set of the test's own: the process-wide one is
+/// bumped by every scan test running beside it.
 #[test]
 fn counts_resets_and_averages_per_file() {
-    let _ = FsCallSnapshot::take();
-    note(FsCall::UnchangedStat);
-    note(FsCall::UnchangedStat);
-    note(FsCall::PresenceProbe);
-    note(FsCall::PresenceListing);
-    note(FsCall::BlobCreate);
-    note(FsCall::BlobRename);
-    let read = FsCallSnapshot::read();
-    let taken = FsCallSnapshot::take();
+    let counters = FsCounters::default();
+    counters.note(FsCall::UnchangedStat);
+    counters.note(FsCall::UnchangedStat);
+    counters.note(FsCall::PresenceProbe);
+    counters.note(FsCall::PresenceListing);
+    counters.note(FsCall::BlobCreate);
+    counters.note(FsCall::BlobRename);
+    let read = counters.read();
+    let taken = counters.take();
     assert_eq!(read, taken, "read does not reset");
     assert_eq!(
         taken,
@@ -25,7 +26,7 @@ fn counts_resets_and_averages_per_file() {
     );
     assert_eq!(taken.total(), 6);
     assert!((taken.per_file(3) - 2.0).abs() < f64::EPSILON);
-    assert_eq!(FsCallSnapshot::take(), FsCallSnapshot::default(), "take resets");
+    assert_eq!(counters.take(), FsCallSnapshot::default(), "take resets");
 }
 
 #[test]

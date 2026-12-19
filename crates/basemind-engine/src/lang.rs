@@ -246,7 +246,7 @@ pub fn is_document_markup(lang: &str, path: &Path) -> bool {
 pub fn language(lang: LangId) -> Result<Language, LangError> {
     configure_grammar_dir();
     crate::lang_grammars::refuse_offline_download(lang)?;
-    crate::lang_grammars::pack().language(lang).map_err(|e| LangError::Pack(format!("{e}")))
+    crate::lang_grammars::acquire_language(lang)
 }
 
 thread_local! {
