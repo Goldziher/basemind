@@ -57,7 +57,7 @@ from common import (
     terminate_owned,
     written_bytes,
 )
-from soak import Sampler
+from soak import Sampler, copy_daemon_log
 
 HERE = Path(__file__).resolve().parent
 CORPUS = HERE / "large_repos.tsv"
@@ -75,6 +75,12 @@ GIT_QUIET = (
 )
 SHARED_PY = '"""Identical in every worktree."""\n\n\ndef soak_shared():\n    return 0\n'
 MSGPACK = "index.msgpack"
+# Fjall's write-ahead journal: a file pre-bounded at the journal cap that a save appends to, so its
+# size says nothing about what the save wrote.
+JOURNAL_SUFFIX = ".jnl"
+JOURNAL = "journals"
+# `RUST_LOG` of the daemon: its log is the only account of why a worktree has not been scanned.
+DAEMON_LOG_FILTER = "info,basemind_engine::engine::scan_preempt=debug,basemind_engine::engine::workspace_pool=debug"
 WATCH_EVERY_S = 0.5
 
 
@@ -139,8 +145,10 @@ def store_of(path: str) -> str:
 
 def rewritten_bytes(root: Path, since_ns: int) -> dict[str, int]:
     """Bytes of the files under `root` modified at or after `since_ns`: an upper bound on what the
-    stores wrote since then, `index.msgpack` counted apart and every byte attributed to a store."""
-    out = {"total": 0, MSGPACK: 0}
+    stores wrote since then, `index.msgpack` counted apart and every byte attributed to a store.
+    Write-ahead journals are appended to, not rewritten: they are counted apart under `journals`,
+    outside `total`, so a save's cost is not charged a whole journal file."""
+    out = {"total": 0, MSGPACK: 0, JOURNAL: 0}
     for dirpath, _dirs, files in os.walk(root):
         for name in files:
             path = Path(dirpath) / name
@@ -148,7 +156,9 @@ def rewritten_bytes(root: Path, since_ns: int) -> dict[str, int]:
                 st = path.lstat()
             except OSError:
                 continue
-            if st.st_mtime_ns >= since_ns:
+            if st.st_mtime_ns >= since_ns and name.endswith(JOURNAL_SUFFIX):
+                out[JOURNAL] += st.st_size
+            elif st.st_mtime_ns >= since_ns:
                 out["total"] += st.st_size
                 if name == MSGPACK:
                     out[MSGPACK] += st.st_size
@@ -301,7 +311,7 @@ class Rig:
 
     def __init__(self, args: argparse.Namespace, iso: Isolation, sink: Ndjson, sampler: Sampler, out: Path) -> None:
         self.args, self.iso, self.sink, self.sampler, self.out = args, iso, sink, sampler, out
-        self.env = iso.env()
+        self.env = iso.env({"RUST_LOG": DAEMON_LOG_FILTER})
         self.repo = iso.root / "repo"
         self.worktrees: list[Path] = []
         self.sessions: list[tuple[int, McpSession]] = []
@@ -344,6 +354,14 @@ class Rig:
         res = self.call(sess, "code_symbols", {"name": name, "limit": 5})
         return bool(res and not res.is_error and name in res.text)
 
+    def record_stuck(self, index: int, sess: McpSession) -> None:
+        """What a worktree that never answered reports about itself, so the run says where it waits."""
+        for tool, arguments in (("index_status", {}), ("find_files", {"query": "soak_shared", "limit": 5})):
+            res = self.call(sess, tool, arguments)
+            self.sink.write(
+                {"kind": "stuck", "index": index, "tool": tool, "text": res.text[:4000] if res else None}
+            )
+
     # ---- setup ----
 
     def scan_main(self) -> bool:
@@ -384,6 +402,8 @@ class Rig:
                     self.poll(lambda s=sess: self.symbol_listed(s, "soak_shared"), self.args.first_answer_timeout)
                     is not None
                 )
+                if not ok:
+                    self.record_stuck(i, sess)
             self.sink.write(
                 {
                     "kind": "worktree",
@@ -601,6 +621,8 @@ def main() -> int:
         with contextlib.suppress(ValueError):
             sink.write({"kind": "cleanup", "signalled": killed})
         sink.close()
+        with contextlib.suppress(OSError):
+            copy_daemon_log(iso, out)
         if not args.keep_temp:
             iso.cleanup()
 

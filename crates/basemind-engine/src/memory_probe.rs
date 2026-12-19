@@ -88,7 +88,7 @@ pub(crate) fn current_probe() -> Arc<dyn MemoryProbe> {
 /// one, [`SysresProbe`] otherwise. Cheap enough to construct per admit point, like
 /// [`FootprintGate::new`].
 pub(crate) fn scan_gate(setting: MaxFootprint) -> FootprintGate<impl Fn() -> Option<u64>> {
-    footprint_gate(setting, current_probe())
+    footprint_gate(setting, current_probe()).floor_aware()
 }
 
 #[cfg(test)]
