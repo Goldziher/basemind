@@ -200,6 +200,12 @@ const ATTRIBUTE_CASES: &[Case] = &[
         forbid: &[],
     },
     Case {
+        name: "a private attribute resolves to its assignment and a store target is not its own use",
+        source: "class A:\n    def __init__(self):\n        self._cache = {}\n\n    def get(self):\n        return self._cache  # read\n",
+        expect: &[(("self._cache  # read", "_cache", 0), ("self._cache = {}", "_cache", 0))],
+        forbid: &[(("self._cache = {}", "_cache", 0), ("self._cache = {}", "_cache", 0))],
+    },
+    Case {
         name: "module.attr outside the file yields no edge",
         source: "import os\nos.getcwd()\n",
         expect: &[],

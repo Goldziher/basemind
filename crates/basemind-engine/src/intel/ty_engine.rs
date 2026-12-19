@@ -15,7 +15,7 @@
 //! file's facts stay a pure function of its bytes. Definitions outside the focus file (typeshed
 //! builtins, unresolved modules) yield no edge.
 //!
-//! What ty does not answer in `ty_python_semantic` 0.0.23: a `del` target (`reaching_definitions`
+//! What ty does not answer in `ty_python_semantic` 0.0.25: a `del` target (`reaching_definitions`
 //! returns `None`), and a name inside a lambda body or a string annotation that inference skipped.
 //! Those uses keep no edge.
 //!
@@ -254,9 +254,12 @@ fn answer_for(db: &TyDb, file: File, text: &str) -> Answer {
                 continue;
             }
             let focus = definition.focus_range(db, &parsed);
-            answer
-                .attributes
-                .push(edge(span(attribute.attr.range()), span(focus.range()), text));
+            let use_span = span(attribute.attr.range());
+            // A `self.x = 1` target is the definition ty finds for itself: not a use of it.
+            if span(focus.range()) == use_span {
+                continue;
+            }
+            answer.attributes.push(edge(use_span, span(focus.range()), text));
         }
     }
     answer.names.sort_by_key(|edge| edge.use_start);

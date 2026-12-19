@@ -370,7 +370,8 @@ the rows per grade, before any filter.
   records the engine `ty` and the rules' reason. `ty` resolves plain names with ty alone and builds no
   stack graph and also resolves attribute accesses through ty's type inference (`self.method`,
   `Class.CONST`: only definitions in the same file; an attribute whose definition is in another file or in
-  typeshed has no edge); a ty failure falls back to tree-sitter scope binding. ty reads only the file
+  typeshed has no edge; a store target such as `self.x = 1` is not a use of itself); a ty failure falls back
+  to that file's stack-graph facts, and to tree-sitter scope binding when the rules give up too. ty reads only the file
   itself and its vendored typeshed, so a file's facts depend on its bytes alone. `hybrid` and `ty` need a
   build with the `code-intel-ty` feature, which links ty and is not in `code-intel` or `full` yet; without it
   every mode resolves as `stackgraph`. A `del` target and a name inside a lambda body or a string annotation

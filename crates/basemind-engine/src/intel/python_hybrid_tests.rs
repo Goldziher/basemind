@@ -218,12 +218,29 @@ fn ty_mode_resolves_names_with_ty_and_builds_no_stack_graph() {
 }
 
 #[test]
-fn ty_mode_falls_back_to_locals_when_ty_fails() {
+fn ty_mode_falls_back_to_the_stack_graph_facts_when_ty_fails() {
     let facts = resolve_with(
         PythonResolver::Ty,
         Some(&Fake(Err(DegradedReason::Timeout))),
         b"",
         &SIDES,
+    );
+    assert_eq!(facts.intra, vec![edge(10, 7), edge(20, 5)]);
+    assert_eq!(facts.engine, Some(ResolveEngine::Stackgraph));
+    assert_eq!(facts.degraded_reason, Some(DegradedReason::Timeout));
+}
+
+#[test]
+fn ty_mode_falls_back_to_locals_when_ty_and_the_rules_fail() {
+    let sides = Sides {
+        stackgraph: stackgraph_gives_up,
+        ..SIDES
+    };
+    let facts = resolve_with(
+        PythonResolver::Ty,
+        Some(&Fake(Err(DegradedReason::Timeout))),
+        b"",
+        &sides,
     );
     assert_eq!(facts.intra, vec![edge(30, 31)]);
     assert_eq!(facts.engine, Some(ResolveEngine::Locals));
@@ -324,5 +341,6 @@ fn a_failed_attribute_pass_degrades_the_ty_mode_file() {
     let engine = WithAttributes(Err(DegradedReason::Timeout));
     let facts = resolve_with(PythonResolver::Ty, Some(&engine), b"", &SIDES);
     assert_eq!(facts.degraded_reason, Some(DegradedReason::Timeout));
-    assert_eq!(facts.engine, Some(ResolveEngine::Locals));
+    assert_eq!(facts.engine, Some(ResolveEngine::Stackgraph));
+    assert_eq!(facts.intra, vec![edge(10, 7), edge(20, 5)], "the whole file falls back, names included");
 }
