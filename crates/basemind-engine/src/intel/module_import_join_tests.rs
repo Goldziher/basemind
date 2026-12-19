@@ -306,3 +306,35 @@ fn a_re_export_reaching_no_definition_binds_nothing() {
     };
     assert!(bind_through(&mut facades, "src/facade.rs").is_empty());
 }
+
+fn unbound(name: &str, start: u32) -> UnboundRef {
+    UnboundRef {
+        path: vec![name.to_string()],
+        start,
+        end: start + name.len() as u32,
+    }
+}
+
+#[test]
+fn a_name_declared_once_in_the_imported_module_binds_to_it() {
+    let files = [file("A.cs", &[("Widget", 7)]), file("B.cs", &[("Gadget", 9)])];
+    let edges = bind_module_wide(&[unbound("Gadget", 40), unbound("Missing", 60)], &files);
+    assert_eq!(edges, [edge(40, "B.cs", 9)], "an absent name binds nothing");
+}
+
+#[test]
+fn a_name_declared_in_two_files_of_the_modules_binds_to_neither() {
+    let files = [file("A.cs", &[("Widget", 7)]), file("B.cs", &[("Widget", 9)])];
+    assert!(bind_module_wide(&[unbound("Widget", 40)], &files).is_empty());
+}
+
+#[test]
+fn a_qualified_path_is_no_bare_name() {
+    let files = [file("A.cs", &[("Widget", 7)])];
+    let reference = UnboundRef {
+        path: vec!["Core".to_string(), "Widget".to_string()],
+        start: 1,
+        end: 2,
+    };
+    assert!(bind_module_wide(&[reference], &files).is_empty());
+}

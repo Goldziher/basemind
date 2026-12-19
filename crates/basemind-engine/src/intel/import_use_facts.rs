@@ -1,5 +1,5 @@
 //! The import, export and use facts of the languages whose `locals` query defines no import
-//! binding: Swift and Scala.
+//! binding: Swift and Scala, and the module-wide imports of C#.
 //!
 //! The import join ([`crate::intel::module_import_join`]) redirects each edge from a use to an import
 //! binding to the imported definition. A language whose `locals` query binds no import has no such
@@ -7,10 +7,17 @@
 //! import, and one edge from every unbound use of an imported name to its binding. The use edges are
 //! by name: an identifier spelled like the imported name that no in-file definition already binds, and
 //! that is no member access, no declaration name and no part of an import.
+//!
+//! An import of a whole module (a Swift `import Foo`, a C# `using Ns;`, a Scala `import a.b._`) binds
+//! no name. It is recorded as a [`ImportEdge::module_only`] import, and the file's uses no definition
+//! binds are recorded as [`UnboundRef`]s, so the module-wide join
+//! ([`crate::intel::module_import_join::bind_module_wide`]) can bind a name to its one declaration in
+//! the module's files.
 
 use ahash::{AHashMap, AHashSet};
 
 use crate::intel::model::{DegradedReason, ExportEdge, FileResolvedRefs, ImportEdge, ResolvedEdge, UnboundRef};
+use crate::intel::module_namespaces::{scala_specifiers, using_namespace};
 use crate::intel::module_swift::item_import;
 use crate::lang::{LangId, ParseOutcome, parse_with_default_timeout, with_parser};
 
@@ -27,6 +34,7 @@ const SWIFT_DECLARATIONS: [&str; 4] = [
 fn use_kinds(lang: LangId) -> &'static [&'static str] {
     match lang {
         "swift" => &["simple_identifier", "type_identifier"],
+        "csharp" => &["identifier"],
         _ => &["identifier", "type_identifier"],
     }
 }
@@ -40,25 +48,76 @@ pub(crate) fn populate_swift(source: &[u8], out: &mut FileResolvedRefs) {
     swift_imports(source, root, out);
     swift_exports(source, root, out);
     bind_uses("swift", source, root, out);
-    record_unbound_uses(source, root, out);
+    record_unbound_uses("swift", source, root, out);
 }
 
-/// Most unbound uses a Swift file records for the module-wide join before it is marked
+/// Record the `using Ns;` namespace imports of a C# file and the uses no definition binds. The file's
+/// in-file edges (`out.intra`) must already be filled.
+pub(crate) fn populate_csharp(source: &[u8], root: tree_sitter::Node<'_>, out: &mut FileResolvedRefs) {
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        if node.kind() == "using_directive" {
+            let specifier = node.utf8_text(source).ok().and_then(using_namespace);
+            push_module_only(specifier, node, out);
+            continue;
+        }
+        let mut cursor = node.walk();
+        stack.extend(node.children(&mut cursor));
+    }
+    out.imports.sort_by_key(|import| import.local_start);
+    record_unbound_uses("csharp", source, root, out);
+}
+
+/// Record the wildcard imports of a Scala file (`import a.b._`, `import a.{C, _}`) as module-only
+/// imports and the uses no definition binds.
+fn populate_scala_modules(source: &[u8], root: tree_sitter::Node<'_>, out: &mut FileResolvedRefs) {
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        if node.kind() == "import_declaration" {
+            let raw = node.utf8_text(source).unwrap_or_default();
+            for (parts, names_declaration) in scala_specifiers(raw) {
+                if !names_declaration {
+                    push_module_only(Some(parts.join(".")), node, out);
+                }
+            }
+            continue;
+        }
+        let mut cursor = node.walk();
+        stack.extend(node.children(&mut cursor));
+    }
+    out.imports.sort_by_key(|import| import.local_start);
+    record_unbound_uses("scala", source, root, out);
+}
+
+/// Record `specifier` as an import of a whole module, anchored at `node`.
+fn push_module_only(specifier: Option<String>, node: tree_sitter::Node<'_>, out: &mut FileResolvedRefs) {
+    let Some(specifier) = specifier else { return };
+    out.imports.push(ImportEdge {
+        local: String::new(),
+        specifier,
+        imported: None,
+        is_type: false,
+        local_start: node.start_byte() as u32,
+        module_only: true,
+    });
+}
+
+/// Most unbound uses a file records for the module-wide join before it is marked
 /// [`DegradedReason::NodeCap`].
 const MAX_UNBOUND_PER_FILE: usize = 16_384;
 
 /// Record the identifiers no definition of the file and no item import binds, for the join of a
-/// module-wide `import Foo` (which binds no name of its own) to bind to a declaration of the module.
+/// module-wide import (which binds no name of its own) to bind to a declaration of the module.
 /// Nothing is recorded for a file without such an import.
-fn record_unbound_uses(source: &[u8], root: tree_sitter::Node<'_>, out: &mut FileResolvedRefs) {
+fn record_unbound_uses(lang: LangId, source: &[u8], root: tree_sitter::Node<'_>, out: &mut FileResolvedRefs) {
     if !out.imports.iter().any(|import| import.module_only) {
         return;
     }
     let bound: AHashSet<u32> = out.intra.iter().map(|edge| edge.use_start).collect();
-    let kinds = use_kinds("swift");
+    let kinds = use_kinds(lang);
     let mut stack = vec![root];
     while let Some(node) = stack.pop() {
-        if node.kind() == "import_declaration" {
+        if is_outside_uses(node) {
             continue;
         }
         let mut cursor = node.walk();
@@ -83,12 +142,32 @@ fn record_unbound_uses(source: &[u8], root: tree_sitter::Node<'_>, out: &mut Fil
     out.unbound.sort_by(|a, b| (a.start, &a.path).cmp(&(b.start, &b.path)));
 }
 
-/// Bind the uses of the names the imports of a file already recorded (Scala).
+/// Bind the uses of the names the imports of a Scala file already recorded, and record its wildcard
+/// imports with the uses no definition binds.
 pub(crate) fn populate_uses(lang: LangId, source: &[u8], out: &mut FileResolvedRefs) {
     let Ok(ParseOutcome::Ok(tree)) = with_parser(lang, |p| parse_with_default_timeout(p, source)) else {
         return;
     };
-    bind_uses(lang, source, tree.root_node(), out);
+    let root = tree.root_node();
+    bind_uses(lang, source, root, out);
+    populate_scala_modules(source, root, out);
+}
+
+/// Whether the walk for uses skips `node` and its subtree: an import (its names are no uses), a
+/// package name, or the name of a namespace declaration.
+fn is_outside_uses(node: tree_sitter::Node<'_>) -> bool {
+    if matches!(
+        node.kind(),
+        "import_declaration" | "using_directive" | "package_identifier"
+    ) {
+        return true;
+    }
+    node.parent().is_some_and(|parent| {
+        matches!(
+            parent.kind(),
+            "namespace_declaration" | "file_scoped_namespace_declaration"
+        ) && parent.child_by_field_name("name") == Some(node)
+    })
 }
 
 /// One import per `import <kind> Module.Item` declaration, bound at the item's own identifier.
@@ -208,7 +287,7 @@ fn bind_uses(lang: LangId, source: &[u8], root: tree_sitter::Node<'_>, out: &mut
     let mut edges = Vec::new();
     let mut stack = vec![root];
     while let Some(node) = stack.pop() {
-        if node.kind() == "import_declaration" {
+        if is_outside_uses(node) {
             continue;
         }
         let mut cursor = node.walk();
@@ -248,6 +327,7 @@ fn is_member_or_declaration(node: tree_sitter::Node<'_>) -> bool {
         "pattern" => parent
             .parent()
             .is_some_and(|owner| owner.child_by_field_name("name") == Some(parent)),
+        "val_definition" | "var_definition" => parent.child_by_field_name("pattern") == Some(node),
         _ => parent.child_by_field_name("name") == Some(node),
     }
 }
@@ -318,5 +398,104 @@ mod tests {
         let facts = swift(SOURCE);
         let names: Vec<&str> = facts.exports.iter().map(|export| export.name.as_str()).collect();
         assert_eq!(names, ["App", "shown"]);
+    }
+
+    fn csharp(source: &str) -> FileResolvedRefs {
+        let _ = crate::lang::ensure_grammars();
+        let mut facts = FileResolvedRefs::new("csharp");
+        let tree = with_parser("csharp", |p| parse_with_default_timeout(p, source.as_bytes()));
+        let Ok(ParseOutcome::Ok(tree)) = tree else {
+            panic!("the fixture parses");
+        };
+        populate_csharp(source.as_bytes(), tree.root_node(), &mut facts);
+        facts
+    }
+
+    fn scala(source: &str) -> FileResolvedRefs {
+        let _ = crate::lang::ensure_grammars();
+        let mut facts = FileResolvedRefs::new("scala");
+        populate_uses("scala", source.as_bytes(), &mut facts);
+        facts
+    }
+
+    fn modules(facts: &FileResolvedRefs) -> Vec<&str> {
+        let mut specifiers: Vec<&str> = facts
+            .imports
+            .iter()
+            .filter(|import| import.module_only)
+            .map(|import| import.specifier.as_str())
+            .collect();
+        specifiers.sort_unstable();
+        specifiers
+    }
+
+    fn unbound_names(facts: &FileResolvedRefs) -> Vec<&str> {
+        facts.unbound.iter().map(|r| r.path[0].as_str()).collect()
+    }
+
+    #[test]
+    fn a_csharp_namespace_using_is_a_module_import_and_an_alias_or_static_using_is_not() {
+        let source = "using Acme.Shapes;\nusing static Acme.Util.Math;\nusing R = Acme.Other.Round;\nnamespace App;\n\npublic class User {\n    Circle field = new Circle();\n}\n";
+        let facts = csharp(source);
+        assert_eq!(modules(&facts), ["Acme.Shapes"]);
+        let module = facts.imports.iter().find(|import| import.module_only).expect("module");
+        assert_eq!(module.local_start, start(source, "using Acme.Shapes", "using"));
+        let circles: Vec<u32> = facts
+            .unbound
+            .iter()
+            .filter(|r| r.path[0] == "Circle")
+            .map(|r| r.start)
+            .collect();
+        assert_eq!(
+            circles,
+            [
+                start(source, "    Circle field", "Circle"),
+                start(source, "new Circle", "Circle")
+            ]
+        );
+        assert!(
+            !unbound_names(&facts)
+                .iter()
+                .any(|name| matches!(*name, "Acme" | "App" | "Shapes")),
+            "no part of a using or a namespace name is a use"
+        );
+    }
+
+    #[test]
+    fn a_csharp_member_access_and_a_declaration_name_are_no_uses() {
+        let facts = csharp("using Acme;\nclass A {\n    void Run() { Helper.Go(); }\n}\n");
+        let names = unbound_names(&facts);
+        assert!(names.contains(&"Helper"), "{names:?}");
+        assert!(
+            !names.contains(&"Go") && !names.contains(&"Run") && !names.contains(&"A"),
+            "{names:?}"
+        );
+    }
+
+    #[test]
+    fn a_csharp_file_without_a_namespace_using_records_no_unbound_use() {
+        assert!(
+            csharp("using R = Acme.Round;\nclass A { Circle c; }\n")
+                .unbound
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_scala_wildcard_import_is_a_module_import_and_a_named_import_is_not() {
+        let source = "package app\n\nimport acme.shapes._\nimport acme.util.Helper\nimport acme.more.{Extra, _}\n\nobject App {\n  val c = new Circle()\n}\n";
+        let facts = scala(source);
+        assert_eq!(modules(&facts), ["acme.more", "acme.shapes"]);
+        assert_eq!(unbound_names(&facts), ["Circle"]);
+        assert_eq!(facts.unbound[0].start, start(source, "new Circle", "Circle"));
+    }
+
+    #[test]
+    fn a_scala_file_without_a_wildcard_import_records_no_unbound_use() {
+        assert!(
+            scala("package app\n\nimport acme.util.Helper\nobject App { val c = new Circle() }\n")
+                .unbound
+                .is_empty()
+        );
     }
 }
