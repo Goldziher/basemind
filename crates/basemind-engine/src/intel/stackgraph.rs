@@ -307,8 +307,9 @@ pub fn resolve_stackgraph_detailed(lang: LangId, source: &[u8]) -> Result<FileRe
 }
 
 /// [`resolve_stackgraph_detailed`], with the failure's [`StackgraphFailure::detail`] too. Nothing
-/// of the failure is stored beyond its [`FailureCause`] (see [`StackgraphFailure::give_up`]); the
-/// detail itself is for the robustness sweep (`tests/tsg_sweep.rs`) and the debug log.
+/// of the failure is stored beyond its [`FailureCause`] and the first line of its detail (see
+/// [`StackgraphFailure::give_up`]); the full detail is for the robustness sweep (`tests/tsg_sweep.rs`)
+/// and the debug log.
 pub fn resolve_stackgraph_diagnosed(lang: LangId, source: &[u8]) -> Result<FileResolvedRefs, StackgraphFailure> {
     let src = std::str::from_utf8(source).map_err(|e| StackgraphFailure {
         reason: DegradedReason::NonUtf8,
@@ -370,12 +371,26 @@ pub struct StackgraphFailure {
     pub detail: String,
 }
 
+/// The longest detail line a degraded file records.
+const MAX_RECORDED_DETAIL: usize = 240;
+
+/// The first line of `detail`, cut to [`MAX_RECORDED_DETAIL`] bytes at a character boundary.
+fn bounded_detail(detail: &str) -> String {
+    let line = detail.lines().next().unwrap_or_default();
+    let end = (0..=MAX_RECORDED_DETAIL.min(line.len()))
+        .rev()
+        .find(|&i| line.is_char_boundary(i))
+        .unwrap_or(0);
+    line[..end].to_owned()
+}
+
 impl StackgraphFailure {
     /// The reason and the specific cause, as the resolve pass records them on the degraded file.
     pub fn give_up(&self) -> crate::intel::model::GiveUp {
         crate::intel::model::GiveUp {
             reason: self.reason,
             cause: Some(self.cause.as_str()),
+            detail: Some(bounded_detail(&self.detail)),
         }
     }
 }

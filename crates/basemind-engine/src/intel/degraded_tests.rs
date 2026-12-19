@@ -18,6 +18,7 @@ fn summary(files: usize, reasons: &[(&str, usize)], examples: &[(&str, &str)]) -
                 path: RelPath::from(*path),
                 reason: (*reason).to_string(),
                 cause: None,
+                detail: None,
             })
             .collect(),
         component: None,
@@ -182,6 +183,34 @@ fn a_recorded_cause_is_counted_and_named_on_its_example() {
         degraded.note()
     );
     assert!(degraded.note().contains("syntax_error 1"), "{}", degraded.note());
+}
+
+#[test]
+fn a_recorded_detail_is_shown_on_its_example_and_an_older_record_still_reads() {
+    let files = vec![
+        (
+            RelPath::from("a.cs"),
+            "node_cap:stitch_cap\nbuild: steps=10 phases=10243 paths=7 elapsed_ms=40".to_string(),
+        ),
+        (RelPath::from("b.cs"), "node_cap:step_cap".to_string()),
+    ];
+    let degraded = DegradedResolution::from_files(files).expect("summary");
+    assert_eq!(
+        degraded.examples[0].detail.as_deref(),
+        Some("build: steps=10 phases=10243 paths=7 elapsed_ms=40")
+    );
+    assert_eq!(degraded.examples[1].detail, None);
+    assert_eq!(
+        degraded.by_cause,
+        BTreeMap::from([("step_cap".to_string(), 1), ("stitch_cap".to_string(), 1)])
+    );
+    assert!(
+        degraded
+            .note()
+            .contains("a.cs (node_cap: stitch_cap; build: steps=10 phases=10243 paths=7 elapsed_ms=40)"),
+        "{}",
+        degraded.note()
+    );
 }
 
 /// The fixture over the stack-graph node cap reports `node_cap` in the scan report, the sidecar a
