@@ -1,8 +1,10 @@
 //! The tree-sitter-language-pack grammar cache: where it lives, the one-shot bootstrap of the
 //! override languages, extra preloads, and cache listing and cleaning.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 use crate::lang::{LangError, LangId, OVERRIDE_LANGUAGES};
 
@@ -70,6 +72,96 @@ pub(crate) fn configure_grammar_dir() {
             tracing::warn!(dir = %dir.display(), %error, "grammar cache directory not applied");
         }
     });
+}
+
+/// How long one grammar may be retried while a concurrent download or load of it settles.
+const ACQUIRE_DEADLINE: Duration = Duration::from_secs(120);
+/// First pause between two attempts; it doubles up to [`ACQUIRE_MAX_BACKOFF`].
+const ACQUIRE_INITIAL_BACKOFF: Duration = Duration::from_millis(100);
+const ACQUIRE_MAX_BACKOFF: Duration = Duration::from_secs(2);
+/// After a grammar exhausted [`ACQUIRE_DEADLINE`], later requests for it fail at once for this long, so
+/// an unreachable download host costs one deadline per grammar and not one per file.
+const ACQUIRE_GIVE_UP_MEMORY: Duration = Duration::from_secs(60);
+
+/// Grammars that exhausted [`ACQUIRE_DEADLINE`], and when.
+static GAVE_UP: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Mutex::default);
+
+/// Whether the pack failed `error` for a reason another process's download may resolve: a held or
+/// timed-out cache lock, a library still being written, a failed or interrupted fetch. An unknown
+/// grammar, a bad configuration or a checksum mismatch will not change on retry.
+fn is_transient(error: &tree_sitter_language_pack::Error) -> bool {
+    use tree_sitter_language_pack::Error as PackError;
+    matches!(
+        error,
+        PackError::Download(_)
+            | PackError::CacheLock(_)
+            | PackError::AcquisitionTimeout { .. }
+            | PackError::Io(_)
+            | PackError::DynamicLoad(_)
+            | PackError::NullLanguagePointer(_)
+            | PackError::CacheMiss(_)
+    )
+}
+
+/// Run `attempt` until it succeeds, fails with an error `transient` rejects, or `deadline` passes,
+/// pausing `pause` (doubling, capped at `max_pause`) between tries through `sleep`.
+fn retry_transient<T, E>(
+    deadline: Duration,
+    mut pause: Duration,
+    max_pause: Duration,
+    mut sleep: impl FnMut(Duration),
+    transient: impl Fn(&E) -> bool,
+    mut attempt: impl FnMut() -> Result<T, E>,
+) -> Result<T, E> {
+    let mut waited = Duration::ZERO;
+    loop {
+        match attempt() {
+            Err(error) if transient(&error) && waited < deadline => {
+                let step = pause.min(deadline - waited);
+                sleep(step);
+                waited += step;
+                pause = (pause * 2).min(max_pause);
+            }
+            outcome => return outcome,
+        }
+    }
+}
+
+/// The tree-sitter language for `lang`, loading or downloading its grammar on first use.
+///
+/// Another process (a parallel scan, a daemon, a test binary) may be downloading the same grammar
+/// into the shared cache; the pack's cross-process lock makes this one wait, but the wait can end in
+/// a transient failure (a lock or fetch timeout, a library not yet visible). Such a failure is
+/// retried for [`ACQUIRE_DEADLINE`] instead of surfacing, since the caller would otherwise drop the
+/// file from the index. A grammar that stays unavailable is remembered for [`ACQUIRE_GIVE_UP_MEMORY`].
+pub(crate) fn acquire_language(lang: &str) -> Result<tree_sitter::Language, LangError> {
+    let remembered = GAVE_UP
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(lang)
+        .is_some_and(|at| at.elapsed() < ACQUIRE_GIVE_UP_MEMORY);
+    if remembered {
+        return Err(LangError::Download(format!(
+            "grammar {lang} is unavailable: another process is still downloading it or the download failed"
+        )));
+    }
+    let outcome = retry_transient(
+        ACQUIRE_DEADLINE,
+        ACQUIRE_INITIAL_BACKOFF,
+        ACQUIRE_MAX_BACKOFF,
+        std::thread::sleep,
+        is_transient,
+        || tree_sitter_language_pack::get_language(lang),
+    );
+    outcome.map_err(|error| {
+        if is_transient(&error) {
+            GAVE_UP
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(lang.to_string(), Instant::now());
+        }
+        LangError::Pack(format!("{error}"))
+    })
 }
 
 /// Result of the one-shot grammar bootstrap.
@@ -215,5 +307,66 @@ mod tests {
             offline_gate(false, || panic!("online, the cache is not probed"), refusal),
             Ok(())
         );
+    }
+
+    #[test]
+    fn a_transient_failure_is_retried_until_it_clears_and_the_pauses_double_to_the_cap() {
+        let mut pauses = Vec::new();
+        let mut calls = 0;
+        let outcome = retry_transient(
+            Duration::from_secs(60),
+            Duration::from_millis(100),
+            Duration::from_millis(300),
+            |pause| pauses.push(pause),
+            |error: &&str| *error == "busy",
+            || {
+                calls += 1;
+                if calls < 5 { Err("busy") } else { Ok(calls) }
+            },
+        );
+        assert_eq!(outcome, Ok(5));
+        let ms = |n| Duration::from_millis(n);
+        assert_eq!(pauses, vec![ms(100), ms(200), ms(300), ms(300)]);
+    }
+
+    #[test]
+    fn a_permanent_failure_is_not_retried() {
+        let mut calls = 0;
+        let outcome: Result<(), &str> = retry_transient(
+            Duration::from_secs(60),
+            Duration::from_millis(1),
+            Duration::from_millis(1),
+            |_| panic!("a permanent failure must not wait"),
+            |error: &&str| *error == "busy",
+            || {
+                calls += 1;
+                Err("unknown")
+            },
+        );
+        assert_eq!((outcome, calls), (Err("unknown"), 1));
+    }
+
+    #[test]
+    fn a_transient_failure_that_never_clears_stops_at_the_deadline() {
+        let mut slept = Duration::ZERO;
+        let outcome: Result<(), &str> = retry_transient(
+            Duration::from_millis(450),
+            Duration::from_millis(100),
+            Duration::from_millis(200),
+            |pause| slept += pause,
+            |_| true,
+            || Err("busy"),
+        );
+        assert_eq!((outcome, slept), (Err("busy"), Duration::from_millis(450)));
+    }
+
+    #[test]
+    fn only_failures_another_process_can_resolve_are_transient() {
+        use tree_sitter_language_pack::Error as PackError;
+        assert!(is_transient(&PackError::Download("timed out".into())));
+        assert!(is_transient(&PackError::CacheLock("held".into())));
+        assert!(is_transient(&PackError::DynamicLoad("truncated".into())));
+        assert!(!is_transient(&PackError::LanguageNotFound("nope".into())));
+        assert!(!is_transient(&PackError::Config("bad".into())));
     }
 }

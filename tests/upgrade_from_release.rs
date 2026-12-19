@@ -191,6 +191,8 @@ fn symbol_hit(hit: &Value, name: &str) -> Option<String> {
 }
 
 struct Env {
+    /// The warmed grammar cache every binary run here reads, instead of a cold one under `data`.
+    grammars: Option<PathBuf>,
     repo: PathBuf,
     data: PathBuf,
     comms: PathBuf,
@@ -218,6 +220,9 @@ impl Env {
             .env("BASEMIND_COMMS_DIR", &self.comms)
             .env("NO_COLOR", "1")
             .envs(vars.iter().copied());
+        if let Some(grammars) = &self.grammars {
+            cmd.env("TREE_SITTER_LANGUAGE_PACK_CACHE_DIR", grammars);
+        }
         cmd.output().expect("spawn basemind")
     }
 
@@ -432,6 +437,7 @@ fn fixture(tmp: &Path, daemon_bins: &[&Path]) -> Env {
     fs::create_dir_all(&data).unwrap();
     fs::create_dir_all(&comms).unwrap();
     Env {
+        grammars: basemind::testing::warm_grammars(),
         repo,
         data,
         comms,
@@ -534,7 +540,7 @@ fn upgrade_from(old: &Path) -> (bool, u32) {
     let minor = release_minor(&env, old);
     let maps_prose = minor < FIRST_CODE_ONLY_MINOR;
 
-    env.ok(old, &["scan"], &[]);
+    let old_scan = env.ok(old, &["scan"], &[]);
     populate_old_stores(&env, old);
     // The format the old release wrote its file map in, as this build reads it. It decides whether
     // the upgrade rewrites the map (and so whether the old release is cut off from it): the release
@@ -554,7 +560,7 @@ fn upgrade_from(old: &Path) -> (bool, u32) {
     for code in ["src/lib.rs", "src/app.py", "src/main.ts"] {
         assert!(
             before.iter().any(|p| p == code),
-            "{}: the old release code-maps {code}, got {before:?}",
+            "{}: the old release code-maps {code}, got {before:?}; its scan said:\n{old_scan}",
             old.display()
         );
     }
@@ -577,7 +583,10 @@ fn upgrade_from(old: &Path) -> (bool, u32) {
         );
     }
     for code in ["src/lib.rs", "src/app.py", "src/main.ts"] {
-        assert!(after.iter().any(|p| p == code), "{code} stays code-mapped: {after:?}");
+        assert!(
+            after.iter().any(|p| p == code),
+            "{code} stays code-mapped: {after:?}; the upgrading scan said:\n{first}"
+        );
     }
 
     let symbols = env.json(new, &["code", "symbols", "Svc"]);
@@ -791,6 +800,7 @@ fn upgrading_while_the_old_release_s_daemon_still_runs() {
     let new = Path::new(NEW_BIN);
     let env = fixture(tmp.path(), &[old.as_path(), new]);
     let other = Env {
+        grammars: env.grammars.clone(),
         repo: tmp.path().join("other"),
         data: env.data.clone(),
         comms: env.comms.clone(),

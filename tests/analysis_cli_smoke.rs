@@ -26,6 +26,7 @@ fn write(root: &Path, rel: &str, body: &str) {
 /// An empty git repository.
 fn repo() -> tempfile::TempDir {
     basemind::store::init_isolated_cache();
+    basemind::testing::warm_grammars();
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path();
     git(root, &["init", "-q"]);
@@ -33,12 +34,22 @@ fn repo() -> tempfile::TempDir {
     dir
 }
 
+/// A command's exit status, stdout and stderr, for an assertion message.
+fn describe(output: &Output) -> String {
+    format!(
+        "{}\nstdout:\n{}\nstderr:\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
+}
+
 /// Commit everything and scan.
 fn commit_and_scan(root: &Path) {
     git(root, &["add", "-A"]);
     git(root, &["commit", "-qm", "init"]);
     let scan = basemind(root, &["scan", "--quiet"]);
-    assert!(scan.status.success(), "{}", String::from_utf8_lossy(&scan.stderr));
+    assert!(scan.status.success(), "{}", describe(&scan));
 }
 
 /// `a` and `b` use each other, `c` uses `a`, `d` uses `c`; committed, then scanned.
@@ -113,21 +124,13 @@ fn json_in_process(root: &Path, args: &[&str]) -> Value {
 }
 
 fn json_of(args: &[&str], output: Output) -> Value {
-    assert!(
-        output.status.success(),
-        "{args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{args:?}: {}", describe(&output));
     serde_json::from_slice(&output.stdout).unwrap_or_else(|error| panic!("{args:?} is not JSON: {error}"))
 }
 
 fn text(root: &Path, args: &[&str]) -> String {
     let output = basemind(root, args);
-    assert!(
-        output.status.success(),
-        "{args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{args:?}: {}", describe(&output));
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
