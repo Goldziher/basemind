@@ -187,7 +187,7 @@ impl Workspace {
         let reporter = crate::embed_progress::EmbedReporter::begin(self.cache_dir(), owed.len(), &embedded);
         // The scan before this pass left the process above its footprint ceiling; the batches gate on
         // growth over that, so none waits out the gate for memory it did not allocate.
-        let _floor = crate::footprint_floor::FloorGuard::measure();
+        let _floor = crate::footprint_floor::FloorGuard::measure(&self.pools());
         let pass_started = std::time::Instant::now();
         let batches = owed.len().div_ceil(batch_documents.max(1));
         tracing::info!(owed = owed.len(), batches, batch_documents, "embedding catch-up: started");
