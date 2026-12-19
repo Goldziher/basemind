@@ -161,7 +161,7 @@ pub use crate::extract::SCHEMA_VER;
 ///   use binds to the one top-level declaration of that name in the module's files.
 /// - 62: a file whose stack-graph build failed also records one bounded line of detail (the budget counters or the
 ///   first syntax error) in [`FileResolvedRefs::degraded_detail`], which the degraded-resolution summary shows.
-pub const RESOLVE_EPOCH: u16 = 62;
+pub const RESOLVE_EPOCH: u16 = 63;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
