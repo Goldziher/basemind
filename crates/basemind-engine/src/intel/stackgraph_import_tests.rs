@@ -132,7 +132,7 @@ fn kotlin_imports_bind_the_last_segment_or_the_alias_and_a_wildcard_binds_nothin
 }
 
 #[test]
-fn csharp_using_aliases_bind_the_alias_and_a_namespace_using_binds_nothing() {
+fn csharp_using_aliases_bind_the_alias_and_a_namespace_using_records_a_module_only_edge() {
     let src = "using System;\nusing Foo = A.B.Bar;\nusing Baz = Qux;\nusing static A.B.Bar;\nclass C {}\n";
     let Some(imports) = imports_of("csharp", src) else {
         return;
@@ -140,6 +140,10 @@ fn csharp_using_aliases_bind_the_alias_and_a_namespace_using_binds_nothing() {
     assert_eq!(
         imports,
         vec![
+            ImportEdge {
+                module_only: true,
+                ..edge("", "System", None, 0)
+            },
             edge("Foo", "A.B.Bar", Some("Bar"), 20),
             edge("Baz", "Qux", Some("Qux"), 41)
         ]
