@@ -7,7 +7,10 @@
 //! phase cap). The Java ruleset is the vendored upstream one: a bare reference extends one candidate
 //! per class member through the member's shared `.` pop before the name check rejects it, so its cost
 //! grows with references times members and a larger budget only moves the threshold. Both get the
-//! larger budget; [`super::MAX_PARTIAL_PATHS`] still caps the arenas.
+//! larger budget; [`super::MAX_PARTIAL_PATHS`] still caps the arenas. Python test modules of 50 KB
+//! (pallets/flask `tests/test_basic.py`, 53 KB) spend the default step budget in 59 ms while loading the
+//! graph nodes; the file degrades at a size proportional to its length, not on a fan-out construct, so
+//! Python gets the larger budget too.
 
 use crate::lang::LangId;
 
@@ -40,10 +43,10 @@ impl Caps {
     }
 }
 
-/// The caps for `lang`: 2.5 times the default for C# and Java, the default for the rest.
+/// The caps for `lang`: 2.5 times the default for C#, Java and Python, the default for the rest.
 pub(super) fn caps_for(lang: LangId) -> Caps {
     match lang {
-        "csharp" | "java" => Caps::DEFAULT.scaled(),
+        "csharp" | "java" | "python" => Caps::DEFAULT.scaled(),
         _ => Caps::DEFAULT,
     }
 }

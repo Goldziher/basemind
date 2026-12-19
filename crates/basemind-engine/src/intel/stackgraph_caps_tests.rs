@@ -6,8 +6,8 @@ use super::super::{STITCH_PHASE_CHECK, STITCH_PHASE_WORK};
 use super::*;
 
 #[test]
-fn csharp_and_java_get_two_and_a_half_times_the_default_caps() {
-    for lang in ["csharp", "java"] {
+fn csharp_java_and_python_get_two_and_a_half_times_the_default_caps() {
+    for lang in ["csharp", "java", "python"] {
         let caps = caps_for(lang);
         assert_eq!(caps.steps, MAX_STEPS * 5 / 2, "{lang} steps");
         assert_eq!(caps.phases, MAX_STITCH_PHASES * 5 / 2, "{lang} phases");
@@ -18,7 +18,6 @@ fn csharp_and_java_get_two_and_a_half_times_the_default_caps() {
 fn other_languages_keep_the_default_caps() {
     for lang in [
         "go",
-        "python",
         "bash",
         "starlark",
         "hcl",
