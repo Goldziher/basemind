@@ -313,6 +313,7 @@ pub(crate) fn degraded(mut facts: FileResolvedRefs, reason: DegradedReason) -> F
 pub(crate) fn degraded_with(facts: FileResolvedRefs, give_up: crate::intel::model::GiveUp) -> FileResolvedRefs {
     let mut facts = degraded(facts, give_up.reason);
     facts.degraded_cause = give_up.cause.map(str::to_owned);
+    facts.degraded_detail = give_up.detail;
     facts
 }
 
