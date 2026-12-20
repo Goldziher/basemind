@@ -9,10 +9,8 @@
 //! The baseline belongs to the engine whose pass declared it (its [`EnginePools`]), so passes of
 //! different workspaces running at once keep their own.
 
-#[cfg(any(feature = "documents", test))]
 use std::sync::Arc;
 
-#[cfg(any(feature = "documents", test))]
 use crate::engine::pools::EnginePools;
 
 /// The growth over a baseline that is tolerated, as a divisor of the configured ceiling.
@@ -33,16 +31,13 @@ pub(crate) fn ceiling_for(limit: u64) -> u64 {
     effective_ceiling(limit, baseline)
 }
 
-#[cfg(any(feature = "documents", test))]
 /// Holds a baseline for a pass of one engine; its gates return to the plain ceiling when it drops.
 #[must_use = "the baseline applies only while the guard is held"]
-#[cfg(any(feature = "documents", test))]
 pub struct FloorGuard {
     pools: Arc<EnginePools>,
     previous: u64,
 }
 
-#[cfg(any(feature = "documents", test))]
 impl FloorGuard {
     /// Take the footprint `pools`' probe reads now as the pass's baseline. Without a readable
     /// footprint no baseline is set.
@@ -60,7 +55,6 @@ impl FloorGuard {
     }
 }
 
-#[cfg(any(feature = "documents", test))]
 impl Drop for FloorGuard {
     fn drop(&mut self) {
         self.pools.replace_footprint_baseline(self.previous);
