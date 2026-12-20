@@ -516,7 +516,11 @@ fn wide_workspace(root: &Path) -> crate::engine::workspace::Workspace {
         } else {
             String::new()
         };
-        std::fs::write(root.join(format!("w{n:02}.rs")), format!("pub fn wide_{n}() {{}}\n{rare}")).unwrap();
+        std::fs::write(
+            root.join(format!("w{n:02}.rs")),
+            format!("pub fn wide_{n}() {{}}\n{rare}"),
+        )
+        .unwrap();
     }
     let mut store = Store::open(root, VIEW_WORKING).unwrap();
     rescan(root, &mut store);

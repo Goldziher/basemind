@@ -142,7 +142,10 @@ impl BlobPresence {
     /// Whether a blob may lie in the other layout, re-read once the [`LISTING_TTL`] has passed so a
     /// release of the other layout that starts writing there is noticed.
     fn other_layout_possible(&self) -> bool {
-        let mut cached = self.other_layout.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut cached = self
+            .other_layout
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some((read, possible)) = *cached
             && read.elapsed() < LISTING_TTL
         {

@@ -358,9 +358,7 @@ class Rig:
         """What a worktree that never answered reports about itself, so the run says where it waits."""
         for tool, arguments in (("index_status", {}), ("find_files", {"query": "soak_shared", "limit": 5})):
             res = self.call(sess, tool, arguments)
-            self.sink.write(
-                {"kind": "stuck", "index": index, "tool": tool, "text": res.text[:4000] if res else None}
-            )
+            self.sink.write({"kind": "stuck", "index": index, "tool": tool, "text": res.text[:4000] if res else None})
 
     # ---- setup ----
 

@@ -164,7 +164,9 @@ fn check_manifest_against_pin() -> Result<(), String> {
     }
     let pin = &table.bundles[&platform];
     crate::lang_grammars::configure_grammar_dir();
-    let cache_dir = crate::lang_grammars::pack().cache_dir().map_err(|e| format!("resolve grammar cache: {e}"))?;
+    let cache_dir = crate::lang_grammars::pack()
+        .cache_dir()
+        .map_err(|e| format!("resolve grammar cache: {e}"))?;
     let manager = tree_sitter_language_pack::DownloadManager::with_cache_dir(&table.pack_version, cache_dir.into());
     let manifest = manager
         .fetch_manifest()

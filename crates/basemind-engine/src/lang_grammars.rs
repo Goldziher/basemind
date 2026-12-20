@@ -205,7 +205,8 @@ pub fn ensure_grammars() -> Result<Arc<BootstrapSummary>, Arc<LangError>> {
     configure_grammar_dir();
     GRAMMAR_BOOTSTRAP
         .get_or_init(|| {
-            let cache_dir_str = pack().cache_dir()
+            let cache_dir_str = pack()
+                .cache_dir()
                 .map_err(|e| Arc::new(LangError::Pack(format!("resolve cache dir: {e}"))))?;
             let cache_dir = PathBuf::from(&cache_dir_str);
 
@@ -227,7 +228,8 @@ pub fn ensure_grammars() -> Result<Arc<BootstrapSummary>, Arc<LangError>> {
                     ))));
                 }
                 crate::grammar_pins::enforce_bundle_pin().map_err(Arc::new)?;
-                pack().prefetch(missing.iter().map(|name| (*name).to_string()).collect())
+                pack()
+                    .prefetch(missing.iter().map(|name| (*name).to_string()).collect())
                     .map_err(|e| Arc::new(LangError::Download(format!("{e}"))))?;
             }
             Ok(Arc::new(BootstrapSummary {
@@ -262,7 +264,9 @@ pub fn ensure_extra_grammars(names: &[LangId]) -> Result<Vec<String>, LangError>
         )));
     }
     crate::grammar_pins::enforce_bundle_pin()?;
-    pack().prefetch(missing.iter().map(|name| (*name).to_string()).collect()).map_err(|e| LangError::Download(format!("{e}")))?;
+    pack()
+        .prefetch(missing.iter().map(|name| (*name).to_string()).collect())
+        .map_err(|e| LangError::Download(format!("{e}")))?;
     Ok(missing.into_iter().map(str::to_string).collect())
 }
 

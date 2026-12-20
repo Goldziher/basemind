@@ -820,7 +820,12 @@ pub(crate) fn scan_with_observer_capped_with_sink(
 
     if matches!(source, ScanSource::WorkingTree) {
         advance(&mut breadcrumb, &mut phase_span, &phase_peaks, PHASE_RESOLVE, None);
-        debug!(files = candidate_count, per_file = fs_calls.per_file(candidate_count), ?fs_calls, "scan extract filesystem calls");
+        debug!(
+            files = candidate_count,
+            per_file = fs_calls.per_file(candidate_count),
+            ?fs_calls,
+            "scan extract filesystem calls"
+        );
         if let Some(warmer) = warmer {
             let warmed = warmer.finish();
             debug!(

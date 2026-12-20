@@ -796,7 +796,11 @@ mod tests {
             &outline("csharp", vec![symbol("Acme.Empty", SymbolKind::Module)]),
         );
         let index = index.finish();
-        assert_eq!(index.declared_file_count(), 1, "only a file a namespace names keeps its names");
+        assert_eq!(
+            index.declared_file_count(),
+            1,
+            "only a file a namespace names keeps its names"
+        );
         assert!(index.declares("src/Shape.cs", "Shape"));
         assert!(!index.declares("src/Loose.cs", "Loose"));
         assert_eq!(index.files_in("Acme.Empty"), ["src/Empty.cs".to_string()]);

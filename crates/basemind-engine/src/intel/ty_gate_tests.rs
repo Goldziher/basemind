@@ -342,7 +342,10 @@ fn stackgraph_edges(source: &[u8]) -> Result<Vec<ResolvedEdge>, DegradedReason> 
 fn stackgraph_mode_attribute_cases_match_their_own_goldens() {
     let _ = crate::lang::ensure_grammars();
     if stackgraph_edges(b"x = 1\n").is_err() {
-        crate::testing::unavailable("BASEMIND_TEST_ALLOW_NO_GRAMMAR", "the stack-graph rules are unavailable");
+        crate::testing::unavailable(
+            "BASEMIND_TEST_ALLOW_NO_GRAMMAR",
+            "the stack-graph rules are unavailable",
+        );
         return;
     }
     let cases: Vec<Case> = ATTRIBUTE_CASES.iter().map(stackgraph_view).collect();

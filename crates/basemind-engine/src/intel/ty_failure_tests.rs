@@ -72,7 +72,10 @@ fn a_database_ty_cannot_build_degrades_the_file_as_error_and_frees_its_slot() {
     assert!(!seam::FAIL_NEW.get(), "the hook fired exactly once");
     let source = "built = 1\nprint(built)\n";
     assert_eq!(
-        TyNameEngine.resolve_names(source.as_bytes()).expect("a later file").len(),
+        TyNameEngine
+            .resolve_names(source.as_bytes())
+            .expect("a later file")
+            .len(),
         1,
         "the failed build left no slot taken"
     );

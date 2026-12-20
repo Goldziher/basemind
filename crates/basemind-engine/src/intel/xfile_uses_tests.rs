@@ -33,7 +33,14 @@ fn reference_use_starts(local_start: u32, intra: &[ResolvedEdge]) -> Vec<u32> {
 
 #[test]
 fn a_binding_lists_its_own_site_then_each_use_once_in_discovery_order() {
-    let intra = [edge(50, 7), edge(900, 3), edge(20, 7), edge(50, 7), edge(7, 7), edge(30, 3)];
+    let intra = [
+        edge(50, 7),
+        edge(900, 3),
+        edge(20, 7),
+        edge(50, 7),
+        edge(7, 7),
+        edge(30, 3),
+    ];
     let uses = ImportUses::from_edges(&[import(7), import(3)], &intra);
 
     assert_eq!(uses.use_starts(7), vec![7, 50, 20]);

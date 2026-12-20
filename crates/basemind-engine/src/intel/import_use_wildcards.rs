@@ -80,7 +80,10 @@ fn is_first_identifier(parent: tree_sitter::Node<'_>, node: tree_sitter::Node<'_
 /// A struct expression (`Name { .. }`) and a scoped path name their type or last segment there too,
 /// and are handled apart.
 fn names_declaration(kind: &str) -> bool {
-    !matches!(kind, "struct_expression" | "scoped_identifier" | "scoped_type_identifier")
+    !matches!(
+        kind,
+        "struct_expression" | "scoped_identifier" | "scoped_type_identifier"
+    )
 }
 
 /// Whether the Rust identifier `node` is no use of an imported name: the last segment of a qualified

@@ -259,7 +259,13 @@ def rewritten_counts() -> dict[str, int]:
         packed = root / "cache" / "workspaces" / "w" / "views" / "working" / MSGPACK
         for path in (fresh, journal, table, packed):
             path.parent.mkdir(parents=True, exist_ok=True)
-        for path, size, ns in ((old, 10, 1_000), (fresh, 20, 5_000), (journal, 7, 5_000), (table, 9, 5_000), (packed, 30, 6_000)):
+        for path, size, ns in (
+            (old, 10, 1_000),
+            (fresh, 20, 5_000),
+            (journal, 7, 5_000),
+            (table, 9, 5_000),
+            (packed, 30, 6_000),
+        ):
             path.write_bytes(b"z" * size)
             os.utime(path, ns=(ns, ns))
         return rewritten_bytes(root, 5_000)

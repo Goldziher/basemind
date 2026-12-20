@@ -85,7 +85,8 @@ impl ExportCache {
         refs: &FileResolvedRefs,
     ) -> Join {
         let mut join = self.join(store, probe, importer, resolved, refs);
-        join.edges.extend(self.module_wide(store, probe, importer, resolved, refs));
+        join.edges
+            .extend(self.module_wide(store, probe, importer, resolved, refs));
         join.edges.sort_unstable();
         join.edges.dedup();
         join

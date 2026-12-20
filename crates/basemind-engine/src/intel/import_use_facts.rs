@@ -18,8 +18,8 @@
 
 use ahash::{AHashMap, AHashSet};
 
-use crate::intel::model::{DegradedReason, ExportEdge, FileResolvedRefs, ImportEdge, ResolvedEdge, UnboundRef};
 use crate::intel::import_use_wildcards::{kotlin_member_or_declaration, rust_member_or_declaration};
+use crate::intel::model::{DegradedReason, ExportEdge, FileResolvedRefs, ImportEdge, ResolvedEdge, UnboundRef};
 use crate::intel::module_namespaces::{scala_specifiers, using_namespace};
 use crate::intel::module_swift::item_import;
 use crate::lang::{LangId, ParseOutcome, parse_with_default_timeout, with_parser};
@@ -113,8 +113,17 @@ const MAX_UNBOUND_PER_FILE: usize = 16_384;
 /// Record the identifiers no definition of the file and no item import binds, for the join of a
 /// module-wide import (which binds no name of its own) to bind to a declaration of the module.
 /// Nothing is recorded for a file without such an import.
-pub(crate) fn record_unbound_uses(lang: LangId, source: &[u8], root: tree_sitter::Node<'_>, out: &mut FileResolvedRefs) {
-    if !out.imports.iter().any(|import| import.module_only && import.imported.is_none()) {
+pub(crate) fn record_unbound_uses(
+    lang: LangId,
+    source: &[u8],
+    root: tree_sitter::Node<'_>,
+    out: &mut FileResolvedRefs,
+) {
+    if !out
+        .imports
+        .iter()
+        .any(|import| import.module_only && import.imported.is_none())
+    {
         return;
     }
     let bound: AHashSet<u32> = out.intra.iter().map(|edge| edge.use_start).collect();

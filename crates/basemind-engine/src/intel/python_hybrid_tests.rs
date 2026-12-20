@@ -343,7 +343,11 @@ fn a_failed_attribute_pass_degrades_the_ty_mode_file() {
     let facts = resolve_with(PythonResolver::Ty, Some(&engine), b"", &SIDES);
     assert_eq!(facts.degraded_reason, Some(DegradedReason::Timeout));
     assert_eq!(facts.engine, Some(ResolveEngine::Stackgraph));
-    assert_eq!(facts.intra, vec![edge(10, 7), edge(20, 5)], "the whole file falls back, names included");
+    assert_eq!(
+        facts.intra,
+        vec![edge(10, 7), edge(20, 5)],
+        "the whole file falls back, names included"
+    );
 }
 
 /// The committed facts of the `stackgraph` mode for a fixed source: the use of the parameter `x` in
@@ -357,11 +361,22 @@ fn the_stackgraph_mode_facts_equal_the_committed_golden() {
     let _ = crate::lang::ensure_grammars();
     let facts = resolve(PythonResolver::Stackgraph, GOLDEN_SOURCE.as_bytes());
     if facts.engine != Some(ResolveEngine::Stackgraph) {
-        crate::testing::unavailable("BASEMIND_TEST_ALLOW_NO_GRAMMAR", "the python stack-graph rules are unavailable");
+        crate::testing::unavailable(
+            "BASEMIND_TEST_ALLOW_NO_GRAMMAR",
+            "the python stack-graph rules are unavailable",
+        );
         return;
     }
-    assert_eq!(&GOLDEN_SOURCE[21..22], "x", "the golden's use span is the `x` of `return x`");
-    assert_eq!(&GOLDEN_SOURCE[6..7], "x", "the golden's definition span is the parameter `x`");
+    assert_eq!(
+        &GOLDEN_SOURCE[21..22],
+        "x",
+        "the golden's use span is the `x` of `return x`"
+    );
+    assert_eq!(
+        &GOLDEN_SOURCE[6..7],
+        "x",
+        "the golden's definition span is the parameter `x`"
+    );
     assert_eq!(facts.degraded_reason, None);
     assert_eq!(facts.intra, vec![GOLDEN_EDGE]);
 }

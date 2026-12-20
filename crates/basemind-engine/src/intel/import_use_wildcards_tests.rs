@@ -50,9 +50,10 @@ fn a_kotlin_use_no_definition_binds_is_recorded_and_a_qualified_name_or_declarat
         .collect();
     assert_eq!(circle, [start(KOTLIN, "val c", "Circle")]);
     assert!(
-        !names
-            .iter()
-            .any(|name| matches!(*name, "Square" | "shapes" | "Local" | "Helper" | "Thing" | "Alias" | "run")),
+        !names.iter().any(|name| matches!(
+            *name,
+            "Square" | "shapes" | "Local" | "Helper" | "Thing" | "Alias" | "run"
+        )),
         "{names:?}"
     );
 }
@@ -87,12 +88,16 @@ fn a_rust_use_no_definition_binds_is_recorded_and_a_qualified_name_or_pattern_is
         .collect();
     assert_eq!(
         circle,
-        [start(RUST, "-> Circle", "Circle"), start(RUST, "    Circle {}", "Circle")]
+        [
+            start(RUST, "-> Circle", "Circle"),
+            start(RUST, "    Circle {}", "Circle")
+        ]
     );
     assert!(
-        !names
-            .iter()
-            .any(|name| matches!(*name, "Square" | "new" | "local" | "run" | "Thing" | "Alias" | "u" | "shapes")),
+        !names.iter().any(|name| matches!(
+            *name,
+            "Square" | "new" | "local" | "run" | "Thing" | "Alias" | "u" | "shapes"
+        )),
         "{names:?}"
     );
 }

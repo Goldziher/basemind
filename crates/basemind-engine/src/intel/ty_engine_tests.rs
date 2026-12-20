@@ -121,7 +121,10 @@ fn import_edges_and_ty_edges_agree_on_every_binding_in_both_directions() {
     edges.sort_unstable();
     let mut wanted = expected.to_vec();
     wanted.sort_unstable();
-    assert_eq!(edges, wanted, "ty binds each use to the binding identifier of its import");
+    assert_eq!(
+        edges, wanted,
+        "ty binds each use to the binding identifier of its import"
+    );
 
     let mut local_starts: Vec<u32> = facts.imports.iter().map(|import| import.local_start).collect();
     local_starts.sort_unstable();

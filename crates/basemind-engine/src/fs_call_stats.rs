@@ -112,7 +112,9 @@ pub(crate) mod isolated {
     pub(crate) fn measure<T>(work: impl FnOnce() -> T) -> (T, FsCallSnapshot) {
         ACTIVE.with(|active| *active.borrow_mut() = Some(FsCounters::default()));
         let result = work();
-        let calls = ACTIVE.with(|active| active.borrow_mut().take()).map(|counters| counters.take());
+        let calls = ACTIVE
+            .with(|active| active.borrow_mut().take())
+            .map(|counters| counters.take());
         (result, calls.unwrap_or_default())
     }
 }

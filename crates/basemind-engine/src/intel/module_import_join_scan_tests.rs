@@ -228,7 +228,11 @@ fn a_kotlin_use_binds_through_a_wildcard_import_only_when_one_file_declares_the_
         "a name no file of the package declares"
     );
     assert_eq!(
-        definition(&store, "src/app/Whole.kt", offset(KOTLIN_WHOLE, "com.acme.Circle()", "Circle")),
+        definition(
+            &store,
+            "src/app/Whole.kt",
+            offset(KOTLIN_WHOLE, "com.acme.Circle()", "Circle")
+        ),
         None,
         "a qualified name binds nothing"
     );
@@ -271,7 +275,11 @@ fn a_rust_use_binds_through_a_glob_only_when_one_module_declares_the_name() {
         "a name no module of a glob declares"
     );
     assert_eq!(
-        definition(&store, "src/user.rs", offset(RUST_USER, "crate::shapes::Circle", "Circle")),
+        definition(
+            &store,
+            "src/user.rs",
+            offset(RUST_USER, "crate::shapes::Circle", "Circle")
+        ),
         None,
         "a qualified path binds nothing here"
     );

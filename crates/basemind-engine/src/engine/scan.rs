@@ -190,7 +190,12 @@ impl Workspace {
         let _floor = crate::footprint_floor::FloorGuard::measure(&self.pools());
         let pass_started = std::time::Instant::now();
         let batches = owed.len().div_ceil(batch_documents.max(1));
-        tracing::info!(owed = owed.len(), batches, batch_documents, "embedding catch-up: started");
+        tracing::info!(
+            owed = owed.len(),
+            batches,
+            batch_documents,
+            "embedding catch-up: started"
+        );
         for (index, batch) in owed.chunks(batch_documents.max(1)).enumerate() {
             let batch_started = std::time::Instant::now();
             scan_batch(batch.to_vec())?;

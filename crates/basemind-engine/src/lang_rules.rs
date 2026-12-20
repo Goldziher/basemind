@@ -160,7 +160,8 @@ fn normalize_suffix(ext: &str) -> String {
 fn nearby_hint(key: &str) -> String {
     let needle = key.to_ascii_lowercase();
     crate::lang::configure_grammar_dir();
-    let mut scored: Vec<(usize, String)> = crate::lang_grammars::pack().available_languages()
+    let mut scored: Vec<(usize, String)> = crate::lang_grammars::pack()
+        .available_languages()
         .into_iter()
         .filter_map(|name| {
             let d = edit_distance(&needle, &name.to_ascii_lowercase());

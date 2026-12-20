@@ -144,7 +144,13 @@ pub(crate) fn locate_existing(
     located_in(current_layout(), blobs_dir, hash_hex, suffix, check_displaced)
 }
 
-fn located_in(layout: Layout, blobs_dir: &Path, hash_hex: &str, suffix: &str, check_displaced: bool) -> Option<PathBuf> {
+fn located_in(
+    layout: Layout,
+    blobs_dir: &Path,
+    hash_hex: &str,
+    suffix: &str,
+    check_displaced: bool,
+) -> Option<PathBuf> {
     #[cfg(test)]
     counters::note_locate();
     let placed = layout.path(blobs_dir, hash_hex, suffix);

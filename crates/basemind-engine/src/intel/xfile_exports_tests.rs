@@ -15,7 +15,9 @@ fn exports(names: &[String]) -> Vec<ExportEdge> {
 }
 
 fn barrel() -> Vec<ExportEdge> {
-    let names: Vec<String> = (0..300).map(|at| format!("export_with_a_long_name_{}", at % 200)).collect();
+    let names: Vec<String> = (0..300)
+        .map(|at| format!("export_with_a_long_name_{}", at % 200))
+        .collect();
     exports(&names)
 }
 
@@ -26,9 +28,18 @@ fn the_index_answers_what_a_cloned_name_map_and_a_scan_answer() {
     let map: AHashMap<String, u32> = list.iter().map(|e| (e.name.clone(), e.name_start)).collect();
     for edge in &list {
         assert_eq!(index.last_start(&list, &edge.name), map.get(&edge.name).copied());
-        assert_eq!(index.last_start(&list, &edge.name), last_export_start(&list, &edge.name));
+        assert_eq!(
+            index.last_start(&list, &edge.name),
+            last_export_start(&list, &edge.name)
+        );
     }
-    for absent in ["", "a", "export_with_a_long_name_", "export_with_a_long_name_999", "zzz"] {
+    for absent in [
+        "",
+        "a",
+        "export_with_a_long_name_",
+        "export_with_a_long_name_999",
+        "zzz",
+    ] {
         assert_eq!(index.last_start(&list, absent), None, "{absent:?}");
     }
 }

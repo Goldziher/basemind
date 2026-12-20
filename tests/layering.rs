@@ -247,6 +247,9 @@ const KNOWN_VIOLATIONS: &[&str] = &[
     // The engine's pool service is read from the scanner, embeddings and lance until the pool moves
     // into the engine crate (#559); its tokio runtimes are part of that debt.
     "crates/basemind-engine/src/embeddings.rs -> engine::pools",
+    "crates/basemind-engine/src/footprint_floor.rs -> engine::pools",
+    "crates/basemind-engine/src/footprint_floor.rs -> engine::pools [test]",
+    "crates/basemind-engine/src/footprint_floor_tests.rs -> engine::pools [test]",
     "crates/basemind-engine/src/embeddings/failure.rs -> engine::error [test]",
     "crates/basemind-engine/src/events_tests.rs -> engine::workspace::fields [test]",
     // The events-sink tests build an engine and open workspaces through it (#758).

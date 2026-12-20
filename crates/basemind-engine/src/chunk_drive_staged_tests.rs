@@ -137,7 +137,10 @@ fn the_stager_thread_stages_then_harvests_off_the_calling_thread() {
         |on_caller| on_caller,
     );
     assert!(!staged_on_caller, "staging must run off the calling thread");
-    assert!(!harvested_on_caller, "harvest must run beside staging, not on the calling thread");
+    assert!(
+        !harvested_on_caller,
+        "harvest must run beside staging, not on the calling thread"
+    );
 }
 
 #[test]

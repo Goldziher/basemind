@@ -156,8 +156,7 @@ def selftest() -> int:
     held_mib = 120
     grandchild = f"b=bytearray({held_mib}*1024*1024); import time; time.sleep(1)"
     child = (
-        "import subprocess,sys,time;"
-        f"p=subprocess.Popen([sys.executable,'-c',{grandchild!r}]);time.sleep(0.5);p.wait()"
+        f"import subprocess,sys,time;p=subprocess.Popen([sys.executable,'-c',{grandchild!r}]);time.sleep(0.5);p.wait()"
     )
     with tempfile.TemporaryDirectory() as tmp:
         ok = run_measured([sys.executable, "-c", child], Path(tmp), os.environ)

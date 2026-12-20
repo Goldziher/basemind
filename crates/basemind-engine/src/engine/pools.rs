@@ -97,7 +97,8 @@ impl EnginePools {
     /// Declare `bytes` as the pass's baseline, returning the one it replaced.
     #[cfg(any(feature = "documents", test))]
     pub(crate) fn replace_footprint_baseline(&self, bytes: u64) -> u64 {
-        self.footprint_baseline.swap(bytes, std::sync::atomic::Ordering::Relaxed)
+        self.footprint_baseline
+            .swap(bytes, std::sync::atomic::Ordering::Relaxed)
     }
 
     /// The scan pool: `config_threads` decides for the process default, the engine's own width when

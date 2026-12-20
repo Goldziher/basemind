@@ -496,7 +496,8 @@ fn scan_paths_inner(
         external_touched,
         probed_rels: store.index_db.as_ref().is_some_and(|db| {
             let view = db.view();
-            rels.iter().any(|rel| crate::index::view::IndexView::is_probed(&view, rel))
+            rels.iter()
+                .any(|rel| crate::index::view::IndexView::is_probed(&view, rel))
         }),
     };
     let skip_resolve = touch.skips_resolve();
@@ -520,8 +521,13 @@ fn scan_paths_inner(
             let complete = pool.install(crate::spans::carry(|| {
                 // The resolve pass builds its admission gate on this pool worker. ~keep
                 let _scope = crate::engine::pools::enter(&resolve_pools);
-                let complete =
-                    crate::intel::resolve_state::run_watcher_pass(root, store, precise, &covered, resolve_was_owed, || {
+                let complete = crate::intel::resolve_state::run_watcher_pass(
+                    root,
+                    store,
+                    precise,
+                    &covered,
+                    resolve_was_owed,
+                    || {
                         crate::intel::resolve_pass::resolve_pass_incremental(
                             root,
                             store,
@@ -535,7 +541,8 @@ fn scan_paths_inner(
                             &config.code_intel,
                             events,
                         )
-                    });
+                    },
+                );
                 // The pass re-resolved the changed files, so a rebuilt index is read again, not reused.
                 let indexes_applied = !external_touched
                     || crate::intel::resolve_pass::apply_external_indexes(

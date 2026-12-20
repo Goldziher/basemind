@@ -16,10 +16,7 @@ pub(super) struct ExportIndex {
 impl ExportIndex {
     /// Index `exports`, or `None` when the list is too long for a `u32` position (the caller scans).
     pub(super) fn build(exports: &[ExportEdge]) -> Option<Self> {
-        let mut order: Vec<u32> = (0..exports.len())
-            .map(u32::try_from)
-            .collect::<Result<_, _>>()
-            .ok()?;
+        let mut order: Vec<u32> = (0..exports.len()).map(u32::try_from).collect::<Result<_, _>>().ok()?;
         order.sort_unstable_by(|&a, &b| {
             let (a, b) = (a as usize, b as usize);
             exports[a].name.cmp(&exports[b].name).then(a.cmp(&b))
