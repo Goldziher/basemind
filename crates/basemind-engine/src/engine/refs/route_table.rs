@@ -55,8 +55,14 @@ impl Routes {
     /// Every route `cache` holds, read from its term index; positions and handlers come from the
     /// outlines of the files that hold routes. Not capped: [`MapCache::routes`] builds it once per
     /// snapshot, and a route is a few hundred bytes.
+    ///
+    /// A map whose distinct-name list is at hand (resident or persisted) and holds no name with the
+    /// method-and-path separator has no route, so the term index is not built to find that out.
     pub(crate) fn of(cache: &MapCache) -> Self {
         let finder = memchr::memmem::Finder::new(METHOD_PATH_SEPARATOR.as_bytes());
+        if cache.names().is_some_and(|names| !names.contains_any(&finder)) {
+            return Self::default();
+        }
         let mut defs = Vec::new();
         for (path, terms) in cache.terms().iter() {
             let indices: Vec<usize> = terms.matching_symbols(&finder, Some(SymbolKind::Route)).collect();
@@ -127,6 +133,12 @@ impl Routes {
                 })
                 .collect(),
         )
+    }
+
+    /// The routes held, in the order they were indexed.
+    #[cfg(test)]
+    pub(crate) fn defs(&self) -> &[RouteDef] {
+        &self.defs
     }
 
     /// Routes held.

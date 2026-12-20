@@ -105,6 +105,11 @@ impl NameIndex {
         Some(found)
     }
 
+    /// Whether any name contains the needle.
+    pub(crate) fn contains_any(&self, finder: &memchr::memmem::Finder<'_>) -> bool {
+        self.matching(finder, 0).is_none()
+    }
+
     fn encode(&self, stamp: &[u8; DIGEST_LEN]) -> Vec<u8> {
         let mut out = Vec::with_capacity(HEADER_LEN + self.blob.len() + self.ends.len() * 4 + 8 + DIGEST_LEN);
         out.extend_from_slice(MAGIC);
