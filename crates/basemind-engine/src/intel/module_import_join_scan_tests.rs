@@ -163,6 +163,47 @@ fn a_csharp_using_alias_binds_to_the_type_it_names() {
     );
 }
 
+const SHAPES_BASE: &str = "namespace Acme.Shapes;\n\npublic class Base {}\n";
+const SHAPES_DUPLICATE: &str = "namespace Acme.Shapes;\n\npublic class Circle {}\n";
+const WHOLE_USER: &str = "using Acme.Shapes;\n\nnamespace App;\n\npublic class User {\n    Circle first = new Circle();\n    Base second;\n    Missing third;\n}\n";
+
+#[test]
+fn a_csharp_use_binds_through_a_namespace_using_only_when_one_file_declares_the_name() {
+    let (dir, mut store) = scanned(&[
+        ("src/Circle.cs", SHAPE),
+        ("src/Base.cs", SHAPES_BASE),
+        ("src/User.cs", WHOLE_USER),
+    ]);
+    let class = |text: &str, name: &str, file: &str| (file.to_string(), offset(text, "class", name));
+    let circle = offset(WHOLE_USER, "    Circle first", "Circle");
+    assert_eq!(
+        definition(&store, "src/User.cs", circle),
+        Some(class(SHAPE, "Circle", "src/Circle.cs")),
+        "a name one file of the namespace declares"
+    );
+    assert_eq!(
+        definition(&store, "src/User.cs", offset(WHOLE_USER, "new Circle", "Circle")),
+        Some(class(SHAPE, "Circle", "src/Circle.cs"))
+    );
+    assert_eq!(
+        definition(&store, "src/User.cs", offset(WHOLE_USER, "    Base second", "Base")),
+        Some(class(SHAPES_BASE, "Base", "src/Base.cs"))
+    );
+    assert_eq!(
+        definition(&store, "src/User.cs", offset(WHOLE_USER, "Missing third", "Missing")),
+        None,
+        "a name no file of the namespace declares"
+    );
+
+    write(dir.path(), "src/Duplicate.cs", SHAPES_DUPLICATE);
+    scan_repo(dir.path(), &mut store);
+    assert_eq!(
+        definition(&store, "src/User.cs", circle),
+        None,
+        "a second declaration of the name in the namespace leaves the use unbound"
+    );
+}
+
 const GO_MOD: &str = "module example.com/m\n\ngo 1.22\n";
 const RUN: &str = "package svc\n\nfunc Run() {\n\thelper()\n}\n";
 const HELPER: &str = "package svc\n\nfunc helper() {}\n";
@@ -316,6 +357,43 @@ fn a_scala_use_binds_through_its_import_to_the_type_it_names() {
             offset(SCALA_UTIL, "class Util", "Util")
         )),
         "the use of the imported type"
+    );
+}
+
+const SCALA_SHAPES_WHOLE: &str =
+    "package app\n\nimport com.acme._\n\nobject Whole {\n  val u = new Util()\n  val m = new Missing()\n}\n";
+const SCALA_UTIL_DUPLICATE: &str = "package com.acme\n\nclass Util {}\n";
+
+#[test]
+fn a_scala_use_binds_through_a_wildcard_import_only_when_one_file_declares_the_name() {
+    let (dir, mut store) = scanned(&[
+        ("src/acme/Util.scala", SCALA_UTIL),
+        ("src/app/Whole.scala", SCALA_SHAPES_WHOLE),
+    ]);
+    let used = offset(SCALA_SHAPES_WHOLE, "new Util", "Util");
+    assert_eq!(
+        definition(&store, "src/app/Whole.scala", used),
+        Some((
+            "src/acme/Util.scala".to_string(),
+            offset(SCALA_UTIL, "class Util", "Util")
+        ))
+    );
+    assert_eq!(
+        definition(
+            &store,
+            "src/app/Whole.scala",
+            offset(SCALA_SHAPES_WHOLE, "new Missing", "Missing")
+        ),
+        None,
+        "a name no file of the package declares"
+    );
+
+    write(dir.path(), "src/acme/Copy.scala", SCALA_UTIL_DUPLICATE);
+    scan_repo(dir.path(), &mut store);
+    assert_eq!(
+        definition(&store, "src/app/Whole.scala", used),
+        None,
+        "a second declaration of the name in the package leaves the use unbound"
     );
 }
 

@@ -159,9 +159,12 @@ pub use crate::extract::SCHEMA_VER;
 ///   in [`FileResolvedRefs::degraded_cause`], so a status read and the sweep can tell the failures apart.
 /// - 61: Swift files that import a module whole (`import Foo`) record the module and the uses no definition binds, so a
 ///   use binds to the one top-level declaration of that name in the module's files.
-/// - 62: a file whose stack-graph build failed also records one bounded line of detail (the budget counters or the
+/// - 63: a file whose stack-graph build failed also records one bounded line of detail (the budget counters or the
 ///   first syntax error) in [`FileResolvedRefs::degraded_detail`], which the degraded-resolution summary shows.
-pub const RESOLVE_EPOCH: u16 = 63;
+/// - 64: C# files that import a namespace whole (`using Ns;`) and Scala files with a wildcard import (`import a.b._`)
+///   record the module and the uses no definition binds, so a use binds to the one top-level type of that name in the
+///   module's files; a Scala selector group's `_` is a wildcard of its package.
+pub const RESOLVE_EPOCH: u16 = 64;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

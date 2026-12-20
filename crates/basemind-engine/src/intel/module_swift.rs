@@ -12,16 +12,14 @@
 //! The manifest and the target directory are recorded as probes, so adding or removing a file under
 //! it, or editing the manifest, re-stitches the importer.
 
-use std::sync::Arc;
-
 use ahash::AHashMap;
 
 use crate::extract::Import;
 use crate::index::keys::EdgeKinds;
-use crate::intel::model::{FileResolvedRefs, UnboundRef};
-use crate::intel::module_import_join::{ExportCache, files_of_import};
+use crate::intel::model::FileResolvedRefs;
+use crate::intel::module_import_join::ExportCache;
 use crate::intel::module_resolver::{ModuleImport, ModuleTarget, Probe, join, join_normalized, parent_dir};
-use crate::intel::module_terraform::directory_join::{DeclaringFile, Join, JoinedEdge, declared};
+use crate::intel::module_terraform::directory_join::Join;
 use crate::intel::resolver_io;
 use crate::store::Store;
 
@@ -53,33 +51,6 @@ pub(crate) fn item_import(raw: &str) -> Option<ItemImport<'_>> {
     (!module.is_empty() && !item.is_empty()).then_some(ItemImport { module, item })
 }
 
-/// The edges binding each bare name of `unbound` (the uses of the importer no definition binds) to
-/// its top-level declaration in `files`, the files of the modules the importer imports whole
-/// (`import Foo`). A name declared once across them binds; a name declared in several is left
-/// unbound, because Swift would need the types to pick one.
-pub(crate) fn bind_module_wide(unbound: &[UnboundRef], files: &[Arc<DeclaringFile>]) -> Vec<JoinedEdge> {
-    let mut edges = Vec::new();
-    for reference in unbound {
-        let [name] = reference.path.as_slice() else {
-            continue;
-        };
-        let mut found = Vec::new();
-        declared(
-            files.iter().map(|file| file.as_ref()),
-            name,
-            None,
-            reference.start,
-            &mut found,
-        );
-        if let [edge] = found.as_slice() {
-            edges.push(edge.clone());
-        }
-    }
-    edges.sort_unstable();
-    edges.dedup();
-    edges
-}
-
 /// Resolves Swift `import` declarations through `Package.swift`.
 #[derive(Debug, Default)]
 pub struct SwiftPackages {
@@ -107,26 +78,7 @@ impl SwiftPackages {
         resolved: &[ModuleImport],
         refs: &FileResolvedRefs,
     ) -> Join {
-        let mut join = self.exports.join(store, probe, importer, resolved, refs);
-        let mut module_files: Vec<&String> = refs
-            .imports
-            .iter()
-            .filter(|import| import.module_only)
-            .flat_map(|import| files_of_import(resolved, &import.specifier))
-            .filter(|file| file.as_str() != importer)
-            .collect();
-        module_files.sort_unstable();
-        module_files.dedup();
-        if !refs.unbound.is_empty() && !module_files.is_empty() {
-            let declaring: Vec<_> = module_files
-                .into_iter()
-                .map(|file| self.exports.declaring(store, probe, file))
-                .collect();
-            join.edges.extend(bind_module_wide(&refs.unbound, &declaring));
-            join.edges.sort_unstable();
-            join.edges.dedup();
-        }
-        join
+        self.exports.join_with_modules(store, probe, importer, resolved, refs)
     }
 
     pub(crate) fn resolve(&mut self, probe: &mut Probe<'_>, importer: &str, imports: &[Import]) -> Vec<ModuleImport> {
@@ -492,63 +444,5 @@ mod tests {
         assert_eq!(resolved.len(), 1);
         assert_eq!(resolved[0].specifier, "B");
         assert_eq!(resolved[0].target, files(&["Sources/B/B.swift"]));
-    }
-
-    fn declaring(path: &str, names: &[(&str, u32)]) -> Arc<DeclaringFile> {
-        Arc::new(DeclaringFile {
-            path: path.to_string(),
-            exports: names
-                .iter()
-                .map(|(name, name_start)| crate::intel::model::ExportEdge {
-                    name: (*name).to_string(),
-                    name_start: *name_start,
-                })
-                .collect(),
-        })
-    }
-
-    fn unbound(name: &str, start: u32) -> UnboundRef {
-        UnboundRef {
-            path: vec![name.to_string()],
-            start,
-            end: start + name.len() as u32,
-        }
-    }
-
-    #[test]
-    fn a_name_declared_once_in_the_imported_module_binds_to_it() {
-        let files = [
-            declaring("A.swift", &[("Widget", 7)]),
-            declaring("B.swift", &[("Gadget", 9)]),
-        ];
-        let edges = bind_module_wide(&[unbound("Gadget", 40), unbound("Missing", 60)], &files);
-        assert_eq!(
-            edges,
-            [JoinedEdge {
-                use_start: 40,
-                def: "B.swift".to_string(),
-                def_start: 9
-            }]
-        );
-    }
-
-    #[test]
-    fn a_name_declared_in_two_files_of_the_modules_binds_to_neither() {
-        let files = [
-            declaring("A.swift", &[("Widget", 7)]),
-            declaring("B.swift", &[("Widget", 9)]),
-        ];
-        assert!(bind_module_wide(&[unbound("Widget", 40)], &files).is_empty());
-    }
-
-    #[test]
-    fn a_qualified_path_is_no_bare_name() {
-        let files = [declaring("A.swift", &[("Widget", 7)])];
-        let reference = UnboundRef {
-            path: vec!["Core".to_string(), "Widget".to_string()],
-            start: 1,
-            end: 2,
-        };
-        assert!(bind_module_wide(&[reference], &files).is_empty());
     }
 }

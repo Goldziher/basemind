@@ -230,8 +230,8 @@ pub struct CSharpNamespaces {
 
 impl CSharpNamespaces {
     /// Bind the names the `using` aliases of `importer` (`refs`) bring in, and the uses of them, to
-    /// the types of the files `resolved` (what [`Self::resolve`] returned) maps them to. A `using`
-    /// of a namespace binds no name, so it joins nothing.
+    /// the types of the files `resolved` (what [`Self::resolve`] returned) maps them to, and the uses
+    /// of a `using Ns;` that name one type of the namespace.
     pub(crate) fn join(
         &mut self,
         store: &Store,
@@ -240,7 +240,7 @@ impl CSharpNamespaces {
         resolved: &[ModuleImport],
         refs: &FileResolvedRefs,
     ) -> Join {
-        self.exports.join(store, probe, importer, resolved, refs)
+        self.exports.join_with_modules(store, probe, importer, resolved, refs)
     }
 
     pub(crate) fn resolve(
@@ -265,6 +265,15 @@ impl CSharpNamespaces {
             })
             .collect()
     }
+}
+
+/// The namespace a plain `using Foo.Bar;` imports whole, as its dotted specifier: `None` for an alias
+/// (`using F = A.B;`), a `static` using, which imports the members of a type, and a directive no
+/// namespace name can be read from.
+pub(crate) fn using_namespace(raw: &str) -> Option<String> {
+    let (parts, is_static) = using_parts(raw)?;
+    let code = raw.split("//").next().unwrap_or_default();
+    (!is_static && !code.contains('=')).then(|| parts.join("."))
 }
 
 /// The dotted parts of a `using` directive, and whether it is `static`.
@@ -334,8 +343,8 @@ pub struct ScalaNamespaces {
 
 impl ScalaNamespaces {
     /// Bind the names the `import`s of `importer` (`refs`) bring in to the top-level types of the
-    /// files `resolved` (what [`Self::resolve`] returned) maps them to. A wildcard or a selector
-    /// group binds no name, so it joins nothing.
+    /// files `resolved` (what [`Self::resolve`] returned) maps them to, and the uses of a wildcard
+    /// import that name one type of the package.
     pub(crate) fn join(
         &mut self,
         store: &Store,
@@ -344,7 +353,7 @@ impl ScalaNamespaces {
         resolved: &[ModuleImport],
         refs: &FileResolvedRefs,
     ) -> Join {
-        self.exports.join(store, probe, importer, resolved, refs)
+        self.exports.join_with_modules(store, probe, importer, resolved, refs)
     }
 
     pub(crate) fn resolve(
@@ -407,7 +416,7 @@ fn kotlin_specifiers(raw: &str) -> Vec<ParsedImport> {
 }
 
 /// The dotted parts of each Scala import, expanding a group (`import a.b.{C, D._}`).
-fn scala_specifiers(raw: &str) -> Vec<ParsedImport> {
+pub(crate) fn scala_specifiers(raw: &str) -> Vec<ParsedImport> {
     let Some(rest) = raw.trim().strip_prefix("import") else {
         return Vec::new();
     };
@@ -441,6 +450,9 @@ fn scala_specifiers(raw: &str) -> Vec<ParsedImport> {
 /// left; the flag says the path ended in a wildcard.
 fn dotted(path: &str) -> (Vec<String>, bool) {
     let path = path.split(" as ").next().unwrap_or(path).trim();
+    if matches!(path, "_" | "*") {
+        return (Vec::new(), true);
+    }
     let (path, wildcard) = match path.strip_suffix("._").or_else(|| path.strip_suffix(".*")) {
         Some(path) => (path, true),
         None => (path, false),
