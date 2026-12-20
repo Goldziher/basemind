@@ -61,6 +61,11 @@ pub const MAX_MESSAGES_PER_THREAD: u64 = 1_000;
 /// recently active.
 pub const MAX_ACTIVE_THREADS_PER_REPO: usize = 256;
 
+/// Archived threads one repository keeps. Archiving makes room for new threads, so without a
+/// bound the archived ones pile up for the whole message retention; a sweep removes the least
+/// recently active past this, whole. Active threads are never removed by it.
+pub const MAX_ARCHIVED_THREADS_PER_REPO: usize = 256;
+
 /// Most agents one `to` or one `invite` may name.
 pub const MAX_RECIPIENTS: usize = 32;
 

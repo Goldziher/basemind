@@ -1,6 +1,7 @@
 //! The sweep as only the store has it: bounded, run by changes, and past rows it cannot decode.
 
 use super::*;
+use crate::comms::v2::api::{MAX_ACTIVE_THREADS_PER_REPO, MAX_ARCHIVED_THREADS_PER_REPO};
 
 /// Rows of every keyspace when the store holds nothing but the seen records of `actors`
 /// callers: one `seen` row and one `expiry` entry each.
@@ -284,4 +285,91 @@ fn a_post_racing_the_sweep_of_its_idle_thread_lands_whole_or_not_at_all() {
         "{landed} of {} posts landed before their thread was swept",
         threads.len()
     );
+}
+
+/// Threads of one repository, each with one message, created until `archived` of them have been
+/// archived by the active-thread cap. Returns the ids in creation order.
+fn fill_repo(harness: &Harness, archived: usize) -> Vec<ThreadId> {
+    (0..MAX_ACTIVE_THREADS_PER_REPO + archived)
+        .map(|n| start(harness, "a", &format!("topic {n}"), &[]).thread)
+        .collect()
+}
+
+/// Archived threads a repository ends up with, and how many of them are past the cap.
+const ARCHIVED_CASES: [(usize, usize); 3] = [
+    (MAX_ARCHIVED_THREADS_PER_REPO, 0),
+    (MAX_ARCHIVED_THREADS_PER_REPO + 1, 1),
+    (MAX_ARCHIVED_THREADS_PER_REPO + 20, 20),
+];
+
+#[test]
+fn sweep_bounds_the_archived_threads_of_a_repository_dropping_the_least_recently_active() {
+    for (archived, removed) in ARCHIVED_CASES {
+        let harness = Harness::new();
+        let threads = fill_repo(&harness, archived);
+        let expiry_before = harness.store().stored_rows()[11];
+
+        let report = harness.store().sweep().expect("sweep");
+
+        assert_eq!(
+            (report.threads, report.messages, report.more),
+            (removed, removed, false),
+            "{archived} archived"
+        );
+        let reader = harness.store().reader();
+        let (gone, kept) = threads.split_at(removed);
+        assert!(gone.iter().all(|id| reader.thread(id).expect("read").is_none()));
+        assert!(kept.iter().all(|id| reader.thread(id).expect("read").is_some()));
+        let rows = harness.store().stored_rows();
+        let expected = threads.len() - removed;
+        assert_eq!(
+            (rows[0], rows[1], rows[2], rows[3], rows[8]),
+            (expected, expected, expected, expected, expected),
+            "{archived} archived: no row of a removed thread is left in an index"
+        );
+        assert_eq!(rows[11], expiry_before - removed, "{archived} archived: its expiry entry goes too");
+        assert_eq!(harness.store().sweep(), Ok(SweepReport::default()));
+    }
+}
+
+#[test]
+fn sweep_never_removes_an_active_thread_for_the_archived_cap() {
+    let harness = Harness::new();
+    let threads = fill_repo(&harness, MAX_ARCHIVED_THREADS_PER_REPO + 5);
+
+    harness.store().sweep().expect("sweep");
+
+    let reader = harness.store().reader();
+    let active = reader.repo_threads(&caller("a").repo, false).expect("active");
+    assert_eq!(active.len(), MAX_ACTIVE_THREADS_PER_REPO);
+    assert!(active.iter().all(|id| threads[MAX_ARCHIVED_THREADS_PER_REPO + 5..].contains(id)));
+    for id in &active {
+        say(&harness, "a", id, "still live");
+    }
+}
+
+#[test]
+fn archived_cap_is_counted_per_repository() {
+    let harness = Harness::new();
+    fill_repo(&harness, MAX_ARCHIVED_THREADS_PER_REPO);
+    let other = crate::comms::v2::conformance::default_caller("b", crate::comms::v2::conformance::Repo::Other);
+    for n in 0..5 {
+        harness
+            .post(
+                &other,
+                PostBody {
+                    target: PostTarget::NewThread {
+                        subject: format!("other {n}"),
+                        to: Vec::new(),
+                        paths: Vec::new(),
+                    },
+                    body: "first".into(),
+                },
+            )
+            .expect("post");
+    }
+    let before = harness.store().stored_rows();
+
+    assert_eq!(harness.store().sweep(), Ok(SweepReport::default()));
+    assert_eq!(harness.store().stored_rows(), before);
 }
