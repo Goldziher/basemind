@@ -201,17 +201,16 @@ mod tests {
         assert!(!gate.take(), "a request is consumed once");
     }
 
-    /// A pending request makes the sweep collect (counted); an idle sweep does not.
+    /// A pending request makes the sweep collect; an idle sweep does not. The global release counter
+    /// is shared with tests that release concurrently, so only the sweep's own answer is asserted.
     #[test]
     fn the_sweep_collects_only_after_a_request() {
         // Drain a request another test in this process may have left pending.
         release_if_requested();
-        let before = releases();
         assert!(!release_if_requested());
-        assert_eq!(releases(), before);
         request_release();
         assert!(release_if_requested());
-        assert!(releases() > before);
+        assert!(!release_if_requested(), "a request is consumed once");
     }
 
     /// Every release is counted, so a test can tell a path that hands pages back from one that does not.
