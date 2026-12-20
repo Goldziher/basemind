@@ -233,14 +233,14 @@ fn probe(path: &Path, mime: &str, format: &str, pages: &str) {
     let config = ExtractionConfig {
         use_cache: false,
         chunking: Some(ChunkingConfig {
-            max_characters: defaults.max_characters,
+            max_size: defaults.max_characters,
             overlap: defaults.overlap,
             embedding: None,
             preset: defaults.embedding_preset.clone(),
             chunker_type: ChunkerType::Markdown,
             ..Default::default()
         }),
-        disable_ocr: true,
+        ocr_mode: xberg::core::config::OcrMode::Disabled,
         output_format,
         pages: (pages == "pages").then(|| PageConfig {
             extract_pages: true,

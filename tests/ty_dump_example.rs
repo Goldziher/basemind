@@ -15,7 +15,8 @@ const RUN_HEADER: &str = "engine\twall_ms\tpeak_rss_kb\tfiles\tfailed_files\tedg
 const CLASSES: [&str; 5] = ["both", "only_a", "only_b", "same_use_different_def", "range_only"];
 
 const SHAPES: &str = "class Shape:\n    def area(self):\n        return 1\n\n    def double(self):\n        return self.area() * 2\n\nunit = Shape()\nprint(unit.double())\n";
-const HELPERS: &str = "def scale(value, factor):\n    result = value * factor\n    return result\n\ntotal = scale(2, 3)\nprint(total)\n";
+const HELPERS: &str =
+    "def scale(value, factor):\n    result = value * factor\n    return result\n\ntotal = scale(2, 3)\nprint(total)\n";
 
 fn example() -> PathBuf {
     let exe = std::env::current_exe().expect("this test binary");
@@ -63,15 +64,34 @@ fn the_dump_example_writes_run_lines_rows_and_a_summary_over_a_synthetic_tree() 
     let root = tree.path().to_str().unwrap();
     let (a, b) = (out.path().join("stackgraph.tsv"), out.path().join("hybrid.tsv"));
 
-    let run_a = dump(&["run", "--engine", "stackgraph", "--root", root, "--out", a.to_str().unwrap()]);
-    let run_b = dump(&["run", "--engine", "hybrid", "--root", root, "--out", b.to_str().unwrap()]);
+    let run_a = dump(&[
+        "run",
+        "--engine",
+        "stackgraph",
+        "--root",
+        root,
+        "--out",
+        a.to_str().unwrap(),
+    ]);
+    let run_b = dump(&[
+        "run",
+        "--engine",
+        "hybrid",
+        "--root",
+        root,
+        "--out",
+        b.to_str().unwrap(),
+    ]);
 
     let (line_a, line_b) = (columns(run_a.trim_end()), columns(run_b.trim_end()));
     assert_eq!((line_a.len(), line_b.len()), (6, 6), "a run line has six columns");
     assert_eq!((line_a[0], line_b[0]), ("stackgraph", "hybrid"));
     assert_eq!((line_a[3], line_b[3]), ("2", "2"), "both Python files were resolved");
     if line_a[4] != "0" {
-        basemind::testing::unavailable("BASEMIND_TEST_ALLOW_NO_GRAMMAR", "the python stack-graph rules are unavailable");
+        basemind::testing::unavailable(
+            "BASEMIND_TEST_ALLOW_NO_GRAMMAR",
+            "the python stack-graph rules are unavailable",
+        );
         return;
     }
     assert_eq!(line_b[4], "0", "no file degraded under hybrid");
@@ -118,13 +138,22 @@ fn the_dump_example_writes_run_lines_rows_and_a_summary_over_a_synthetic_tree() 
         ["only_a_attribute", "only_a_name", "only_b_attribute", "only_b_name"],
         "the single-engine classes are split into attribute and name uses"
     );
-    let (both, only_a, only_b) = (count(&summary, "both"), count(&summary, "only_a"), count(&summary, "only_b"));
-    let (differ, range) = (
-        count(&summary, "same_use_different_def"),
-        count(&summary, "range_only"),
+    let (both, only_a, only_b) = (
+        count(&summary, "both"),
+        count(&summary, "only_a"),
+        count(&summary, "only_b"),
     );
-    assert_eq!(both + only_a + differ + range, rows_a.lines().count(), "every edge of A is graded once");
-    assert_eq!(both + only_b + differ + range, rows_b.lines().count(), "every edge of B is graded once");
+    let (differ, range) = (count(&summary, "same_use_different_def"), count(&summary, "range_only"));
+    assert_eq!(
+        both + only_a + differ + range,
+        rows_a.lines().count(),
+        "every edge of A is graded once"
+    );
+    assert_eq!(
+        both + only_b + differ + range,
+        rows_b.lines().count(),
+        "every edge of B is graded once"
+    );
     assert_eq!(
         count(&summary, "only_a_attribute") + count(&summary, "only_a_name"),
         only_a,

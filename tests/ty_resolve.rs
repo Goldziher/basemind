@@ -92,7 +92,10 @@ fn facts_of(store: &Store, rel: &str) -> FileResolvedRefs {
 /// The bytes and modification time of a file's resolution blob.
 fn blob_of(store: &Store, rel: &str) -> (Vec<u8>, SystemTime) {
     let path = store.blob_path_rref_hex(&hash_of(store, rel));
-    (fs::read(&path).unwrap(), fs::metadata(&path).unwrap().modified().unwrap())
+    (
+        fs::read(&path).unwrap(),
+        fs::metadata(&path).unwrap().modified().unwrap(),
+    )
 }
 
 fn grammars_missing(store: &Store, probes: &[&str]) -> bool {
@@ -110,7 +113,12 @@ fn switching_the_python_resolver_rewrites_python_rows_and_leaves_typescript_rows
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
     let case = "switch";
-    for (rel, body) in [("lib.py", LIB), ("app.py", APP), ("util.ts", UTIL_TS), ("main.ts", MAIN_TS)] {
+    for (rel, body) in [
+        ("lib.py", LIB),
+        ("app.py", APP),
+        ("util.ts", UTIL_TS),
+        ("main.ts", MAIN_TS),
+    ] {
         write(&root, case, rel, body);
     }
     let mut store = Store::open(&root, VIEW_WORKING).unwrap();
@@ -137,7 +145,11 @@ fn switching_the_python_resolver_rewrites_python_rows_and_leaves_typescript_rows
     let python_after = facts_of(&store, "app.py");
     assert_eq!(python_after.python_resolver, PythonResolver::Hybrid);
     assert_eq!(python_after.engine, Some(ResolveEngine::TyStackgraph));
-    assert_ne!(blob_of(&store, "app.py").0, python_blob_before.0, "the Python blob was rewritten");
+    assert_ne!(
+        blob_of(&store, "app.py").0,
+        python_blob_before.0,
+        "the Python blob was rewritten"
+    );
     assert_eq!(
         blob_of(&store, "main.ts"),
         typescript_blob_before,
@@ -160,7 +172,10 @@ fn a_hybrid_python_rescan_with_nothing_changed_runs_no_resolve_pass() {
     if grammars_missing(&store, &["lib.py", "app.py"]) {
         return;
     }
-    assert_eq!(first.resolve_mode, Some(ResolveMode::Wholesale(WholesaleReason::FirstScan)));
+    assert_eq!(
+        first.resolve_mode,
+        Some(ResolveMode::Wholesale(WholesaleReason::FirstScan))
+    );
     let before = rows(&store);
 
     let second = scan_with(&root, &mut store, PythonResolver::Hybrid);
