@@ -24,6 +24,9 @@ pub mod hcl_spike;
 /// Imports, exports and name-based import uses of the languages whose `locals` query binds no import (Swift, Scala).
 #[cfg(feature = "code-intel-stack")]
 pub(crate) mod import_use_facts;
+/// The wildcard imports of Kotlin (`import a.b.*`) and Rust (`use a::b::*;`) as module-only imports with the uses no definition binds.
+#[cfg(feature = "code-intel-stack")]
+pub(crate) mod import_use_wildcards;
 #[cfg(feature = "code-intel-js")]
 pub mod js;
 pub mod model;

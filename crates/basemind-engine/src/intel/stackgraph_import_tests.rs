@@ -117,7 +117,7 @@ fn c_quoted_includes_are_module_only_imports_and_system_includes_are_not_imports
 }
 
 #[test]
-fn kotlin_imports_bind_the_last_segment_or_the_alias_and_a_wildcard_binds_nothing() {
+fn kotlin_imports_bind_the_last_segment_or_the_alias_and_a_wildcard_records_a_module_only_edge() {
     let src = "import a.b.Foo\nimport a.b.c.Bar as Baz\nimport a.b.*\nclass C\n";
     let Some(imports) = imports_of("kotlin", src) else {
         return;
@@ -126,7 +126,11 @@ fn kotlin_imports_bind_the_last_segment_or_the_alias_and_a_wildcard_binds_nothin
         imports,
         vec![
             edge("Foo", "a.b.Foo", Some("Foo"), 11),
-            edge("Baz", "a.b.c.Bar", Some("Bar"), 35)
+            edge("Baz", "a.b.c.Bar", Some("Bar"), 35),
+            ImportEdge {
+                module_only: true,
+                ..edge("", "a.b", None, 39)
+            }
         ]
     );
 }

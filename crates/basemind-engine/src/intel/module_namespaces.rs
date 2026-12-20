@@ -311,7 +311,8 @@ pub struct KotlinNamespaces {
 
 impl KotlinNamespaces {
     /// Bind the names the `import`s of `importer` (`refs`) bring in, and the uses of them, to the
-    /// top-level declarations of the files `resolved` (what [`Self::resolve`] returned) maps them to.
+    /// top-level declarations of the files `resolved` (what [`Self::resolve`] returned) maps them to,
+    /// and the uses of a wildcard import (`import a.b.*`) that name one declaration of the package.
     pub(crate) fn join(
         &mut self,
         store: &Store,
@@ -320,7 +321,7 @@ impl KotlinNamespaces {
         resolved: &[ModuleImport],
         refs: &FileResolvedRefs,
     ) -> Join {
-        self.exports.join(store, probe, importer, resolved, refs)
+        self.exports.join_with_modules(store, probe, importer, resolved, refs)
     }
 
     pub(crate) fn resolve(
@@ -397,7 +398,7 @@ fn specifier_imports(
 
 /// The dotted parts of a Kotlin import and whether its last segment names a declaration: a `.*`
 /// import names the package itself.
-fn kotlin_specifiers(raw: &str) -> Vec<ParsedImport> {
+pub(crate) fn kotlin_specifiers(raw: &str) -> Vec<ParsedImport> {
     let Some(rest) = raw.trim().strip_prefix("import") else {
         return Vec::new();
     };

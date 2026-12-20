@@ -40,7 +40,11 @@ pub(super) fn populate(lang: LangId, source: &[u8], root: tree_sitter::Node<'_>,
             record_unbound(candidates.into_iter(), out);
         }
         "csharp" => crate::intel::import_use_facts::populate_csharp(source, root, out),
-        "rust" => super::rust::facts(source, root, out),
+        "rust" => {
+            super::rust::facts(source, root, out);
+            crate::intel::import_use_facts::record_unbound_uses("rust", source, root, out);
+        }
+        "kotlin" => crate::intel::import_use_wildcards::populate_kotlin(source, root, out),
         "starlark" => super::starlark::populate(source, root, out),
         "bash" => super::bash::populate(source, root, out),
         _ => {}
