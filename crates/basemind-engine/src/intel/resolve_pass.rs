@@ -413,9 +413,10 @@ fn snapshot_of<'a>(store: &Store, rels: impl Iterator<Item = &'a String>) -> Vec
 ///
 /// This is the pass's whole memory story: [`drive_chunks_staged`] owns each chunk's `FileResolvedRefs`,
 /// hands them to the serial staging step, offers them to `harvest` for projection, and drops them
-/// before the chunk after next is computed. Staging runs on its own thread while the next chunk
-/// computes, so the worker pool does not idle through Fjall commits; `harvest` stays on the
-/// calling thread because it is not `Send`. `harvest` receives the results by value precisely so
+/// as soon as that is done, so the next chunk computes beside at most one staged chunk, never
+/// beside one that is only waiting to be dropped. Staging and `harvest` run on one thread while
+/// the next chunk computes, so the worker pool does not idle through Fjall commits. `harvest`
+/// receives the results by value precisely so
 /// it cannot keep them — anything it wants to retain has to be copied into a structure of its own choosing, and
 /// the one caller that retains anything chooses a type with no `intra` field.
 #[allow(clippy::too_many_arguments)]

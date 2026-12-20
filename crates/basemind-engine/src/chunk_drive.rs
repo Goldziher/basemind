@@ -33,7 +33,8 @@
 //! `process` closure (rayon), which satisfies the scanner pipeline's rayon-only rule — see
 //! `.ai-rulez/context/scanner-pipeline.md`. `drive_chunks_pipelined` adds exactly one scoped
 //! thread and a rendezvous channel to overlap the serial `absorb` with the next chunk's `process`;
-//! `drive_chunks_staged` does the same for a caller whose final step on the results is not `Send`.
+//! `drive_chunks_staged` does the same and also reduces each chunk's results on that thread as soon
+//! as they are staged.
 //! `drive_epoch`, which the primary scan uses, also starts the next chunk before the
 //! previous one has finished, so the tail of a chunk does not leave workers idle.
 
@@ -206,23 +207,22 @@ where
     })
 }
 
-/// `drive_chunks_pipelined` for a caller whose last step on a chunk's results is not `Send`.
+/// `drive_chunks_pipelined` for a caller that reduces each chunk's results after staging them.
 ///
 /// The results of chunk N are staged on one dedicated scoped thread (`stage` borrows them, state
-/// `S` is built by `open` on that thread) while chunk N+1 is processed on the calling thread. The
-/// staged results then travel back to the calling thread, which hands them by value to `harvest`
-/// in chunk order and drops what `harvest` leaves; `harvest` therefore may be a non-`Send`
-/// `FnMut`, and a chunk's results are still consumed by it exactly once.
+/// `S` is built by `open` on that thread) while chunk N+1 is processed on the calling thread. As
+/// soon as a chunk is staged the same thread hands it by value to `harvest`, in chunk order, and
+/// drops whatever `harvest` leaves, so a chunk's results are freed right after they are staged
+/// instead of waiting for the next chunk to finish processing.
 ///
 /// - `next_cut` stays on the calling thread, as in the other drivers; on `None` the chunks
 ///   already processed are staged and harvested and the drive returns.
-/// - Memory: the hand-off to the stager is a rendezvous and the stager returns a chunk before it
-///   accepts the next, so the calling thread harvests chunk N as soon as chunk N+1 is handed
-///   over. At most two chunks' results are live: the one being staged and the one finished (or being processed)
-///   behind it.
-/// - A panic in `stage`, `open` or `close` is re-raised on the calling thread once the drive
-///   stops; a panic in `process` or `harvest` unwinds the calling thread after the stager has
-///   drained.
+/// - Memory: the hand-off to the stager is a rendezvous, so at most two chunks' results are live:
+///   the one being staged and harvested and the one being processed (or finished and waiting for
+///   the stager). A chunk is dropped before the stager accepts the next.
+/// - `harvest` runs on the stager thread, so it is `Send`; it still sees each chunk exactly once.
+/// - A panic in `stage`, `harvest`, `open` or `close` is re-raised on the calling thread once the
+///   drive stops; a panic in `process` unwinds the calling thread after the stager has drained.
 #[expect(
     clippy::too_many_arguments,
     reason = "the drive is parameterised by its seven closures and the items; a struct would only rename them"
@@ -234,7 +234,7 @@ pub(crate) fn drive_chunks_staged<T, R, S, O>(
     mut process: impl FnMut(&[T]) -> Vec<R>,
     open: impl FnOnce() -> S + Send,
     mut stage: impl FnMut(&mut S, &[R]) + Send,
-    mut harvest: impl FnMut(Vec<R>),
+    mut harvest: impl FnMut(Vec<R>) + Send,
     close: impl FnOnce(S) -> O + Send,
 ) -> O
 where
@@ -243,16 +243,13 @@ where
 {
     std::thread::scope(|scope| {
         let (sender, receiver) = std::sync::mpsc::sync_channel::<Vec<R>>(0);
-        let (returned_sender, returned) = std::sync::mpsc::channel::<Vec<R>>();
         let span = tracing::Span::current();
         let stager = scope.spawn(move || {
             let _entered = span.enter();
             let mut state = open();
             for produced in receiver {
                 stage(&mut state, &produced);
-                if returned_sender.send(produced).is_err() {
-                    break;
-                }
+                harvest(produced);
             }
             close(state)
         });
@@ -266,15 +263,9 @@ where
             if sender.send(produced).is_err() {
                 break;
             }
-            // The stager takes a chunk only after it has returned the previous one, so everything
-            // before the chunk just sent is waiting here.
-            returned.try_iter().for_each(&mut harvest);
             start = end;
         }
         drop(sender);
-        // The stager returns every chunk it staged and then drops its end, so this drains them all
-        // (in order) and ends once it has finished.
-        returned.iter().for_each(&mut harvest);
         stager.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
     })
 }

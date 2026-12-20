@@ -1,6 +1,6 @@
-//! [`drive_chunks_staged`]: every chunk is staged on its own thread in chunk order, harvested on
-//! the calling thread in chunk order, staging overlaps the next chunk's processing, panics
-//! propagate and at most two chunks' results are live.
+//! [`drive_chunks_staged`]: every chunk is staged and then harvested on its own thread in chunk
+//! order, staging overlaps the next chunk's processing, a chunk is dropped once harvested before the
+//! next chunk finishes processing, panics propagate and at most two chunks' results are live.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex};
@@ -122,10 +122,10 @@ fn a_cut_withdrawn_midway_stages_and_harvests_the_chunks_already_processed() {
 }
 
 #[test]
-fn the_calling_thread_harvests_and_another_thread_stages() {
+fn the_stager_thread_stages_then_harvests_off_the_calling_thread() {
     let caller = std::thread::current().id();
     let items: Vec<u32> = (0..20).collect();
-    let mut harvested_on_caller = true;
+    let mut harvested_on_caller = false;
     let staged_on_caller = drive_chunks_staged(
         &items,
         || Some(ChunkCut::new(4, u64::MAX)),
@@ -133,11 +133,11 @@ fn the_calling_thread_harvests_and_another_thread_stages() {
         |chunk| chunk.to_vec(),
         || false,
         |on_caller: &mut bool, _: &[u32]| *on_caller |= std::thread::current().id() == caller,
-        |_| harvested_on_caller &= std::thread::current().id() == caller,
+        |_| harvested_on_caller |= std::thread::current().id() == caller,
         |on_caller| on_caller,
     );
     assert!(!staged_on_caller, "staging must run off the calling thread");
-    assert!(harvested_on_caller, "harvest must run on the calling thread");
+    assert!(!harvested_on_caller, "harvest must run beside staging, not on the calling thread");
 }
 
 #[test]
@@ -241,4 +241,67 @@ fn at_most_two_chunks_of_results_are_live() {
     assert_eq!(LIVE.load(Ordering::SeqCst), 0, "every chunk's results must be dropped");
     let peak = PEAK.load(Ordering::SeqCst);
     assert!(peak <= 32, "peak live results {peak} exceeds two chunks of 16");
+}
+
+/// Counts the instances of itself live in one drive, so tests do not share a counter.
+struct CountedResult(std::sync::Arc<AtomicUsize>);
+
+impl CountedResult {
+    fn new(live: &std::sync::Arc<AtomicUsize>) -> Self {
+        live.fetch_add(1, Ordering::SeqCst);
+        Self(std::sync::Arc::clone(live))
+    }
+}
+
+impl Drop for CountedResult {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+#[test]
+fn a_chunk_is_dropped_once_harvested_before_the_next_chunk_finishes_processing() {
+    let live = std::sync::Arc::new(AtomicUsize::new(0));
+    let items: Vec<u32> = (0..6).collect();
+    let harvested: Vec<Latch> = (0..items.len()).map(|_| Latch::default()).collect();
+    let mut chunk_index = 0usize;
+    let mut live_before_producing = Vec::new();
+
+    drive_chunks_staged(
+        &items,
+        || Some(ChunkCut::new(1, u64::MAX)),
+        |_| 0,
+        |_| {
+            if let Some(previous) = chunk_index.checked_sub(1) {
+                assert!(
+                    harvested[previous].wait(),
+                    "chunk {previous} was not harvested while chunk {chunk_index} was processed"
+                );
+            }
+            live_before_producing.push(live.load(Ordering::SeqCst));
+            chunk_index += 1;
+            vec![CountedResult::new(&live)]
+        },
+        || (),
+        |(), _: &[CountedResult]| {},
+        {
+            let live = std::sync::Arc::clone(&live);
+            let mut harvested_chunks = 0usize;
+            let harvested = &harvested;
+            move |produced: Vec<CountedResult>| {
+                drop(produced);
+                assert_eq!(live.load(Ordering::SeqCst), 0, "a harvested chunk must be dropped");
+                harvested[harvested_chunks].open();
+                harvested_chunks += 1;
+            }
+        },
+        |()| (),
+    );
+
+    assert_eq!(
+        live_before_producing,
+        vec![0; items.len()],
+        "no earlier chunk may still be live when a chunk is produced"
+    );
+    assert_eq!(live.load(Ordering::SeqCst), 0);
 }
