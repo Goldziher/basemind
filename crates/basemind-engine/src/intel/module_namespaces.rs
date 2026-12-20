@@ -61,7 +61,8 @@ impl NamespaceIndex {
     }
 
     fn add_file(&mut self, rel: &str, l1: &FileMapL1) {
-        let declared = self.declared.entry(rel.to_string()).or_default();
+        let mut declared: AHashSet<String> = AHashSet::new();
+        let mut in_a_namespace = false;
         for symbol in &l1.symbols {
             // Only a file-scope declaration answers an import: a method or field sharing the
             // imported name would otherwise link a file that declares no such name.
@@ -72,12 +73,26 @@ impl NamespaceIndex {
                 continue;
             }
             for namespace in namespace_names(symbol) {
+                in_a_namespace = true;
                 self.files_by_namespace
                     .entry(namespace)
                     .or_default()
                     .push(rel.to_string());
             }
         }
+        // `declares` is only asked of a file `files_in` returned, so the names of a file that
+        // declares no namespace can never be read: keeping them would hold every symbol name of
+        // such a file for as long as the index lives.
+        if in_a_namespace && !declared.is_empty() {
+            declared.shrink_to_fit();
+            self.declared.insert(rel.to_string(), declared);
+        }
+    }
+
+    /// Files whose declared names the index keeps, for the tests that pin what it retains.
+    #[cfg(test)]
+    pub(crate) fn declared_file_count(&self) -> usize {
+        self.declared.len()
     }
 
     fn finish(mut self) -> Self {
@@ -757,6 +772,35 @@ mod tests {
         assert!(Arc::ptr_eq(&first, &again));
         let _ = cache.get_or_build(8, build);
         assert_eq!(builds.get(), 2, "a new generation rebuilds it");
+    }
+
+    #[test]
+    fn the_names_of_a_file_that_declares_no_namespace_are_not_kept() {
+        let mut index = NamespaceIndex::default();
+        index.add_file(
+            "src/Shape.cs",
+            &outline(
+                "csharp",
+                vec![
+                    symbol("Acme.Shapes", SymbolKind::Module),
+                    symbol("Shape", SymbolKind::Class),
+                ],
+            ),
+        );
+        index.add_file(
+            "src/Loose.cs",
+            &outline("csharp", vec![symbol("Loose", SymbolKind::Class)]),
+        );
+        index.add_file(
+            "src/Empty.cs",
+            &outline("csharp", vec![symbol("Acme.Empty", SymbolKind::Module)]),
+        );
+        let index = index.finish();
+        assert_eq!(index.declared_file_count(), 1, "only a file a namespace names keeps its names");
+        assert!(index.declares("src/Shape.cs", "Shape"));
+        assert!(!index.declares("src/Loose.cs", "Loose"));
+        assert_eq!(index.files_in("Acme.Empty"), ["src/Empty.cs".to_string()]);
+        assert!(!index.declares("src/Empty.cs", "Shape"));
     }
 
     #[test]
