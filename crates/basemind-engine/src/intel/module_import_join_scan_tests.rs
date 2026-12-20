@@ -204,6 +204,87 @@ fn a_csharp_use_binds_through_a_namespace_using_only_when_one_file_declares_the_
     );
 }
 
+const KOTLIN_SHAPES: &str = "package com.acme\n\nclass Circle\n";
+const KOTLIN_SHAPES_DUPLICATE: &str = "package com.acme\n\nclass Circle\n";
+const KOTLIN_WHOLE: &str = "package com.app\n\nimport com.acme.*\nimport com.other.Thing as Alias\n\nfun run() {\n    val c = Circle()\n    val m = Missing()\n    val q = com.acme.Circle()\n}\n";
+
+#[test]
+fn a_kotlin_use_binds_through_a_wildcard_import_only_when_one_file_declares_the_name() {
+    let (dir, mut store) = scanned(&[
+        ("src/acme/Shapes.kt", KOTLIN_SHAPES),
+        ("src/app/Whole.kt", KOTLIN_WHOLE),
+    ]);
+    let used = offset(KOTLIN_WHOLE, "val c", "Circle");
+    assert_eq!(
+        definition(&store, "src/app/Whole.kt", used),
+        Some((
+            "src/acme/Shapes.kt".to_string(),
+            offset(KOTLIN_SHAPES, "class Circle", "Circle")
+        ))
+    );
+    assert_eq!(
+        definition(&store, "src/app/Whole.kt", offset(KOTLIN_WHOLE, "Missing()", "Missing")),
+        None,
+        "a name no file of the package declares"
+    );
+    assert_eq!(
+        definition(&store, "src/app/Whole.kt", offset(KOTLIN_WHOLE, "com.acme.Circle()", "Circle")),
+        None,
+        "a qualified name binds nothing"
+    );
+
+    write(dir.path(), "src/acme/Copy.kt", KOTLIN_SHAPES_DUPLICATE);
+    scan_repo(dir.path(), &mut store);
+    assert_eq!(
+        definition(&store, "src/app/Whole.kt", used),
+        None,
+        "a second declaration of the name in the package leaves the use unbound"
+    );
+}
+
+const RUST_WHOLE_LIB: &str = "mod shapes;\nmod more;\nmod user;\n";
+const RUST_SHAPES: &str = "pub struct Circle;\n";
+const RUST_MORE: &str = "pub struct Square;\n";
+const RUST_MORE_DUPLICATE: &str = "pub struct Square;\npub struct Circle;\n";
+const RUST_USER: &str = "use crate::shapes::*;\nuse crate::more::*;\n\npub fn run() {\n    let _a = Circle;\n    let _b = Missing;\n    let _c = crate::shapes::Circle;\n}\n";
+
+#[test]
+fn a_rust_use_binds_through_a_glob_only_when_one_module_declares_the_name() {
+    let (dir, mut store) = scanned(&[
+        ("Cargo.toml", CARGO),
+        ("src/lib.rs", RUST_WHOLE_LIB),
+        ("src/shapes.rs", RUST_SHAPES),
+        ("src/more.rs", RUST_MORE),
+        ("src/user.rs", RUST_USER),
+    ]);
+    let used = offset(RUST_USER, "let _a", "Circle");
+    assert_eq!(
+        definition(&store, "src/user.rs", used),
+        Some((
+            "src/shapes.rs".to_string(),
+            offset(RUST_SHAPES, "struct Circle", "Circle")
+        ))
+    );
+    assert_eq!(
+        definition(&store, "src/user.rs", offset(RUST_USER, "let _b", "Missing")),
+        None,
+        "a name no module of a glob declares"
+    );
+    assert_eq!(
+        definition(&store, "src/user.rs", offset(RUST_USER, "crate::shapes::Circle", "Circle")),
+        None,
+        "a qualified path binds nothing here"
+    );
+
+    write(dir.path(), "src/more.rs", RUST_MORE_DUPLICATE);
+    scan_repo(dir.path(), &mut store);
+    assert_eq!(
+        definition(&store, "src/user.rs", used),
+        None,
+        "a second declaration of the name behind another glob leaves the use unbound"
+    );
+}
+
 const GO_MOD: &str = "module example.com/m\n\ngo 1.22\n";
 const RUN: &str = "package svc\n\nfunc Run() {\n\thelper()\n}\n";
 const HELPER: &str = "package svc\n\nfunc helper() {}\n";

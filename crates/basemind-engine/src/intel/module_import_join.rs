@@ -74,8 +74,8 @@ impl ExportCache {
 
     /// [`Self::join`] plus the module-wide join: the uses of `importer` no definition binds
     /// (`refs.unbound`) bind to the declaration of that name in the files of the modules `importer`
-    /// imports whole (a Swift `import Foo`, a C# `using Ns;`, a Scala `import a.b._`), see
-    /// [`bind_module_wide`].
+    /// imports whole (a Swift `import Foo`, a C# `using Ns;`, a Scala `import a.b._`, a Kotlin
+    /// `import a.b.*`), see [`bind_module_wide`].
     pub(crate) fn join_with_modules(
         &mut self,
         store: &Store,
@@ -85,26 +85,40 @@ impl ExportCache {
         refs: &FileResolvedRefs,
     ) -> Join {
         let mut join = self.join(store, probe, importer, resolved, refs);
+        join.edges.extend(self.module_wide(store, probe, importer, resolved, refs));
+        join.edges.sort_unstable();
+        join.edges.dedup();
+        join
+    }
+
+    /// The edges of the module-wide join alone: the unbound uses of `importer` bound to the one
+    /// top-level declaration of their name in the files of the modules it imports whole (a glob
+    /// `use a::b::*;` of Rust included). Every file read is a probe of the importer.
+    pub(crate) fn module_wide(
+        &mut self,
+        store: &Store,
+        probe: &mut Probe<'_>,
+        importer: &str,
+        resolved: &[ModuleImport],
+        refs: &FileResolvedRefs,
+    ) -> Vec<JoinedEdge> {
         let mut module_files: Vec<&String> = refs
             .imports
             .iter()
-            .filter(|import| import.module_only)
+            .filter(|import| import.module_only && import.imported.is_none())
             .flat_map(|import| files_of_import(resolved, &import.specifier))
             .filter(|file| file.as_str() != importer)
             .collect();
         module_files.sort_unstable();
         module_files.dedup();
         if refs.unbound.is_empty() || module_files.is_empty() {
-            return join;
+            return Vec::new();
         }
         let declaring: Vec<_> = module_files
             .into_iter()
             .map(|file| self.declaring(store, probe, file))
             .collect();
-        join.edges.extend(bind_module_wide(&refs.unbound, &declaring));
-        join.edges.sort_unstable();
-        join.edges.dedup();
-        join
+        bind_module_wide(&refs.unbound, &declaring)
     }
 }
 

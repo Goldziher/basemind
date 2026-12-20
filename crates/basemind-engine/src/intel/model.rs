@@ -166,7 +166,10 @@ pub use crate::extract::SCHEMA_VER;
 ///   module's files; a Scala selector group's `_` is a wildcard of its package.
 /// - 65: Python files get 2.5 times the default stack-graph step and stitch-phase caps, so a 50 KB test module no
 ///   longer degrades on the step cap.
-pub const RESOLVE_EPOCH: u16 = 65;
+/// - 66: Kotlin files with a wildcard import (`import a.b.*`) and Rust files with a glob `use` (`use a::b::*;`)
+///   record the module and the uses no definition binds, so a use binds to the one top-level declaration of that
+///   name in the module's files.
+pub const RESOLVE_EPOCH: u16 = 66;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

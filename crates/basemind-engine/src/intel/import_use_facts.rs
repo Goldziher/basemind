@@ -1,5 +1,6 @@
 //! The import, export and use facts of the languages whose `locals` query defines no import
-//! binding: Swift and Scala, and the module-wide imports of C#.
+//! binding: Swift and Scala, and the module-wide imports of C#, Kotlin and Rust (see
+//! [`crate::intel::import_use_wildcards`]).
 //!
 //! The import join ([`crate::intel::module_import_join`]) redirects each edge from a use to an import
 //! binding to the imported definition. A language whose `locals` query binds no import has no such
@@ -8,7 +9,8 @@
 //! by name: an identifier spelled like the imported name that no in-file definition already binds, and
 //! that is no member access, no declaration name and no part of an import.
 //!
-//! An import of a whole module (a Swift `import Foo`, a C# `using Ns;`, a Scala `import a.b._`) binds
+//! An import of a whole module (a Swift `import Foo`, a C# `using Ns;`, a Scala `import a.b._`, a Kotlin
+//! `import a.b.*`, a Rust `use a::b::*;`) binds
 //! no name. It is recorded as a [`ImportEdge::module_only`] import, and the file's uses no definition
 //! binds are recorded as [`UnboundRef`]s, so the module-wide join
 //! ([`crate::intel::module_import_join::bind_module_wide`]) can bind a name to its one declaration in
@@ -17,6 +19,7 @@
 use ahash::{AHashMap, AHashSet};
 
 use crate::intel::model::{DegradedReason, ExportEdge, FileResolvedRefs, ImportEdge, ResolvedEdge, UnboundRef};
+use crate::intel::import_use_wildcards::{kotlin_member_or_declaration, rust_member_or_declaration};
 use crate::intel::module_namespaces::{scala_specifiers, using_namespace};
 use crate::intel::module_swift::item_import;
 use crate::lang::{LangId, ParseOutcome, parse_with_default_timeout, with_parser};
@@ -35,6 +38,7 @@ fn use_kinds(lang: LangId) -> &'static [&'static str] {
     match lang {
         "swift" => &["simple_identifier", "type_identifier"],
         "csharp" => &["identifier"],
+        "kotlin" => &["simple_identifier", "type_identifier"],
         _ => &["identifier", "type_identifier"],
     }
 }
@@ -90,7 +94,7 @@ fn populate_scala_modules(source: &[u8], root: tree_sitter::Node<'_>, out: &mut 
 }
 
 /// Record `specifier` as an import of a whole module, anchored at `node`.
-fn push_module_only(specifier: Option<String>, node: tree_sitter::Node<'_>, out: &mut FileResolvedRefs) {
+pub(crate) fn push_module_only(specifier: Option<String>, node: tree_sitter::Node<'_>, out: &mut FileResolvedRefs) {
     let Some(specifier) = specifier else { return };
     out.imports.push(ImportEdge {
         local: String::new(),
@@ -109,8 +113,8 @@ const MAX_UNBOUND_PER_FILE: usize = 16_384;
 /// Record the identifiers no definition of the file and no item import binds, for the join of a
 /// module-wide import (which binds no name of its own) to bind to a declaration of the module.
 /// Nothing is recorded for a file without such an import.
-fn record_unbound_uses(lang: LangId, source: &[u8], root: tree_sitter::Node<'_>, out: &mut FileResolvedRefs) {
-    if !out.imports.iter().any(|import| import.module_only) {
+pub(crate) fn record_unbound_uses(lang: LangId, source: &[u8], root: tree_sitter::Node<'_>, out: &mut FileResolvedRefs) {
+    if !out.imports.iter().any(|import| import.module_only && import.imported.is_none()) {
         return;
     }
     let bound: AHashSet<u32> = out.intra.iter().map(|edge| edge.use_start).collect();
@@ -123,7 +127,7 @@ fn record_unbound_uses(lang: LangId, source: &[u8], root: tree_sitter::Node<'_>,
         let mut cursor = node.walk();
         stack.extend(node.children(&mut cursor));
         if !kinds.contains(&node.kind())
-            || is_member_or_declaration(node)
+            || is_member_or_declaration(lang, node)
             || bound.contains(&(node.start_byte() as u32))
         {
             continue;
@@ -158,7 +162,15 @@ pub(crate) fn populate_uses(lang: LangId, source: &[u8], out: &mut FileResolvedR
 fn is_outside_uses(node: tree_sitter::Node<'_>) -> bool {
     if matches!(
         node.kind(),
-        "import_declaration" | "using_directive" | "package_identifier"
+        "import_declaration"
+            | "using_directive"
+            | "package_identifier"
+            | "use_declaration"
+            | "extern_crate_declaration"
+            | "attribute_item"
+            | "inner_attribute_item"
+            | "package_header"
+            | "import_header"
     ) {
         return true;
     }
@@ -292,7 +304,7 @@ fn bind_uses(lang: LangId, source: &[u8], root: tree_sitter::Node<'_>, out: &mut
         }
         let mut cursor = node.walk();
         stack.extend(node.children(&mut cursor));
-        if !kinds.contains(&node.kind()) || is_member_or_declaration(node) {
+        if !kinds.contains(&node.kind()) || is_member_or_declaration(lang, node) {
             continue;
         }
         let Ok(text) = node.utf8_text(source) else { continue };
@@ -317,7 +329,15 @@ fn bind_uses(lang: LangId, source: &[u8], root: tree_sitter::Node<'_>, out: &mut
 
 /// Whether `node` is the member of an access (`a.Name`) or the name a declaration introduces, neither
 /// of which uses the imported name.
-fn is_member_or_declaration(node: tree_sitter::Node<'_>) -> bool {
+fn is_member_or_declaration(lang: LangId, node: tree_sitter::Node<'_>) -> bool {
+    match lang {
+        "rust" => rust_member_or_declaration(node),
+        "kotlin" => kotlin_member_or_declaration(node),
+        _ => generic_member_or_declaration(node),
+    }
+}
+
+fn generic_member_or_declaration(node: tree_sitter::Node<'_>) -> bool {
     let Some(parent) = node.parent() else {
         return false;
     };

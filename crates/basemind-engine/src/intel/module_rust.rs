@@ -285,12 +285,17 @@ impl RustModules {
         resolved: &[ModuleImport],
         refs: &FileResolvedRefs,
     ) -> Join {
-        let mut chain = Chain {
-            modules: self,
-            store,
-            probe,
+        let mut edges = {
+            let mut chain = Chain {
+                modules: self,
+                store,
+                probe: &mut *probe,
+            };
+            bind_following(importer, &refs.imports, &refs.import_bound, resolved, &mut chain)
         };
-        let edges = bind_following(importer, &refs.imports, &refs.import_bound, resolved, &mut chain);
+        edges.extend(self.exports.module_wide(store, probe, importer, resolved, refs));
+        edges.sort_unstable();
+        edges.dedup();
         Join { edges, probed: false }
     }
 
