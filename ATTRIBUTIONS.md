@@ -38,7 +38,7 @@ Terraform, Go, Rust, Starlark and Protocol Buffers.
   basemind. A `;;`-comment attribution header (source, commit, license, target grammar version) is
   prepended to each file.
 - The rules were written against `tree-sitter-python =0.23.5` / `tree-sitter-java =0.23.4`; basemind
-  parses via `tree-sitter-language-pack` 1.29.0. Grammar-drift adaptations for node types that do not
+  parses via `tree-sitter-language-pack` 2.2.0. Grammar-drift adaptations for node types that do not
   exist in the current grammar (e.g. Python's `except_group_clause`) are stripped at engine-build
   time in `src/intel/stackgraph.rs`.
 - Rule bug fixes for valid modern constructs are applied **directly to the rule files**. Each of the
@@ -401,13 +401,13 @@ licences. The line numbers below are in the crates.io sources of the versions na
 ### Tree-sitter grammars
 
 - **Source**: <https://github.com/xberg-io/tree-sitter-language-pack> (crates.io
-  `tree-sitter-language-pack` 1.29.0, MIT). It downloads prebuilt grammar shared libraries and loads
+  `tree-sitter-language-pack` 2.2.0, MIT). It downloads prebuilt grammar shared libraries and loads
   them into the basemind process with `dlopen`.
 - **When**: `ensure_grammars` (`crates/basemind-engine/src/lang_grammars.rs`) fetches the grammars basemind ships queries
   for (`OVERRIDE_LANGUAGES` in `crates/basemind-engine/src/lang.rs`) the first time a process needs them; any other grammar
   is fetched the first time a file of its language is parsed. `basemind lang install` fetches them
   ahead of time.
-- **Cache**: `<data home>/grammars/tree-sitter-language-pack/v1.29.0/libs`, or the same suffix under
+- **Cache**: `<data home>/grammars/tree-sitter-language-pack/v2.2.0/libs`, or the same suffix under
   `TREE_SITTER_LANGUAGE_PACK_CACHE_DIR` (`DataRoot::grammars_dir` in `crates/basemind-engine/src/data_root.rs`,
   `cache_dir_from_base` in the pack's `src/download.rs`). `BASEMIND_OFFLINE` and
   `BASEMIND_GRAMMAR_OFFLINE` make `ensure_grammars`, `ensure_extra_grammars` and
@@ -417,26 +417,26 @@ licences. The line numbers below are in the crates.io sources of the versions na
 
 | Step | What is checked | Pack source |
 |---|---|---|
-| Manifest | `parsers.json` is fetched over HTTPS from the pack's `v1.29.0` GitHub release, trusting the OS certificate store (`TREE_SITTER_LANGUAGE_PACK_TLS_ROOTS=webpki` selects the WebPKI roots). It is not signed and the pack does not pin its hash; basemind pins the platform bundle's hash per release (next row) when `grammar_pins.json` lists the platform. `TREE_SITTER_LANGUAGE_PACK_MANIFEST_URL` replaces the URL, `http://` and `file://` included. | `src/download.rs:22`, `src/download/transport.rs:14` (`resolve_manifest_url`), `:58` (`build_agent`) |
-| Bundle | The platform's `.tar.zst` is read up to the size the manifest gives (at most 2 GiB), and its SHA-256 must equal the manifest's before it is cached or unpacked. A cached bundle is hashed again before reuse and deleted on a mismatch. | `src/download.rs:39`, `:550`, `:573`, `:603` |
+| Manifest | `parsers.json` is fetched over HTTPS from the pack's `v2.2.0` GitHub release, trusting the OS certificate store (`TREE_SITTER_LANGUAGE_PACK_TLS_ROOTS=webpki` selects the WebPKI roots), and cached as `manifest.json` beside the bundles. It is not signed and basemind pins the platform bundle's hash per release (the Pin row) when `grammar_pins.json` lists the platform. `TREE_SITTER_LANGUAGE_PACK_MANIFEST_URL` replaces the URL, `http://` and `file://` included. | `src/download.rs:28`, `:505`; `src/download/transport.rs:14` (`resolve_manifest_url`), `:52`, `:71` (`build_agent`); `src/pack_config.rs:36` |
+| Bundle | The platform's `.tar.zst` is read up to the size the manifest gives (at most 2 GiB), and its SHA-256 must equal the manifest's and, for a default manifest URL, the digest compiled into the crate (`bundle-hashes.json`) before it is cached or unpacked. A cached bundle is hashed again before reuse and deleted on a mismatch. | `src/download.rs:41`, `:45`, `:608`, `:630`; `src/download/integrity.rs:19`; `src/download/bundle_hashes.rs:68`, `:103` |
 | Pin | Before the pack downloads a bundle, basemind reads the manifest the pack would use and refuses when its SHA-256 for the platform differs from the one in `crates/basemind-engine/src/grammar_pins.json` (`grammar_pins::enforce_bundle_pin`), naming both hashes. No pin for the platform, or a non-default `TREE_SITTER_LANGUAGE_PACK_MANIFEST_URL`, skips it. | basemind |
-| Unpack | Only the library file of each requested language is written, each atomically. | `src/download.rs:647` |
-| Cache directory | Before the cache becomes a library search path it must be owned by the current user or root and not be group- or other-writable (Unix); a directory the pack creates is mode `0700`. | `src/download/cache.rs:95`, `:133`; `src/lib.rs:428` |
-| Load | The library is loaded from the cache with no hash check. | `src/registry.rs:333` |
+| Unpack | Only the library file of each requested language is written, each atomically, with a SHA-256 sidecar and a ledger entry recording its digest. | `src/download.rs:700`, `:839`; `src/download/cache.rs:502`, `:526` |
+| Cache directory | Before the cache becomes a library search path it must be owned by the current user or root and not be group- or other-writable (Unix); a directory the pack creates is mode `0700`. | `src/download/cache.rs:96`, `:134`; `src/pack.rs:531` |
+| Load | A library from the download cache is hashed against the digest recorded when it was unpacked before it is loaded; a mismatch or a missing record deletes the library. A library in the build-time `libs_dir` is loaded with no hash check. | `src/registry.rs:315`, `src/download/cache.rs:625`, `:648` |
 
-A grammar library is therefore the one in the bundle whose hash the release's manifest lists, as
-fetched over TLS, and a corrupt or truncated download is refused. Nothing protects against a manifest
-and bundle replaced together on the release host, a manifest URL override, or a library changed in
-the cache after it was unpacked; the cache directory check limits the last to the current user and
-root.
+A grammar library is therefore the one in the bundle whose hash the release's manifest lists and the
+crate embeds, as fetched over TLS, and a corrupt or truncated download is refused. Nothing protects
+against a manifest and bundle replaced together on the release host when a manifest URL override is
+set or the crate's embedded table is stale for the version; a library changed in the cache after it
+was unpacked is detected before it is loaded, against the digest recorded at unpack.
 
 Each grammar keeps the licence of its upstream repository. The pack's `language_definitions.json`
-pins each grammar's repository and commit (`repo`, `rev`). The grammars basemind pre-fetches, as pinned by the pack 1.28.0:
+pins each grammar's repository and commit (`repo`, `rev`). The grammars basemind pre-fetches, as pinned by the pack 2.2.0:
 
 | Grammar | Upstream | Commit | License |
 |---|---|---|---|
 | `rust` | [grammar-orchard/tree-sitter-rust-orchard](https://github.com/grammar-orchard/tree-sitter-rust-orchard) | `7d8120b8fd67c88f7fe0a3d45acf70f3d8080a53` | MIT |
-| `python` | [grammar-orchard/tree-sitter-python-orchard](https://github.com/grammar-orchard/tree-sitter-python-orchard) | `f124a008fd961f1ec3cf19763802ab290abec99f` | MIT |
+| `python` | [grammar-orchard/tree-sitter-python-orchard](https://github.com/grammar-orchard/tree-sitter-python-orchard) | `6873541d9c4a3a5139fed868e07fab7b7fcf0901` | MIT |
 | `java` | [grammar-orchard/tree-sitter-java-orchard](https://github.com/grammar-orchard/tree-sitter-java-orchard) | `9f1bf03ceb63be6dc1da6f5b594852932f1b46da` | MIT |
 | `typescript`, `tsx` | [tree-sitter/tree-sitter-typescript](https://github.com/tree-sitter/tree-sitter-typescript) | `75b3874edb2dc714fb1fd77a32013d0f8699989f` | MIT |
 | `javascript` | [grammar-orchard/tree-sitter-javascript-orchard](https://github.com/grammar-orchard/tree-sitter-javascript-orchard) | `c1cb25379be133c2ed7b34bf88680ee13136d09c` | MIT |
@@ -582,8 +582,8 @@ ships them as files. cargo-about reports `ty_vendored`'s own MIT licence, not th
 embedded stubs, so they are listed here.
 
 - **Source**: <https://github.com/python/typeshed>
-- **Checked against**: `ty_vendored` 0.0.23, which records typeshed commit
-  `2e4d4dcf657f82305709bbe3e86bca4d27d4dd46` in `vendor/typeshed/source_commit.txt`
+- **Checked against**: `ty_vendored` 0.0.25, which records typeshed commit
+  `54c96ec15136dc19668ed9983a4517e4cf214129` in `vendor/typeshed/source_commit.txt`
 - **License**: Apache-2.0, with parts under MIT (the terms are in typeshed's `LICENSE`)
 - **Copyright**: the typeshed contributors
 - **Licence text**: `licenses/typeshed.txt` (the `LICENSE` of the `ty_vendored` crate's
