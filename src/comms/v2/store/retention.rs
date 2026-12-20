@@ -6,7 +6,9 @@
 //! that). A sweep never scans the store: `post_order` lists messages by timestamp and `expiry`
 //! lists threads, replay entries and seen records by time and the threads over their message
 //! cap, and each is walked from its oldest entry to the first one that stays or until the budget
-//! is spent. Each kind of record is removed in a batch of its own.
+//! is spent. Each kind of record is removed in a batch of its own. Archived threads past the
+//! per-repository cap are found through the `repo_threads` index, which holds one empty row per
+//! thread.
 //!
 //! An index row that does not decode would stop every later sweep where it sits, so it is
 //! removed alone and counted; the record it named stays until its thread goes. The same holds
@@ -14,11 +16,15 @@
 //! rows of a removed thread that do not decode. A thread whose own row does not decode is left
 //! stored without its `expiry` entry: the row is what names its other index entries.
 
+use std::collections::BTreeMap;
+
 use fjall::OwnedWriteBatch;
 
 use super::records::{MessageMeta, Reader, ThreadRecord, backend, decode};
 use super::{FjallAgents, Writer, keys};
-use crate::comms::v2::api::{Actor, CommsError, MAX_MESSAGES_PER_THREAD, MESSAGE_TTL, REPLAY_TTL, ThreadId};
+use crate::comms::v2::api::{
+    Actor, CommsError, MAX_ARCHIVED_THREADS_PER_REPO, MAX_MESSAGES_PER_THREAD, MESSAGE_TTL, REPLAY_TTL, ThreadId,
+};
 use crate::comms::v2::rules;
 
 /// Records one [`FjallAgents::sweep`] removes at most. A thread counts once for itself and once
@@ -96,6 +102,7 @@ impl FjallAgents {
         sweep.phase(Sweep::old_messages)?;
         sweep.phase(Sweep::over_cap)?;
         sweep.phase(Sweep::idle_threads)?;
+        sweep.phase(Sweep::archived_over_cap)?;
         sweep.phase(Sweep::replays)?;
         sweep.phase(Sweep::seen)?;
         if sweep.report.skipped_unreadable > 0 {
@@ -257,6 +264,53 @@ impl Sweep<'_> {
                     self.remove_thread(reader, batch, &id, &record)?;
                 }
                 _ => self.skip(),
+            }
+        }
+        Ok(())
+    }
+
+    /// Archived threads past [`MAX_ARCHIVED_THREADS_PER_REPO`] in a repository, the least recently
+    /// active first, each with its messages and members. The `repo_threads` index is the only
+    /// thing walked: it holds one empty row per thread, and the threads themselves are read only
+    /// for a repository that is over the cap.
+    fn archived_over_cap(&mut self, reader: &Reader<'_>, batch: &mut OwnedWriteBatch) -> Result<(), CommsError> {
+        if !self.allows() {
+            return Ok(());
+        }
+        let ks = reader.ks;
+        let mut archived: BTreeMap<Vec<u8>, Vec<ThreadId>> = BTreeMap::new();
+        for key in reader.keys(&ks.repo_threads, &[]) {
+            let key = key?;
+            if let Some((group, id)) = keys::parse_archived_repo_thread(&key) {
+                archived.entry(group.to_vec()).or_default().push(id);
+            }
+        }
+        for ids in archived
+            .into_values()
+            .filter(|ids| ids.len() > MAX_ARCHIVED_THREADS_PER_REPO)
+        {
+            let mut stored = Vec::with_capacity(ids.len());
+            for id in ids {
+                match reader
+                    .get(&ks.threads, keys::thread(&id))?
+                    .map(|row| decode::<ThreadRecord>("a thread", &row))
+                {
+                    Some(Ok(record)) => stored.push((record.last_order, id, record)),
+                    Some(Err(_)) => self.skip(),
+                    None => {}
+                }
+            }
+            stored.sort_by_key(|(last_order, ..)| *last_order);
+            let excess = stored.len().saturating_sub(MAX_ARCHIVED_THREADS_PER_REPO);
+            for (_, id, record) in stored.into_iter().take(excess) {
+                if !self.allows() {
+                    return Ok(());
+                }
+                batch.remove(
+                    &ks.expiry,
+                    keys::expiry(keys::Expiry::Thread, record.last_activity_micros, &keys::thread(&id)),
+                );
+                self.remove_thread(reader, batch, &id, &record)?;
             }
         }
         Ok(())

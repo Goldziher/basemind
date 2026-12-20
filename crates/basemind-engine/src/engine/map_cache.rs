@@ -525,5 +525,9 @@ mod map_cache_delta_tests;
 mod map_cache_patch_cost_tests;
 
 #[cfg(test)]
+#[path = "map_cache_routes_tests.rs"]
+mod map_cache_routes_tests;
+
+#[cfg(test)]
 #[path = "map_cache_term_sidecar_tests.rs"]
 mod map_cache_term_sidecar_tests;
