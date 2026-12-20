@@ -150,6 +150,12 @@ fn ordinary_files_still_ride_the_count_bound() {
     assert_eq!(chunk_sizes, vec![RESOLVE_CHUNK_FILES]);
 }
 
+/// A language the join resolves in every build that has the join at all.
+#[cfg(feature = "code-intel-js")]
+const STITCHED_LANGUAGE: &str = "typescript";
+#[cfg(all(feature = "code-intel-stack", not(feature = "code-intel-js")))]
+const STITCHED_LANGUAGE: &str = "python";
+
 /// The projection that lets a chunk's `FileResolvedRefs` die: what survives into `FileFacts`
 /// must be the import-bound *slice* of `intra`, never the whole vector. `FileFacts` has no
 /// field that could hold the rest, and this pins the one field that shares its element type.
@@ -158,7 +164,7 @@ fn ordinary_files_still_ride_the_count_bound() {
 fn the_harvest_retains_only_import_bound_edges() {
     use crate::intel::model::{ImportEdge, ResolvedEdge};
 
-    let mut refs = FileResolvedRefs::new("typescript");
+    let mut refs = FileResolvedRefs::new(STITCHED_LANGUAGE);
     refs.imports = vec![ImportEdge {
         local: "useThing".to_string(),
         specifier: "./thing".to_string(),
@@ -208,7 +214,7 @@ fn what_survives_the_chunks_scales_with_imports_not_with_resolved_edges() {
     const EDGES_PER_FILE: u32 = 4096;
 
     let file_facts = |rel: String| {
-        let mut refs = FileResolvedRefs::new("typescript");
+        let mut refs = FileResolvedRefs::new(STITCHED_LANGUAGE);
         refs.imports = vec![ImportEdge {
             local: "useThing".to_string(),
             specifier: "./thing".to_string(),
@@ -260,4 +266,65 @@ fn what_survives_the_chunks_scales_with_imports_not_with_resolved_edges() {
     assert!(exports.is_empty());
     assert!(reexports.is_empty());
     assert_eq!(import_uses.len(), 1);
+}
+
+/// A file of a language the join has no resolver for is never an importer, and a file that names it
+/// is served from its blob, so the harvest keeps nothing of it however many chunks it sees: what is
+/// resident after N chunks of such files is zero, not a function of N.
+#[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
+#[test]
+fn the_harvest_keeps_nothing_of_files_the_join_cannot_import_from() {
+    use crate::intel::model::{ExportEdge, ImportEdge};
+
+    const CHUNKS: usize = 8;
+    const FILES_PER_CHUNK: usize = 16;
+
+    let rust_file = |rel: String| {
+        let mut refs = FileResolvedRefs::new("rust");
+        refs.imports = vec![ImportEdge {
+            local: "HashMap".to_string(),
+            specifier: "std::collections::HashMap".to_string(),
+            imported: Some("HashMap".to_string()),
+            is_type: false,
+            local_start: 4,
+            module_only: false,
+        }];
+        refs.exports = vec![ExportEdge {
+            name: "run".to_string(),
+            name_start: 30,
+        }];
+        (rel, refs)
+    };
+
+    let mut retained: ahash::AHashMap<String, crate::intel::xfile::FileFacts> = ahash::AHashMap::new();
+    let mut resident_after_chunk = Vec::new();
+    for chunk in 0..CHUNKS {
+        let computed: Vec<(String, FileResolvedRefs)> = (0..FILES_PER_CHUNK)
+            .map(|f| rust_file(format!("src/c{chunk}/f{f}.rs")))
+            .collect();
+        harvest_cross_file_facts(computed, &mut retained);
+        resident_after_chunk.push(crate::intel::xfile::resident_heap_bytes(&retained));
+    }
+
+    assert!(retained.is_empty(), "no Rust file may stay resident for the join");
+    assert_eq!(resident_after_chunk, vec![0; CHUNKS]);
+}
+
+/// The other side of the filter: a file of a joined language keeps its facts, so the stitch finds
+/// its importers and exports without a blob read.
+#[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
+#[test]
+fn the_harvest_keeps_the_facts_of_files_the_join_resolves() {
+    use crate::intel::model::ExportEdge;
+
+    let mut refs = FileResolvedRefs::new(STITCHED_LANGUAGE);
+    refs.exports = vec![ExportEdge {
+        name: "run".to_string(),
+        name_start: 30,
+    }];
+
+    let mut retained = ahash::AHashMap::new();
+    harvest_cross_file_facts(vec![("src/lib.file".to_string(), refs)], &mut retained);
+
+    assert_eq!(retained["src/lib.file"].exports.len(), 1);
 }
