@@ -825,10 +825,12 @@ fn upgrading_while_the_old_release_s_daemon_still_runs() {
     // The old daemon is never stopped. A writer it runs may hold the workspace for a moment; the
     // new scan names it and exits 3, and is retried, but it must get through.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
-    loop {
+    let mut attempts = 0_u32;
+    let scan_out = loop {
         let out = env.run(new, &["scan"], &NO_MARGIN);
+        attempts += 1;
         if out.status.success() {
-            break;
+            break String::from_utf8_lossy(&out.stdout).into_owned();
         }
         let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
         assert!(
@@ -837,7 +839,7 @@ fn upgrading_while_the_old_release_s_daemon_still_runs() {
             old.display()
         );
         std::thread::sleep(std::time::Duration::from_millis(500));
-    }
+    };
     let gc = env.run(new, &["cache", "gc"], &NO_MARGIN);
     assert!(gc.status.success(), "cache gc: {}", String::from_utf8_lossy(&gc.stderr));
     let mut code = env.code_paths(new);
@@ -845,8 +847,10 @@ fn upgrading_while_the_old_release_s_daemon_still_runs() {
     assert_eq!(
         code,
         ["src/app.py", "src/lib.rs", "src/main.ts"],
-        "{}: the new build reads its own index while the old daemon runs",
-        old.display()
+        "{}: the new build reads its own index while the old daemon runs\nscan (attempt {attempts}):\n{scan_out}\ncache gc:\n{}\nfiles: {}",
+        old.display(),
+        String::from_utf8_lossy(&gc.stdout),
+        env.json(new, &["code", "files"])
     );
     let log = env.json(new, &["git", "log"]);
     assert!(
