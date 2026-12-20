@@ -213,6 +213,15 @@ pub(super) fn parse_trailing_thread(key: &[u8]) -> Option<ThreadId> {
     parse_thread(key.get(key.len().checked_sub(THREAD_LEN)?..)?)
 }
 
+/// Split a `repo_threads` key of an archived thread into what names its repository and state
+/// (`u16:len ‖ repo ‖ state:u8`, the same for every thread of that repository) and the thread.
+/// `None` for the key of an active thread or one of another shape.
+pub(super) fn parse_archived_repo_thread(key: &[u8]) -> Option<(&[u8], ThreadId)> {
+    let (group, thread_bytes) = key.split_at(key.len().checked_sub(THREAD_LEN)?);
+    (group.last() == Some(&STATE_ARCHIVED)).then_some(())?;
+    Some((group, parse_thread(thread_bytes)?))
+}
+
 fn replay(tag: u8, actor: &Actor, thread_id: Option<&ThreadId>, key: &ReplayKey) -> Vec<u8> {
     let mut out = Vec::with_capacity(1 + 2 + actor.as_str().len() + THREAD_LEN + key.as_str().len());
     out.push(tag);

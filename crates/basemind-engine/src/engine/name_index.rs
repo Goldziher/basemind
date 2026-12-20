@@ -30,7 +30,7 @@ const HEADER_LEN: usize = MAGIC.len() + size_of::<u32>() + DIGEST_LEN;
 
 /// Longest name the persisted `symbols_by_name` rows can address (a `u16` length prefix); a longer
 /// one has no holder to resolve, so it is not listed.
-const NAME_LEN_MAX: usize = u16::MAX as usize;
+pub(crate) const NAME_LEN_MAX: usize = u16::MAX as usize;
 
 /// Sorted, distinct symbol names of one file view.
 #[derive(Debug, PartialEq, Eq)]
@@ -103,6 +103,11 @@ impl NameIndex {
             found.push(self.name(idx));
         }
         Some(found)
+    }
+
+    /// Whether any name contains the needle.
+    pub(crate) fn contains_any(&self, finder: &memchr::memmem::Finder<'_>) -> bool {
+        self.matching(finder, 0).is_none()
     }
 
     fn encode(&self, stamp: &[u8; DIGEST_LEN]) -> Vec<u8> {

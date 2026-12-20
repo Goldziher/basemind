@@ -49,6 +49,7 @@ fn limits_are_the_adr_values() {
     assert_eq!(SEEN_TTL.as_secs(), 2_592_000);
     assert_eq!(MAX_MESSAGES_PER_THREAD, 1000);
     assert_eq!(MAX_ACTIVE_THREADS_PER_REPO, 256);
+    assert_eq!(MAX_ARCHIVED_THREADS_PER_REPO, 256);
     assert_eq!(MAX_RECIPIENTS, 32);
     assert_eq!(MAX_THREAD_PATHS, 16);
     assert_eq!(MIN_QUERY_CHARS, 3);
