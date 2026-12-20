@@ -90,6 +90,20 @@ thread_local! {
     static LAST: RefCell<Option<(u64, Answer)>> = const { RefCell::new(None) };
 }
 
+/// A test that forces the build of a new database empties the idle list first, so the failure arm
+/// runs whatever the other tests left idle.
+#[cfg(test)]
+fn evict_idle_for_forced_build(pool: &mut Pool) {
+    if super::ty_db::seam::FAIL_NEW.get() {
+        let dropped = pool.idle.len();
+        pool.idle.clear();
+        pool.live -= dropped;
+    }
+}
+
+#[cfg(not(test))]
+const fn evict_idle_for_forced_build(_: &mut Pool) {}
+
 /// A database checked out of the pool. Dropping it without [`Lease::give_back`] (a panic inside ty)
 /// discards the database and frees its slot.
 struct Lease {
@@ -101,6 +115,7 @@ impl Lease {
     fn acquire() -> Result<Self, DegradedReason> {
         let mut pool = lock_pool();
         loop {
+            evict_idle_for_forced_build(&mut pool);
             if let Some(worker) = pool.idle.pop() {
                 return Ok(Self { worker: Some(worker) });
             }
@@ -139,6 +154,8 @@ impl Lease {
 impl Drop for Lease {
     fn drop(&mut self) {
         if self.worker.take().is_some() {
+            #[cfg(test)]
+            super::ty_db::seam::DISCARDED.with(|count| count.set(count.get() + 1));
             lock_pool().live -= 1;
             POOL_FREED.notify_one();
         }
@@ -220,6 +237,11 @@ fn source_key(source: &[u8]) -> u64 {
 
 /// Write `text` as the database's only file and resolve it.
 fn resolve_in(db: &mut TyDb, text: &str) -> Result<Answer, DegradedReason> {
+    #[cfg(test)]
+    assert!(
+        !super::ty_db::seam::PANIC_IN_QUERY.replace(false),
+        "ty panicked (test hook)"
+    );
     let file = db.load_module(text).ok_or(DegradedReason::Error)?;
     Ok(answer_for(db, file, text))
 }
@@ -357,6 +379,9 @@ impl<'a> Visitor<'a> for Uses<'a> {
 #[cfg(test)]
 #[path = "ty_budget_tests.rs"]
 mod budget;
+#[cfg(test)]
+#[path = "ty_failure_tests.rs"]
+mod failure;
 #[cfg(test)]
 #[path = "ty_gate_tests.rs"]
 mod gate;

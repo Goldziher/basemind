@@ -23,6 +23,24 @@ const ROOT: &str = "/";
 /// The virtual path of the module being resolved.
 const MODULE: &str = "/module.py";
 
+/// Test hooks that make the database's failure arms reachable. Each flag is thread-local and
+/// one-shot: the next call on the same thread consumes it, so parallel tests do not see each other's.
+#[cfg(test)]
+pub(crate) mod seam {
+    use std::cell::Cell;
+
+    thread_local! {
+        /// The next [`super::TyDb::new`] returns `None`, as when ty rejects the search paths.
+        pub(crate) static FAIL_NEW: Cell<bool> = const { Cell::new(false) };
+        /// The next [`super::TyDb::load_module`] returns `None`, as when the module cannot be written or read.
+        pub(crate) static FAIL_LOAD: Cell<bool> = const { Cell::new(false) };
+        /// The next query on a pooled database panics inside ty's call.
+        pub(crate) static PANIC_IN_QUERY: Cell<bool> = const { Cell::new(false) };
+        /// How many leased databases were dropped without being given back on this thread.
+        pub(crate) static DISCARDED: Cell<usize> = const { Cell::new(0) };
+    }
+}
+
 /// One worker's database.
 #[salsa::db]
 #[derive(Clone)]
@@ -44,6 +62,10 @@ impl TyDb {
     /// A database over an empty file system and the vendored typeshed. `None` when ty rejects the
     /// search paths.
     pub(crate) fn new() -> Option<Self> {
+        #[cfg(test)]
+        if seam::FAIL_NEW.replace(false) {
+            return None;
+        }
         let memory = MemoryFileSystem::with_current_directory(ROOT);
         let vendored = ty_vendored::file_system();
         let system = InMemorySystem::from_memory_fs(memory.clone());
@@ -70,6 +92,10 @@ impl TyDb {
     /// Make `text` the module's content and return its file. The previous content, and everything
     /// salsa derived from it, is dropped.
     pub(crate) fn load_module(&mut self, text: &str) -> Option<File> {
+        #[cfg(test)]
+        if seam::FAIL_LOAD.replace(false) {
+            return None;
+        }
         self.memory.write_file_all(&self.module, text).ok()?;
         if self.loaded {
             let module = self.module.clone();
