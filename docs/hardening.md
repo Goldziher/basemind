@@ -591,8 +591,12 @@ recorded result yet.
 (`[code_intel] python_resolver`), so this gate measures their cost and precision; it does not decide a
 default switch. Measured on pallets/flask (83 files, one process per engine, seed 11): stackgraph 1028 ms /
 326 MB peak RSS; hybrid 1191 ms / 379 MB (+16% RSS, 1.16x wall; pool size 1 and 2 give the same RSS, so the
-overhead is ty's fixed resident state beside the stack graph); ty alone 219 ms / 77 MB. The 60 + 60 sample
-judgement and the attribute goldens (#774) have no recorded result yet.
+overhead is ty's fixed resident state beside the stack graph); ty alone 219 ms / 77 MB. A rerun with ty 0.0.25
+(stackgraph 1856 ms / 572 MB, hybrid 1554 ms / 586 MB, ty 199 ms / 63 MB, seed 11) gives ty 11% of
+stackgraph's RSS and hybrid +2.5%. Its 60 + 60 sample, graded by reading the source: names ok / wrong /
+missing 53 / 5 / 2 for stackgraph and 55 / 0 / 1 for hybrid and ty; attributes 24 / 11 / 25 for stackgraph and
+52 / 0 / 2 for ty. ty keeps 18 of the 19 in-file attribute edges stackgraph gets right; stackgraph's wrong
+attribute edges point at unrelated locals and parameters that share the identifier.
 
 1. Golden edges (`ty_gate_tests.rs`): `cargo test -p basemind-engine --features code-intel-ty ty_`
    resolves one synthetic case per error class of the stack-graph rules (`self` and `cls`, an import's own
@@ -600,11 +604,9 @@ judgement and the attribute goldens (#774) have no recorded result yet.
    and class scopes, `global` and `nonlocal`, `with`/`except`/`for` targets, walrus, `match`, PEP 695,
    `try`/`except ImportError`, augmented assignment, several `import a.*`). ty must match every edge, and a
    wrong edge fails with its case and location. The attribute cases (`self.x`, instance, inherited and
-   class methods, and the two cross-file chains `pkg.mod.f()` and `Widget().draw()`) are `#[ignore]`d
-   until they have been run against ty: `cargo test -p basemind-engine --features code-intel-ty
-   ty_attribute -- --ignored`. The ty database holds one module, so the cross-file cases pin that no
-   edge lands on the import; resolving the far side needs a database with sibling modules (#774). Drop
-   the `#[ignore]` once the run is green.
+   class methods, and the two cross-file chains `pkg.mod.f()` and `Widget().draw()`) run with the rest. The ty
+   database holds one module, so the cross-file cases pin that no edge lands on the import; resolving the
+   far side needs a database with sibling modules.
 2. Engine disagreement and budgets on a large tree: build
    `cargo build --release --example python_resolver_dump --features code-intel-ty`, then
    `corpus="$(bash scripts/fetch_python_corpus.sh)"` (pallets/flask 3.1.0 into `target/python-corpus/flask`;
@@ -613,8 +615,8 @@ judgement and the attribute goldens (#774) have no recorded result yet.
    `hybrid` and `ty` in separate processes, grades each pair with `edge_diff` (the attribute split of the
    single-engine classes is `attribute_only_a.tsv`/`attribute_only_b.tsv`) and checks: `ty` peak RSS at most
    25% of `stackgraph`'s with wall no worse; `hybrid` wall at most 1.35x, and `hybrid` keeps at least 95% of
-   the attribute uses `stackgraph` resolves (`scripts/python_resolver_sample.py coverage`, a failing
-   check of the harness). `hybrid`'s peak RSS over `stackgraph`'s is printed as an opt-in cost, not gated.
+   the attribute uses `stackgraph` resolves, not counting an edge from a use to itself such as the `util`
+   of `import importlib.util` (`scripts/python_resolver_sample.py coverage`, a failing check of the harness). `hybrid`'s peak RSS over `stackgraph`'s is printed as an opt-in cost, not gated.
    The harness also writes `<out>/sample.md`: 60 plain-name and 60 attribute uses drawn with the seed
    (same corpus, runs and seed give the same file), each with the source line and what `stackgraph`,
    `hybrid` and `ty` resolved it to, flagged `DISAGREE` where they differ, with an empty `verdict`

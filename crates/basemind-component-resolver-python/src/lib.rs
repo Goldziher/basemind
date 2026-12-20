@@ -27,7 +27,7 @@ pub const COMPONENT: &str = "resolver-python";
 pub const ENGINE: &str = "ty";
 
 /// The `ty_module_resolver` release the component links.
-pub const ENGINE_VERSION: &str = "0.0.23";
+pub const ENGINE_VERSION: &str = "0.0.25";
 
 /// The Python module resolver behind the component.
 ///
