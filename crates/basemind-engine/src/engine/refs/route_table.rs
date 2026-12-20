@@ -72,7 +72,13 @@ impl Routes {
             let Some(l1) = cache.get(path) else {
                 continue;
             };
-            for symbol in indices.into_iter().filter_map(|idx| l1.symbols.get(idx)) {
+            // A name longer than the name list can hold is in no route table, so the table is the same
+            // whether or not the list was consulted first.
+            for symbol in indices
+                .into_iter()
+                .filter_map(|idx| l1.symbols.get(idx))
+                .filter(|symbol| symbol.name.len() <= crate::engine::name_index::NAME_LEN_MAX)
+            {
                 let Some(endpoint) = Endpoint::parse(&symbol.name) else {
                     continue;
                 };

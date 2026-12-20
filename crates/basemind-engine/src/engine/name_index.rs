@@ -30,7 +30,7 @@ const HEADER_LEN: usize = MAGIC.len() + size_of::<u32>() + DIGEST_LEN;
 
 /// Longest name the persisted `symbols_by_name` rows can address (a `u16` length prefix); a longer
 /// one has no holder to resolve, so it is not listed.
-const NAME_LEN_MAX: usize = u16::MAX as usize;
+pub(crate) const NAME_LEN_MAX: usize = u16::MAX as usize;
 
 /// Sorted, distinct symbol names of one file view.
 #[derive(Debug, PartialEq, Eq)]

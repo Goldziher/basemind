@@ -104,3 +104,12 @@ fn a_corpus_with_routes_still_reads_them_through_the_term_index() {
     assert_eq!(routes.defs()[0].handler.as_deref(), Some("show_user"));
     assert!(cache.terms.get().is_some());
 }
+
+#[test]
+fn a_route_name_longer_than_the_name_list_holds_is_in_no_route_table() {
+    let long = format!("GET /{}", "a".repeat(crate::engine::name_index::NAME_LEN_MAX));
+    let files = move || vec![(RelPath::from("api.rs"), outline(vec![symbol(&long, SymbolKind::Route, None)]))];
+    let dir = tempfile::tempdir().unwrap();
+    assert!(defs_of(&reopened(files.clone(), dir.path())).is_empty());
+    assert!(defs_of(&MapCache::from_synthetic(files())).is_empty());
+}
