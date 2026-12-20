@@ -274,6 +274,9 @@ impl Sweep<'_> {
     /// thing walked: it holds one empty row per thread, and the threads themselves are read only
     /// for a repository that is over the cap.
     fn archived_over_cap(&mut self, reader: &Reader<'_>, batch: &mut OwnedWriteBatch) -> Result<(), CommsError> {
+        if !self.allows() {
+            return Ok(());
+        }
         let ks = reader.ks;
         let mut archived: BTreeMap<Vec<u8>, Vec<ThreadId>> = BTreeMap::new();
         for key in reader.keys(&ks.repo_threads, &[]) {
@@ -288,8 +291,13 @@ impl Sweep<'_> {
         {
             let mut stored = Vec::with_capacity(ids.len());
             for id in ids {
-                if let Some(record) = reader.thread(&id)? {
-                    stored.push((record.last_order, id, record));
+                match reader
+                    .get(&ks.threads, keys::thread(&id))?
+                    .map(|row| decode::<ThreadRecord>("a thread", &row))
+                {
+                    Some(Ok(record)) => stored.push((record.last_order, id, record)),
+                    Some(Err(_)) => self.skip(),
+                    None => {}
                 }
             }
             stored.sort_by_key(|(last_order, ..)| *last_order);
