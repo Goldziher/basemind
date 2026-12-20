@@ -245,7 +245,8 @@ pub const SCHEMA_VER: u16 = crate::version::BLOB_FORMAT;
 ///   the class), `include A::B` is an implementation, and `attr_*`, `Struct.new`, `Data.define` and
 ///   `define_method` with a literal name are symbols.
 /// - 34: Starlark calls are recorded so loaded names bind across files.
-pub const EXTRACT_EPOCH: u16 = 34;
+/// - 35: the language pack moved to 2.2.0, whose grammars can parse and capture differently.
+pub const EXTRACT_EPOCH: u16 = 35;
 
 #[derive(Debug, Error)]
 pub enum ExtractError {
