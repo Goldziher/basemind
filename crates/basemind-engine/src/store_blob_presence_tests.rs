@@ -1,5 +1,5 @@
 use super::*;
-use crate::store_blob_layout::{blob_path, displaced_blob_path};
+use crate::store_blob_layout::{blob_path, displaced_blob_path, locate_blob};
 
 const FM: &str = ".fm.msgpack";
 const CHUNK: &str = ".chunk.msgpack";
