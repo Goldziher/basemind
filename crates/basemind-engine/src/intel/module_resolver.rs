@@ -196,7 +196,9 @@ impl ModuleResolver {
     fn for_stitch(language: &str, store: &Store) -> Option<Self> {
         match language {
             "rust" => {
-                let helper = store.module_resolver().and_then(|resolver| resolver.for_language(language));
+                let helper = store
+                    .module_resolver()
+                    .and_then(|resolver| resolver.for_language(language));
                 Some(Self::Rust(RustModules::default().with_helper(helper)))
             }
             _ => Self::for_language(language),

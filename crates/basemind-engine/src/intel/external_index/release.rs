@@ -122,7 +122,10 @@ impl fmt::Display for Refusal {
                 "BASEMIND_OFFLINE is on: not downloading {asset}; install the indexer yourself and put it on PATH"
             ),
             Self::NoAsset { binary, platform } => {
-                write!(f, "{binary} publishes no release asset for {platform}; build it from source")
+                write!(
+                    f,
+                    "{binary} publishes no release asset for {platform}; build it from source"
+                )
             }
             Self::Unpinned { asset } => write!(
                 f,
@@ -154,9 +157,15 @@ pub fn plan_download(
     if asset.sha256.is_empty() {
         return Err(Refusal::Unpinned { asset: asset.name });
     }
-    let url = match mirror.map(|base| base.trim_end_matches('/')).filter(|base| !base.is_empty()) {
+    let url = match mirror
+        .map(|base| base.trim_end_matches('/'))
+        .filter(|base| !base.is_empty())
+    {
         Some(base) => format!("{base}/{}/{}/{}", release.binary, release.version, asset.name),
-        None => format!("{GITHUB}/{}/releases/download/{}/{}", release.repo, release.version, asset.name),
+        None => format!(
+            "{GITHUB}/{}/releases/download/{}/{}",
+            release.repo, release.version, asset.name
+        ),
     };
     Ok(Download {
         url,

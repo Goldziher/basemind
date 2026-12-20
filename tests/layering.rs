@@ -1473,6 +1473,9 @@ const ALLOWED_ENV_READS: &[(&str, usize)] = &[
     // (`HF_HUB_CACHE`, `HF_HOME`, `XDG_CACHE_HOME`): the check that a model is present must look where
     // the client looks, so it mirrors that resolution; an explicit setting overrides it.
     ("crates/basemind-engine/src/model_cache.rs -> std::env::var_os", 1),
+    // The resolve pass's unflushed-row bound, a diagnostic knob (`BASEMIND_RESOLVE_FLUSH_MB`) read
+    // where the pass starts so a measurement run can vary it without a config file.
+    ("crates/basemind-engine/src/intel/resolve_flush.rs -> std::env::var", 1),
 ];
 
 const ENV_READS: &[&str] = &["var", "var_os", "vars", "vars_os"];

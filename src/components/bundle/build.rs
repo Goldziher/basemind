@@ -293,7 +293,21 @@ fn file_url(url: &str) -> Option<PathBuf> {
             index += 1;
         }
     }
-    Some(PathBuf::from(String::from_utf8(decoded).ok()?))
+    let decoded = String::from_utf8(decoded).ok()?;
+    Some(PathBuf::from(if cfg!(windows) {
+        without_drive_root_slash(&decoded)
+    } else {
+        &decoded
+    }))
+}
+
+/// `/D:/dir/file` as a `file:///D:/dir/file` URL decodes it, to the `D:/dir/file` Windows opens;
+/// any other path is returned as it is.
+fn without_drive_root_slash(path: &str) -> &str {
+    match path.as_bytes() {
+        [b'/', drive, b':', ..] if drive.is_ascii_alphabetic() => &path[1..],
+        _ => path,
+    }
 }
 
 impl BundleError {
@@ -315,4 +329,25 @@ fn known_targets(archives: &[Archive]) -> Vec<&str> {
     targets.sort_unstable();
     targets.dedup();
     targets
+}
+
+#[cfg(test)]
+mod tests {
+    use super::without_drive_root_slash;
+
+    #[test]
+    fn a_windows_file_url_path_loses_its_slash_before_the_drive() {
+        assert_eq!(
+            without_drive_root_slash("/D:/a/work/v1/x.tar.gz"),
+            "D:/a/work/v1/x.tar.gz"
+        );
+        assert_eq!(without_drive_root_slash("/c:/x"), "c:/x");
+    }
+
+    #[test]
+    fn any_other_path_is_returned_as_it_is() {
+        for path in ["/tmp/x.tar.gz", "/1:/x", "D:/x", "/", ""] {
+            assert_eq!(without_drive_root_slash(path), path);
+        }
+    }
 }

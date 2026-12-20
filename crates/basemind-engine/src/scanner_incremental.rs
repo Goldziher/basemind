@@ -488,52 +488,77 @@ fn scan_paths_inner(
     // The changed, removed and probed paths: what the resolve lane rebuilds and the only files
     // whose degraded reason a scoped pass can have changed.
     let covered: Vec<String> = rels.iter().chain(&removed).chain(&other).cloned().collect();
-    // One pass, one failure record: the watcher reuses this store for the next batch. ~keep
-    if let Some(resolver) = store.module_resolver() {
-        resolver.begin_pass();
-    }
-    run_optional_lane(LANE_RESOLVE, || {
-        let complete = pool.install(crate::spans::carry(|| {
-            // The resolve pass builds its admission gate on this pool worker. ~keep
-            let _scope = crate::engine::pools::enter(&resolve_pools);
-            let complete =
-                crate::intel::resolve_state::run_watcher_pass(root, store, precise, &covered, resolve_was_owed, || {
-                    crate::intel::resolve_pass::resolve_pass_incremental(
-                        root,
-                        store,
-                        &crate::intel::resolve_pass::PathDelta {
-                            changed: &rels,
-                            removed: &removed,
-                            other: &other,
-                        },
-                        precise,
-                        config.resources.max_footprint_mb,
-                        &config.code_intel,
-                        events,
-                    )
-                });
-            // The pass re-resolved the changed files, so a rebuilt index is read again, not reused.
-            let indexes_applied = !external_touched
-                || crate::intel::resolve_pass::apply_external_indexes(
-                    root,
-                    store,
-                    precise,
-                    config.resources.max_footprint_mb,
-                    &config.code_intel,
-                    events,
-                    false,
-                );
-            complete && indexes_applied
-        }));
-        resolved = complete;
-        if complete
-            && !resolve_was_owed
+    let touch = crate::scanner_resolve_scope::ResolveTouch {
+        force_resolve,
+        code_updated: report.stats.updated,
+        removed: removed.len(),
+        other: other.len(),
+        external_touched,
+        probed_rels: store.index_db.as_ref().is_some_and(|db| {
+            let view = db.view();
+            rels.iter().any(|rel| crate::index::view::IndexView::is_probed(&view, rel))
+        }),
+    };
+    let skip_resolve = touch.skips_resolve();
+    if skip_resolve {
+        tracing::debug!(
+            documents = report.stats.docs_indexed,
+            "resolve pass: skipped, the batch changed no code file and nothing a resolver probed"
+        );
+        if !resolve_was_owed
             && let Some(db) = store.index_db.as_ref()
             && let Err(error) = db.set_resolve_dirty(false)
         {
             tracing::warn!(%error, "resolve pass: could not clear the owed mark");
         }
-    });
+    } else {
+        // One pass, one failure record: the watcher reuses this store for the next batch. ~keep
+        if let Some(resolver) = store.module_resolver() {
+            resolver.begin_pass();
+        }
+        run_optional_lane(LANE_RESOLVE, || {
+            let complete = pool.install(crate::spans::carry(|| {
+                // The resolve pass builds its admission gate on this pool worker. ~keep
+                let _scope = crate::engine::pools::enter(&resolve_pools);
+                let complete =
+                    crate::intel::resolve_state::run_watcher_pass(root, store, precise, &covered, resolve_was_owed, || {
+                        crate::intel::resolve_pass::resolve_pass_incremental(
+                            root,
+                            store,
+                            &crate::intel::resolve_pass::PathDelta {
+                                changed: &rels,
+                                removed: &removed,
+                                other: &other,
+                            },
+                            precise,
+                            config.resources.max_footprint_mb,
+                            &config.code_intel,
+                            events,
+                        )
+                    });
+                // The pass re-resolved the changed files, so a rebuilt index is read again, not reused.
+                let indexes_applied = !external_touched
+                    || crate::intel::resolve_pass::apply_external_indexes(
+                        root,
+                        store,
+                        precise,
+                        config.resources.max_footprint_mb,
+                        &config.code_intel,
+                        events,
+                        false,
+                    );
+                complete && indexes_applied
+            }));
+            resolved = complete;
+            if complete
+                && !resolve_was_owed
+                && let Some(db) = store.index_db.as_ref()
+                && let Err(error) = db.set_resolve_dirty(false)
+            {
+                tracing::warn!(%error, "resolve pass: could not clear the owed mark");
+            }
+        });
+    }
     // Only a pass that ran its resolve lane can say what degraded: an unfinished or skipped pass
     // keeps the summary the last completed one recorded rather than clearing it.
     if resolved {

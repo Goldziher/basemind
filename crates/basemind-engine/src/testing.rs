@@ -21,6 +21,26 @@ pub fn unavailable(allow: &str, what: &str) {
     let _ = writeln!(std::io::stderr().lock(), "SKIP ({allow}): {what}");
 }
 
+/// Download every shipped override grammar (TypeScript among them) into the shared grammar cache, once
+/// per test process, before a test starts a CLI that scans a repository holding such files. Cold, the
+/// download runs inside the CLI under whatever load the suite puts on the machine and competes with
+/// the other test binaries doing the same.
+///
+/// Returns the grammar cache's base directory
+/// (`TREE_SITTER_LANGUAGE_PACK_CACHE_DIR`), for a test that runs a binary under its own data home and
+/// so must point it at this cache.
+///
+/// # Panics
+///
+/// When the grammars cannot be fetched (offline with a cold cache, no network).
+pub fn warm_grammars() -> Option<std::path::PathBuf> {
+    crate::store_layout::init_isolated_cache();
+    if let Err(error) = crate::lang::ensure_grammars() {
+        panic!("pre-warming the grammar cache failed: {error}");
+    }
+    crate::config::engine::with(|config| config.grammars.cache_dir.clone())
+}
+
 /// `path` made canonical without the `\\?\` verbatim prefix Windows adds, which `git` rejects as an
 /// argument (`git clone`, `git worktree add`).
 ///

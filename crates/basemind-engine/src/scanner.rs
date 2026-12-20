@@ -580,6 +580,8 @@ pub(crate) fn scan_with_observer_capped_with_sink(
         )
     });
     debug!(count = candidates.len(), kind = source.label(), "scan candidates");
+    let candidate_count = candidates.len();
+    let _ = crate::fs_call_stats::FsCallSnapshot::take();
     crate::scanner_integrity::ensure_scan_space(store, root, &source, &filters, config, &candidates, &tree_sizes)?;
     store.reap_legacy_index()?;
     advance(
@@ -628,6 +630,8 @@ pub(crate) fn scan_with_observer_capped_with_sink(
     let embed_reporter = begin_embed_reporter(store, config, &filters, &source, embed);
     let mut progress = ProgressObserver::new(observer, breadcrumb.as_mut()).with_embed(embed_reporter);
     let driven = drive_scan(&drive, &candidates, store, &mut report.stats, &mut progress)?;
+    // Taken before the flush, purge and sidecar writes that follow: they are not per-file calls.
+    let fs_calls = crate::fs_call_stats::FsCallSnapshot::take();
     let (seen_count, total_candidates) = (driven.seen.len(), candidates.len());
     // Before the cancel check and the stale purge: a drive stopped by a fatal commit failure is a ~keep
     // partial pass too, and must not be flushed or purged as if it were whole. ~keep
@@ -814,6 +818,7 @@ pub(crate) fn scan_with_observer_capped_with_sink(
 
     if matches!(source, ScanSource::WorkingTree) {
         advance(&mut breadcrumb, &mut phase_span, &phase_peaks, PHASE_RESOLVE, None);
+        debug!(files = candidate_count, per_file = fs_calls.per_file(candidate_count), ?fs_calls, "scan extract filesystem calls");
         if let Some(warmer) = warmer {
             let warmed = warmer.finish();
             debug!(

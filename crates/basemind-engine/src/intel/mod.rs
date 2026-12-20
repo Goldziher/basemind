@@ -119,10 +119,10 @@ pub(crate) mod python_semantic;
 pub mod resolve;
 /// The persisted per-file resolution cache: key, validity check and the read-or-compute entry point.
 pub(crate) mod resolve_cache;
+pub(crate) mod resolve_flush;
 /// Lua name uses bound to their declarations by the EmmyLua analyzer (feature `code-intel-lua`).
 #[cfg(feature = "code-intel-lua")]
 pub mod resolve_lua;
-pub(crate) mod resolve_flush;
 pub(crate) mod resolve_pass;
 /// Chunk layout for the resolve pass: same-content files share one resolution, heaviest first.
 pub(crate) mod resolve_schedule;

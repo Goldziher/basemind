@@ -169,7 +169,10 @@ fn the_clang_preset_follows_the_database_the_repository_holds() {
     clang.languages = vec!["cpp".to_string()];
     let at_root = plan(dir.path(), &config(vec![clang.clone()]));
     assert_eq!(planned(&at_root[0]).command.program, "scip-clang");
-    assert_eq!(planned(&at_root[0]).command.args, ["--compdb-path=compile_commands.json"]);
+    assert_eq!(
+        planned(&at_root[0]).command.args,
+        ["--compdb-path=compile_commands.json"]
+    );
 
     std::fs::create_dir_all(dir.path().join("build")).expect("mkdir");
     std::fs::write(dir.path().join("build/compile_commands.json"), "[]").expect("write");

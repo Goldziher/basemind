@@ -651,7 +651,10 @@ mod tests {
             max_footprint_mb: MaxFootprint::Mebibytes(4096),
             ..ResourcesConfig::default()
         };
-        assert_eq!(footprint.embed_memory_ceiling_bytes_from(none), Some(4096 * BYTES_PER_MB));
+        assert_eq!(
+            footprint.embed_memory_ceiling_bytes_from(none),
+            Some(4096 * BYTES_PER_MB)
+        );
         let off = ResourcesConfig {
             max_footprint_mb: MaxFootprint::Keyword(FootprintKeyword::Off),
             ..ResourcesConfig::default()

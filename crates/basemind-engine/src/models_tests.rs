@@ -180,7 +180,7 @@ fn a_cached_model_reports_the_files_a_bundle_carries() {
 
     let relatives: Vec<String> = files
         .iter()
-        .map(|file| file.relative.to_string_lossy().into_owned())
+        .map(|file| file.relative.to_string_lossy().replace('\\', "/"))
         .collect();
     assert_eq!(
         relatives,

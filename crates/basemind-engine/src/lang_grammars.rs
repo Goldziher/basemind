@@ -1,8 +1,10 @@
 //! The tree-sitter-language-pack grammar cache: where it lives, the one-shot bootstrap of the
 //! override languages, extra preloads, and cache listing and cleaning.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 use crate::lang::{LangError, LangId, OVERRIDE_LANGUAGES};
 
@@ -25,11 +27,11 @@ fn offline_refusal(missing: &[&str], cache_dir: Option<&std::path::Path>) -> Str
 pub(crate) fn refuse_offline_download(lang: &str) -> Result<(), LangError> {
     offline_gate(
         grammars_offline(),
-        || tree_sitter_language_pack::has_parser(lang),
+        || pack().has_parser(lang),
         || offline_refusal(&[lang], grammar_cache_dir().as_deref()),
     )
     .map_err(LangError::Download)?;
-    if !grammars_offline() && !tree_sitter_language_pack::has_parser(lang) {
+    if !grammars_offline() && !pack().has_parser(lang) {
         crate::grammar_pins::enforce_bundle_pin()?;
     }
     Ok(())
@@ -48,13 +50,13 @@ fn offline_gate(
     }
 }
 
-/// Point the language pack at this process's grammar cache, once, before its first use: the
-/// configured [`crate::config::engine::GrammarPolicy::cache_dir`], else
+/// The process's language pack, built once on its grammar cache: the configured
+/// [`crate::config::engine::GrammarPolicy::cache_dir`], else
 /// [`crate::data_root::DataRoot::grammars_dir`]. Every entry into the pack that can load or
-/// download a grammar calls it.
-pub(crate) fn configure_grammar_dir() {
-    static CONFIGURED: OnceLock<()> = OnceLock::new();
-    CONFIGURED.get_or_init(|| {
+/// download a grammar goes through it.
+pub(crate) fn pack() -> &'static tree_sitter_language_pack::Pack {
+    static PACK: OnceLock<tree_sitter_language_pack::Pack> = OnceLock::new();
+    PACK.get_or_init(|| {
         let dir = crate::config::engine::with(|config| {
             config
                 .grammars
@@ -62,14 +64,110 @@ pub(crate) fn configure_grammar_dir() {
                 .clone()
                 .unwrap_or_else(|| config.data_root.grammars_dir())
         });
-        let pack = tree_sitter_language_pack::PackConfig {
+        let config = tree_sitter_language_pack::PackConfig {
             cache_dir: Some(dir.clone()),
             ..Default::default()
         };
-        if let Err(error) = tree_sitter_language_pack::configure(&pack) {
+        tree_sitter_language_pack::Pack::with_config(config).unwrap_or_else(|error| {
             tracing::warn!(dir = %dir.display(), %error, "grammar cache directory not applied");
+            tree_sitter_language_pack::Pack::new()
+        })
+    })
+}
+
+/// Build the language pack on this process's grammar cache before its first use.
+pub(crate) fn configure_grammar_dir() {
+    let _ = pack();
+}
+
+/// How long one grammar may be retried while a concurrent download or load of it settles.
+const ACQUIRE_DEADLINE: Duration = Duration::from_secs(120);
+/// First pause between two attempts; it doubles up to [`ACQUIRE_MAX_BACKOFF`].
+const ACQUIRE_INITIAL_BACKOFF: Duration = Duration::from_millis(100);
+const ACQUIRE_MAX_BACKOFF: Duration = Duration::from_secs(2);
+/// After a grammar exhausted [`ACQUIRE_DEADLINE`], later requests for it fail at once for this long, so
+/// an unreachable download host costs one deadline per grammar and not one per file.
+const ACQUIRE_GIVE_UP_MEMORY: Duration = Duration::from_secs(60);
+
+/// Grammars that exhausted [`ACQUIRE_DEADLINE`], and when.
+static GAVE_UP: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Mutex::default);
+
+/// Whether the pack failed `error` for a reason another process's download may resolve: a held or
+/// timed-out cache lock, a library still being written, a failed or interrupted fetch. An unknown
+/// grammar, a bad configuration or a checksum mismatch will not change on retry.
+fn is_transient(error: &tree_sitter_language_pack::Error) -> bool {
+    use tree_sitter_language_pack::Error as PackError;
+    matches!(
+        error,
+        PackError::Download { .. }
+            | PackError::CacheLock(_)
+            | PackError::AcquisitionTimeout { .. }
+            | PackError::Io(_)
+            | PackError::DynamicLoad(_)
+            | PackError::NullLanguagePointer(_)
+            | PackError::CacheMiss(_)
+    )
+}
+
+/// Run `attempt` until it succeeds, fails with an error `transient` rejects, or `deadline` passes,
+/// pausing `pause` (doubling, capped at `max_pause`) between tries through `sleep`.
+fn retry_transient<T, E>(
+    deadline: Duration,
+    mut pause: Duration,
+    max_pause: Duration,
+    mut sleep: impl FnMut(Duration),
+    transient: impl Fn(&E) -> bool,
+    mut attempt: impl FnMut() -> Result<T, E>,
+) -> Result<T, E> {
+    let mut waited = Duration::ZERO;
+    loop {
+        match attempt() {
+            Err(error) if transient(&error) && waited < deadline => {
+                let step = pause.min(deadline - waited);
+                sleep(step);
+                waited += step;
+                pause = (pause * 2).min(max_pause);
+            }
+            outcome => return outcome,
         }
-    });
+    }
+}
+
+/// The tree-sitter language for `lang`, loading or downloading its grammar on first use.
+///
+/// Another process (a parallel scan, a daemon, a test binary) may be downloading the same grammar
+/// into the shared cache; the pack's cross-process lock makes this one wait, but the wait can end in
+/// a transient failure (a lock or fetch timeout, a library not yet visible). Such a failure is
+/// retried for [`ACQUIRE_DEADLINE`] instead of surfacing, since the caller would otherwise drop the
+/// file from the index. A grammar that stays unavailable is remembered for [`ACQUIRE_GIVE_UP_MEMORY`].
+pub(crate) fn acquire_language(lang: &str) -> Result<tree_sitter::Language, LangError> {
+    let remembered = GAVE_UP
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(lang)
+        .is_some_and(|at| at.elapsed() < ACQUIRE_GIVE_UP_MEMORY);
+    if remembered {
+        return Err(LangError::Download(format!(
+            "grammar {lang} is unavailable: another process is still downloading it or the download failed"
+        )));
+    }
+    let outcome = retry_transient(
+        ACQUIRE_DEADLINE,
+        ACQUIRE_INITIAL_BACKOFF,
+        ACQUIRE_MAX_BACKOFF,
+        std::thread::sleep,
+        is_transient,
+        || pack().language(lang),
+    );
+    outcome.map_err(|error| {
+        if is_transient(&error) {
+            GAVE_UP
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(lang.to_string(), Instant::now());
+        }
+        LangError::Pack(format!("{error}"))
+    })
 }
 
 /// Result of the one-shot grammar bootstrap.
@@ -107,11 +205,11 @@ pub fn ensure_grammars() -> Result<Arc<BootstrapSummary>, Arc<LangError>> {
     configure_grammar_dir();
     GRAMMAR_BOOTSTRAP
         .get_or_init(|| {
-            let cache_dir_str = tree_sitter_language_pack::cache_dir()
+            let cache_dir_str = pack().cache_dir()
                 .map_err(|e| Arc::new(LangError::Pack(format!("resolve cache dir: {e}"))))?;
             let cache_dir = PathBuf::from(&cache_dir_str);
 
-            let installed = tree_sitter_language_pack::downloaded_languages();
+            let installed = pack().downloaded_languages();
             let mut already_cached: Vec<String> = Vec::new();
             let mut missing: Vec<&'static str> = Vec::new();
             for &name in OVERRIDE_LANGUAGES {
@@ -129,7 +227,7 @@ pub fn ensure_grammars() -> Result<Arc<BootstrapSummary>, Arc<LangError>> {
                     ))));
                 }
                 crate::grammar_pins::enforce_bundle_pin().map_err(Arc::new)?;
-                tree_sitter_language_pack::prefetch(&missing)
+                pack().prefetch(missing.iter().map(|name| (*name).to_string()).collect())
                     .map_err(|e| Arc::new(LangError::Download(format!("{e}"))))?;
             }
             Ok(Arc::new(BootstrapSummary {
@@ -146,7 +244,7 @@ pub fn ensure_grammars() -> Result<Arc<BootstrapSummary>, Arc<LangError>> {
 /// Returns the names that were downloaded.
 pub fn ensure_extra_grammars(names: &[LangId]) -> Result<Vec<String>, LangError> {
     configure_grammar_dir();
-    let installed = tree_sitter_language_pack::downloaded_languages();
+    let installed = pack().downloaded_languages();
     let mut missing: Vec<&str> = names
         .iter()
         .copied()
@@ -164,26 +262,26 @@ pub fn ensure_extra_grammars(names: &[LangId]) -> Result<Vec<String>, LangError>
         )));
     }
     crate::grammar_pins::enforce_bundle_pin()?;
-    tree_sitter_language_pack::prefetch(&missing).map_err(|e| LangError::Download(format!("{e}")))?;
+    pack().prefetch(missing.iter().map(|name| (*name).to_string()).collect()).map_err(|e| LangError::Download(format!("{e}")))?;
     Ok(missing.into_iter().map(str::to_string).collect())
 }
 
 /// Languages currently downloaded in the tslp cache (does not hit the network).
 pub fn downloaded_languages() -> Vec<String> {
     configure_grammar_dir();
-    tree_sitter_language_pack::downloaded_languages()
+    pack().downloaded_languages()
 }
 
 /// Path to the tslp cache directory, if it can be resolved.
 pub fn grammar_cache_dir() -> Option<PathBuf> {
     configure_grammar_dir();
-    tree_sitter_language_pack::cache_dir().ok().map(PathBuf::from)
+    pack().cache_dir().ok().map(PathBuf::from)
 }
 
 /// Clear the tslp grammar cache. Forces re-download on next use.
 pub fn clean_grammar_cache() -> Result<(), LangError> {
     configure_grammar_dir();
-    tree_sitter_language_pack::clean_cache().map_err(|e| LangError::Pack(format!("{e}")))
+    pack().clean_cache().map_err(|e| LangError::Pack(format!("{e}")))
 }
 
 #[cfg(test)]
@@ -215,5 +313,66 @@ mod tests {
             offline_gate(false, || panic!("online, the cache is not probed"), refusal),
             Ok(())
         );
+    }
+
+    #[test]
+    fn a_transient_failure_is_retried_until_it_clears_and_the_pauses_double_to_the_cap() {
+        let mut pauses = Vec::new();
+        let mut calls = 0;
+        let outcome = retry_transient(
+            Duration::from_secs(60),
+            Duration::from_millis(100),
+            Duration::from_millis(300),
+            |pause| pauses.push(pause),
+            |error: &&str| *error == "busy",
+            || {
+                calls += 1;
+                if calls < 5 { Err("busy") } else { Ok(calls) }
+            },
+        );
+        assert_eq!(outcome, Ok(5));
+        let ms = |n| Duration::from_millis(n);
+        assert_eq!(pauses, vec![ms(100), ms(200), ms(300), ms(300)]);
+    }
+
+    #[test]
+    fn a_permanent_failure_is_not_retried() {
+        let mut calls = 0;
+        let outcome: Result<(), &str> = retry_transient(
+            Duration::from_secs(60),
+            Duration::from_millis(1),
+            Duration::from_millis(1),
+            |_| panic!("a permanent failure must not wait"),
+            |error: &&str| *error == "busy",
+            || {
+                calls += 1;
+                Err("unknown")
+            },
+        );
+        assert_eq!((outcome, calls), (Err("unknown"), 1));
+    }
+
+    #[test]
+    fn a_transient_failure_that_never_clears_stops_at_the_deadline() {
+        let mut slept = Duration::ZERO;
+        let outcome: Result<(), &str> = retry_transient(
+            Duration::from_millis(450),
+            Duration::from_millis(100),
+            Duration::from_millis(200),
+            |pause| slept += pause,
+            |_| true,
+            || Err("busy"),
+        );
+        assert_eq!((outcome, slept), (Err("busy"), Duration::from_millis(450)));
+    }
+
+    #[test]
+    fn only_failures_another_process_can_resolve_are_transient() {
+        use tree_sitter_language_pack::Error as PackError;
+        assert!(is_transient(&PackError::download("timed out")));
+        assert!(is_transient(&PackError::CacheLock("held".into())));
+        assert!(is_transient(&PackError::DynamicLoad("truncated".into())));
+        assert!(!is_transient(&PackError::LanguageNotFound("nope".into())));
+        assert!(!is_transient(&PackError::Config("bad".into())));
     }
 }

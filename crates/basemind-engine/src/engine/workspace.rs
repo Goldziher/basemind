@@ -43,6 +43,12 @@ impl Workspace {
 /// dropped.
 pub type WorkPin = Arc<dyn Fn() -> Box<dyn Send> + Send + Sync>;
 
+/// The pools of a workspace no engine configured: the process default, shared by all of them.
+fn unconfigured_pools() -> Arc<crate::engine::pools::EnginePools> {
+    static DEFAULT: std::sync::OnceLock<Arc<crate::engine::pools::EnginePools>> = std::sync::OnceLock::new();
+    Arc::clone(DEFAULT.get_or_init(Arc::default))
+}
+
 /// Whether the workspace's `status.json` records a partial or unresolved last scan. A missing or
 /// unreadable sidecar is not degraded: the empty-index checks above own the never-scanned case.
 fn last_scan_degraded(store: &Store) -> bool {
@@ -338,9 +344,10 @@ impl Workspace {
         }
     }
 
-    /// The pools and memory probe this workspace runs under: its engine's, else the process default.
+    /// The pools and memory probe this workspace runs under: its engine's, else the process default
+    /// (one shared value, so a baseline declared through it is seen by the scan that enters it).
     pub(crate) fn pools(&self) -> Arc<crate::engine::pools::EnginePools> {
-        self.pools.get().map_or_else(Arc::default, Arc::clone)
+        self.pools.get().map_or_else(unconfigured_pools, Arc::clone)
     }
 
     /// Take `sink` as this workspace's events sink, returning false when it already had one. The

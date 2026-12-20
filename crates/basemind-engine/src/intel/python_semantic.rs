@@ -678,7 +678,7 @@ impl<'a> Visitor<'a> for Checker<'a> {
         let bound = match pattern {
             Pattern::MatchAs(pattern) => pattern.name.as_ref(),
             Pattern::MatchStar(pattern) => pattern.name.as_ref(),
-            Pattern::MatchMapping(pattern) => pattern.rest.as_ref(),
+            Pattern::MatchMapping(pattern) => pattern.rest(),
             _ => None,
         };
         visitor::walk_pattern(self, pattern);

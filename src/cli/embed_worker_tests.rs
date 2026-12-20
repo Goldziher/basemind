@@ -237,8 +237,18 @@ fn only_a_held_worker_lock_yields_its_recorded_pid() {
     let live = workspaces.path().join("live");
     let stale = workspaces.path().join("stale");
     std::fs::create_dir_all(&stale).expect("stale dir");
-    std::fs::write(stale.join(WORKER_LOCK_FILE), "999999").expect("stale pid");
+    std::fs::write(stale.join(WORKER_PID_FILE), "999999").expect("stale pid");
     let _held = WorkerLock::take(&live).expect("take").expect("free lock");
     assert_eq!(running_worker_pids(workspaces.path()), vec![std::process::id()]);
     assert_eq!(held_worker_pid(&stale), None, "a dead worker's pid is never signalled");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_held_lock_of_a_worker_without_a_pid_file_yields_the_pid_in_the_lock_file() {
+    let cache = tempfile::tempdir().expect("cache");
+    std::fs::write(cache.path().join(WORKER_LOCK_FILE), "4242").expect("legacy pid");
+    let legacy = open_worker_lock(cache.path()).expect("open lock");
+    legacy.try_lock_exclusive().expect("hold lock");
+    assert_eq!(held_worker_pid(cache.path()), Some(4242));
 }
