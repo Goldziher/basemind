@@ -640,7 +640,10 @@ fn unchanged_file(
         && existing.language == lang
         && existing.extract_epoch >= extract::EXTRACT_EPOCH
         && existing.content_key.is_some()
-        && let Ok(meta) = std::fs::metadata(root.join(rel))
+        && let Ok(meta) = {
+            crate::fs_call_stats::note(crate::fs_call_stats::FsCall::UnchangedStat);
+            std::fs::metadata(root.join(rel))
+        }
     {
         // The cap outranks the unchanged shortcut: lowering `max_file_bytes` must evict an already
         // indexed file that is now too large, not keep reporting it `Unchanged`.

@@ -246,7 +246,12 @@ impl RustModules {
         let Some(helper) = &self.helper else {
             return built_in;
         };
-        if leaf.glob || matches!(built_in, ModuleTarget::External | ModuleTarget::SelfFile | ModuleTarget::InScope) {
+        if leaf.glob
+            || matches!(
+                built_in,
+                ModuleTarget::External | ModuleTarget::SelfFile | ModuleTarget::InScope
+            )
+        {
             return built_in;
         }
         let import = ImportEdge {

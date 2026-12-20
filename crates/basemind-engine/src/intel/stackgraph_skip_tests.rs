@@ -196,6 +196,13 @@ fn a_degraded_file_records_the_cause_the_build_failed_with() {
     let refs = resolve_file("java", std::path::Path::new("Big.java"), large.as_bytes(), true);
     assert_eq!(refs.degraded_reason, Some(DegradedReason::NodeCap));
     assert_eq!(refs.degraded_cause.as_deref(), Some("too_large"));
+    assert!(
+        refs.degraded_detail
+            .as_deref()
+            .is_some_and(|detail| detail.contains("too large or minified")),
+        "{:?}",
+        refs.degraded_detail
+    );
 
     let refs = resolve_file("java", std::path::Path::new("Bad.java"), &[0xff, 0xfe, 0x00], true);
     assert_eq!(refs.degraded_cause.as_deref(), Some("non_utf8"));
@@ -235,4 +242,14 @@ fn first_syntax_error_locates_the_broken_node() {
     assert_eq!(parse::first_syntax_error("python", b"x = 1\ny = 2\n"), None);
     let located = parse::first_syntax_error("python", b"x = 1\ny = (\n").expect("a parse error");
     assert!(located.starts_with("2:") || located.starts_with("3:"), "{located}");
+}
+
+#[test]
+fn a_recorded_detail_is_one_line_cut_at_a_character_boundary() {
+    assert_eq!(bounded_detail("steps=1 phases=2\nsecond line"), "steps=1 phases=2");
+    assert_eq!(bounded_detail(""), "");
+    let long = "é".repeat(MAX_RECORDED_DETAIL);
+    let cut = bounded_detail(&long);
+    assert_eq!(cut.len(), MAX_RECORDED_DETAIL);
+    assert!(cut.chars().all(|c| c == 'é'));
 }

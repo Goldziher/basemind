@@ -160,8 +160,13 @@ pub enum Grants {
 
 /// File name of the detached daemon's combined stdout/stderr log, inside the comms dir.
 pub const DAEMON_LOG_FILE: &str = "daemon.log";
-/// Size past which the log is rotated at spawn and trimmed while the daemon runs.
-pub const DAEMON_LOG_MAX_BYTES: u64 = 8 * 1024 * 1024;
+/// Size past which the log is rotated at spawn and trimmed while the daemon runs. One generation
+/// (`daemon.log.1`) is kept, so the log files hold at most about twice this plus what the daemon
+/// writes in one [`DAEMON_LOG_TRIM_EVERY`] interval.
+pub const DAEMON_LOG_MAX_BYTES: u64 = 4 * 1024 * 1024;
+/// How often a running daemon checks its log against [`DAEMON_LOG_MAX_BYTES`]. A debug-level log can
+/// grow several MiB a minute, so a long interval lets the log overshoot the cap many times over.
+pub const DAEMON_LOG_TRIM_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Where the daemon for `comms_dir` writes its log.
 pub fn daemon_log_path(comms_dir: &Path) -> PathBuf {
@@ -461,6 +466,36 @@ mod tests {
         trim_daemon_log(dir.path());
         assert_eq!(std::fs::metadata(&log).expect("trimmed").len(), 0);
         assert!(std::fs::metadata(dir.path().join("daemon.log.1")).expect(".1").len() > DAEMON_LOG_MAX_BYTES);
+    }
+
+    /// The log files stay bounded however long the daemon writes: each trim keeps one generation and
+    /// empties the live file, so the total never exceeds the cap twice over plus one interval's writes.
+    #[test]
+    fn repeated_trims_keep_the_log_files_under_twice_the_cap() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let log = daemon_log_path(dir.path());
+        let chunk = vec![b'x'; usize::try_from(DAEMON_LOG_MAX_BYTES).expect("fits") / 2 + 1];
+        let mut peak = 0;
+        for _ in 0..20 {
+            let mut file = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&log)
+                .expect("open");
+            std::io::Write::write_all(&mut file, &chunk).expect("write");
+            std::io::Write::write_all(&mut file, &chunk).expect("write");
+            trim_daemon_log(dir.path());
+            let total: u64 = ["daemon.log", "daemon.log.1"]
+                .iter()
+                .filter_map(|name| std::fs::metadata(dir.path().join(name)).ok())
+                .map(|meta| meta.len())
+                .sum();
+            peak = peak.max(total);
+        }
+        assert!(
+            peak <= 2 * (DAEMON_LOG_MAX_BYTES + 2),
+            "peak {peak} exceeds twice the cap"
+        );
     }
 
     /// Issue #62's root cause in one assertion: a daemon that inherits the spawner's cwd inherits

@@ -25,7 +25,7 @@ controlled-option = "0.4.1"
 either = "1.19"
 enumset = "1.1"
 fxhash = "0.2"
-itertools = "0.15"
+itertools = "0.16"
 lsp-positions = { package = "basemind-lsp-positions", version = "0.35.0", path = "../lsp-positions" }
 smallvec = { version = "1.16", features = ["union"] }
 thiserror = "2"

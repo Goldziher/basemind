@@ -158,6 +158,9 @@ where
     poll_interval: Duration,
     max_wait: Duration,
     admissions: &'static AdmissionState,
+    /// Whether the ceiling rises over the baseline a long pass declared ([`crate::footprint_floor`]).
+    /// Only a gate sampling the real footprint is; an injected sampler is compared as it reads.
+    floor_aware: bool,
     /// Where a wait is reported: the engine's sink, else the process default.
     events: crate::events::Sink,
 }
@@ -172,7 +175,7 @@ impl FootprintGate {
     /// (`"off"`, or auto with no detectable limit) yields a disabled gate whose
     /// [`admit`](FootprintGate::admit) is a no-op.
     pub fn new(setting: MaxFootprint) -> Self {
-        FootprintGate::with_sampler(setting.resolve_mb(), crate::sysres::phys_footprint)
+        FootprintGate::with_sampler(setting.resolve_mb(), crate::sysres::phys_footprint as fn() -> Option<u64>).floor_aware()
     }
 }
 
@@ -191,7 +194,26 @@ where
             poll_interval: DEFAULT_POLL_INTERVAL,
             max_wait: DEFAULT_MAX_WAIT,
             admissions: &GLOBAL_ADMISSIONS,
+            floor_aware: false,
             events: crate::events::Sink::process_default(),
+        }
+    }
+
+    /// Compare the footprint with the ceiling raised over the baseline of a long pass
+    /// ([`crate::footprint_floor`]). A gate on an injected sampler is compared as it reads.
+    #[must_use]
+    pub(crate) fn floor_aware(mut self) -> Self {
+        self.floor_aware = true;
+        self
+    }
+
+    /// The footprint above which an admission waits: the configured ceiling, raised over the
+    /// baseline of a long pass when that started above it.
+    fn ceiling_bytes(&self) -> u64 {
+        if self.floor_aware {
+            crate::footprint_floor::ceiling_for(self.limit_bytes)
+        } else {
+            self.limit_bytes
         }
     }
 
@@ -264,7 +286,7 @@ where
         loop {
             match (self.sampler)() {
                 None => return AdmitOutcome::Unavailable,
-                Some(footprint) if footprint <= self.limit_bytes => {
+                Some(footprint) if footprint <= self.ceiling_bytes() => {
                     return if parked {
                         note_wait(start, true, &self.events);
                         AdmitOutcome::Throttled
@@ -323,7 +345,7 @@ where
         loop {
             match (self.sampler)() {
                 None => return Admission::new(state, AdmitOutcome::Unavailable, None),
-                Some(footprint) if footprint <= self.limit_bytes => {
+                Some(footprint) if footprint <= self.ceiling_bytes() => {
                     let outcome = if parked {
                         note_wait(start, true, &self.events);
                         AdmitOutcome::Throttled

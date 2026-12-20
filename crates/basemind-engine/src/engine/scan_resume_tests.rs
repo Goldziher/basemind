@@ -128,3 +128,11 @@ fn settled_documents_excludes_those_still_owed() {
     assert_eq!(super::settled_documents(&owed, &HashSet::new()), 3);
     assert_eq!(super::settled_documents(&owed, &owed.iter().cloned().collect()), 0);
 }
+
+/// The log's remaining count never underflows when a pass embedded more than it first counted.
+#[test]
+fn remaining_documents_saturates_at_zero() {
+    assert_eq!(super::remaining_documents(10, 4), 6);
+    assert_eq!(super::remaining_documents(3, 3), 0);
+    assert_eq!(super::remaining_documents(3, 5), 0);
+}

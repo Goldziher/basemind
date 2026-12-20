@@ -32,6 +32,9 @@ pub struct DegradedFile {
     /// The specific cause behind `reason` when the engine reported one (`step_cap`, `syntax_error`, ...).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cause: Option<String>,
+    /// One bounded line behind `cause`: the budget counters or the first syntax error.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
 
 /// Files whose precise resolution engine gave up, per reason, with the first few paths.
@@ -92,9 +95,10 @@ impl DegradedResolution {
         let examples = self
             .examples
             .iter()
-            .map(|file| match &file.cause {
-                Some(cause) => format!("{} ({}: {cause})", file.path, file.reason),
-                None => format!("{} ({})", file.path, file.reason),
+            .map(|file| match (&file.cause, &file.detail) {
+                (Some(cause), Some(detail)) => format!("{} ({}: {cause}; {detail})", file.path, file.reason),
+                (Some(cause), None) => format!("{} ({}: {cause})", file.path, file.reason),
+                _ => format!("{} ({})", file.path, file.reason),
             })
             .collect::<Vec<_>>()
             .join(", ");
@@ -127,7 +131,7 @@ impl DegradedResolution {
         let mut by_reason: BTreeMap<String, usize> = BTreeMap::new();
         let mut by_cause: BTreeMap<String, usize> = BTreeMap::new();
         for (_, recorded) in &files {
-            let (reason, cause) = split_recorded(recorded);
+            let (reason, cause, _) = split_recorded(recorded);
             *by_reason.entry(reason.to_owned()).or_default() += 1;
             if let Some(cause) = cause {
                 *by_cause.entry(cause.to_owned()).or_default() += 1;
@@ -137,11 +141,12 @@ impl DegradedResolution {
             .into_iter()
             .take(EXAMPLE_FILES)
             .map(|(path, recorded)| {
-                let (reason, cause) = split_recorded(&recorded);
+                let (reason, cause, detail) = split_recorded(&recorded);
                 DegradedFile {
                     path,
                     reason: reason.to_owned(),
                     cause: cause.map(str::to_owned),
+                    detail: detail.map(str::to_owned),
                 }
             })
             .collect();
@@ -155,20 +160,30 @@ impl DegradedResolution {
     }
 }
 
-/// The recorded form of a file's degradation: the reason, then `:` and the cause when there is one.
+/// The recorded form of a file's degradation: the reason, then `:` and the cause when there is one,
+/// then a newline and the detail line when there is one.
 fn recorded(facts: &crate::intel::model::FileResolvedRefs) -> Option<String> {
     let reason = facts.degraded_reason?.as_str();
-    Some(match &facts.degraded_cause {
+    let mut recorded = match &facts.degraded_cause {
         Some(cause) => format!("{reason}:{cause}"),
         None => reason.to_owned(),
-    })
+    };
+    if let Some(detail) = facts.degraded_detail.as_deref().filter(|detail| !detail.is_empty()) {
+        recorded.push('\n');
+        recorded.push_str(detail);
+    }
+    Some(recorded)
 }
 
-/// Split a [`recorded`] value into the reason and the optional cause.
-fn split_recorded(recorded: &str) -> (&str, Option<&str>) {
-    match recorded.split_once(':') {
-        Some((reason, cause)) => (reason, Some(cause)),
+/// Split a [`recorded`] value into the reason, the optional cause and the optional detail.
+fn split_recorded(recorded: &str) -> (&str, Option<&str>, Option<&str>) {
+    let (head, detail) = match recorded.split_once('\n') {
+        Some((head, detail)) => (head, Some(detail)),
         None => (recorded, None),
+    };
+    match head.split_once(':') {
+        Some((reason, cause)) => (reason, Some(cause), detail),
+        None => (head, None, detail),
     }
 }
 
