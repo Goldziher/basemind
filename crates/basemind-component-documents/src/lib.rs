@@ -21,7 +21,7 @@ use basemind_component_protocol::{
 use xberg::ExtractInput;
 use xberg::core::config::ExtractionConfig;
 use xberg::core::config::processing::{ChunkerType, ChunkingConfig, TableChunkingMode};
-use xberg::core::config::{LanguageDetectionConfig, OutputFormat};
+use xberg::core::config::{LanguageDetectionConfig, OcrMode, OutputFormat};
 
 pub mod chunk;
 
@@ -503,12 +503,16 @@ fn config(chunking: bool, policy: &Policy) -> ExtractionConfig {
     ExtractionConfig {
         use_cache: false,
         output_format: OutputFormat::Markdown,
-        // OCR is the `ocr` feature; without it the flag keeps xberg from trying, exactly as a
+        // OCR is the `ocr` feature; without it the mode keeps xberg from trying, exactly as a
         // core built without `documents-ocr` does.
-        disable_ocr: !cfg!(feature = "ocr"),
+        ocr_mode: if cfg!(feature = "ocr") {
+            OcrMode::Auto
+        } else {
+            OcrMode::Disabled
+        },
         ocr: ocr_config(),
         chunking: chunking.then(|| ChunkingConfig {
-            max_characters: chunk::MAX_CHARACTERS,
+            max_size: chunk::MAX_CHARACTERS,
             overlap: chunk::OVERLAP,
             embedding: None,
             preset: None,
