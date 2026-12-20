@@ -91,3 +91,112 @@ fn a_component_fallback_is_appended_to_the_definition_note() {
         );
     }
 }
+
+#[test]
+fn a_ty_resolved_file_names_ty_and_the_reason_the_rules_gave_up() {
+    for (engine, reason, note) in [
+        (
+            ResolveEngine::Ty,
+            DegradedReason::NodeCap,
+            "resolution degraded for this file: node_cap (engine: ty)",
+        ),
+        (
+            ResolveEngine::Ty,
+            DegradedReason::Error,
+            "resolution degraded for this file: error (engine: ty)",
+        ),
+        (
+            ResolveEngine::TyStackgraph,
+            DegradedReason::Timeout,
+            "resolution degraded for this file: timeout (engine: ty_stackgraph)",
+        ),
+    ] {
+        assert_eq!(degraded_note(Some(engine), Some(reason)).as_deref(), Some(note));
+    }
+}
+
+#[test]
+fn a_file_both_ty_and_the_rules_resolved_gets_no_note() {
+    assert_eq!(degraded_note(Some(ResolveEngine::TyStackgraph), None), None);
+    assert_eq!(degraded_note(Some(ResolveEngine::Ty), None), None);
+}
+
+#[cfg(feature = "code-intel-ty")]
+mod hybrid {
+    use super::*;
+    use crate::config::PythonResolver;
+    use crate::intel::model::{FileResolvedRefs, GiveUp};
+    use crate::intel::python_hybrid::{NameEngine, Sides, resolve_with};
+
+    struct NoNames;
+
+    impl NameEngine for NoNames {
+        fn resolve_names(&self, _: &[u8]) -> Result<Vec<ResolvedEdge>, DegradedReason> {
+            Ok(Vec::new())
+        }
+    }
+
+    struct Failing;
+
+    impl NameEngine for Failing {
+        fn resolve_names(&self, _: &[u8]) -> Result<Vec<ResolvedEdge>, DegradedReason> {
+            Err(DegradedReason::Timeout)
+        }
+    }
+
+    fn rules_give_up(_: &[u8]) -> Result<FileResolvedRefs, GiveUp> {
+        Err(GiveUp {
+            reason: DegradedReason::NodeCap,
+            cause: Some("step_cap"),
+            detail: None,
+        })
+    }
+
+    fn rules_answer(_: &[u8]) -> Result<FileResolvedRefs, GiveUp> {
+        let mut facts = FileResolvedRefs::new("python");
+        facts.engine = Some(ResolveEngine::Stackgraph);
+        Ok(facts)
+    }
+
+    fn empty(_: &[u8]) -> FileResolvedRefs {
+        FileResolvedRefs::new("python")
+    }
+
+    fn no_attributes(_: &[u8]) -> Result<Vec<(u32, u32)>, DegradedReason> {
+        Ok(Vec::new())
+    }
+
+    fn sides(stackgraph: fn(&[u8]) -> Result<FileResolvedRefs, GiveUp>) -> Sides {
+        Sides {
+            stackgraph,
+            imports: empty,
+            locals: empty,
+            attribute_uses: no_attributes,
+        }
+    }
+
+    #[test]
+    fn the_definition_note_of_a_hybrid_file_whose_stack_graph_degraded_names_ty_and_node_cap() {
+        let facts = resolve_with(PythonResolver::Hybrid, Some(&NoNames), b"", &sides(rules_give_up));
+        assert_eq!(
+            degraded_note(facts.engine, facts.degraded_reason).as_deref(),
+            Some("resolution degraded for this file: node_cap (engine: ty)")
+        );
+    }
+
+    #[test]
+    fn the_definition_note_of_a_hybrid_file_whose_ty_degraded_names_the_rules_and_the_reason() {
+        let facts = resolve_with(PythonResolver::Hybrid, Some(&Failing), b"", &sides(rules_answer));
+        assert_eq!(
+            degraded_note(facts.engine, facts.degraded_reason).as_deref(),
+            Some("resolution degraded for this file: timeout (engine: stackgraph)")
+        );
+    }
+
+    #[test]
+    fn a_hybrid_file_both_engines_answered_has_no_definition_note() {
+        let facts = resolve_with(PythonResolver::Hybrid, Some(&NoNames), b"", &sides(rules_answer));
+        assert_eq!(facts.engine, Some(ResolveEngine::TyStackgraph));
+        assert_eq!(degraded_note(facts.engine, facts.degraded_reason), None);
+    }
+}

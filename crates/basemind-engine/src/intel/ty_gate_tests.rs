@@ -136,6 +136,18 @@ const NAME_CASES: &[Case] = &[
         expect: &[(("a.b.run", "a", 0), ("import a.c", "a", 0))],
         forbid: &[],
     },
+    Case {
+        name: "a plain name binds to the def statement's own name",
+        source: "def helper():\n    return 1\n\nresult = helper()  # call\n",
+        expect: &[(("= helper()", "helper", 0), ("def helper", "helper", 0))],
+        forbid: &[],
+    },
+    Case {
+        name: "a plain name binds to the class statement's own name",
+        source: "class Widget:\n    pass\n\nmade = Widget()  # call\n",
+        expect: &[(("= Widget()", "Widget", 0), ("class Widget", "Widget", 0))],
+        forbid: &[],
+    },
 ];
 
 fn resolve_pairs(
@@ -295,4 +307,45 @@ fn hybrid_answers_a_name_from_ty_and_an_attribute_from_the_stack_graph_never_bot
             .all(|edge| seen.insert((edge.use_start, edge.use_end, edge.def_start, edge.def_end))),
         "no edge is reported twice"
     );
+}
+
+/// What the stack-graph rules are held to on an attribute case, by case name. The mode is graded
+/// apart from ty: it resolves the member of `self` and keeps off the import binding of a module it
+/// cannot see into; a case not listed asserts nothing of it (the rules' attribute precision is
+/// measured over a corpus, not pinned per case).
+fn stackgraph_view(case: &Case) -> Case {
+    match case.name {
+        "self.x resolves to the assignment in __init__" => Case {
+            name: case.name,
+            source: case.source,
+            expect: &[(("self.m()", "m", 0), ("def m(self)", "m", 0))],
+            forbid: &[],
+        },
+        _ => Case {
+            name: case.name,
+            source: case.source,
+            expect: &[],
+            forbid: case.forbid,
+        },
+    }
+}
+
+fn stackgraph_edges(source: &[u8]) -> Result<Vec<ResolvedEdge>, DegradedReason> {
+    let facts = crate::intel::python_hybrid::resolve(PythonResolver::Stackgraph, source);
+    match (facts.engine, facts.degraded_reason) {
+        (Some(ResolveEngine::Stackgraph), None) => Ok(facts.intra),
+        (_, reason) => Err(reason.unwrap_or(DegradedReason::Unsupported)),
+    }
+}
+
+#[test]
+fn stackgraph_mode_attribute_cases_match_their_own_goldens() {
+    let _ = crate::lang::ensure_grammars();
+    if stackgraph_edges(b"x = 1\n").is_err() {
+        crate::testing::unavailable("BASEMIND_TEST_ALLOW_NO_GRAMMAR", "the stack-graph rules are unavailable");
+        return;
+    }
+    let cases: Vec<Case> = ATTRIBUTE_CASES.iter().map(stackgraph_view).collect();
+    let failed = failures(&cases, stackgraph_edges);
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
 }

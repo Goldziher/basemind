@@ -915,6 +915,31 @@ jobs:
           cargo run -q -p basemind-component-conformance --bin basemind-component-conformance -- \
             target/debug/basemind-component-fault fault 0.0.0
 
+  # ~keep `code-intel-ty` is outside `default` and `full`, so no test leg above compiles ty. The unit tests
+  # ~keep (goldens, failure arms, merge policy, determinism across processes), the scan-level tests of the
+  # ~keep `hybrid` mode and the dump example run here on one runner; the budgets and the corpus measurement
+  # ~keep stay in the opt-in `ty-gates` workflow.
+  ty-resolver:
+    name: ty resolver
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-rust
+      - name: Install system dependencies
+        uses: ./.github/actions/install-system-deps
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ty-resolver
+          cache-on-failure: true
+      - name: Engine tests of the ty engine and the hybrid policy
+        run: cargo test --locked -p basemind-engine --features code-intel-ty --lib -- ty_ python_hybrid --skip ty_budget
+      - name: Scan-level tests of the hybrid mode and the dump example
+        run: |
+          set -euo pipefail
+          cargo build --locked --example python_resolver_dump --features code-intel-ty
+          cargo test --locked --features "code-intel-ty code-intel-js" --test ty_resolve --test ty_dump_example
+
   # ~keep `ruby-prism` vendors a C99 parser built with `cc`. The release legs compile it through `full`
   # ~keep on darwin arm64, windows msvc and the manylinux gnu pair; this job checks the feature alone on
   # ~keep each of those targets and on musl, where nothing else builds it (#989).
