@@ -128,21 +128,78 @@ pub(crate) fn blob_exists(path: &Path) -> bool {
 }
 
 fn locate_in(layout: Layout, blobs_dir: &Path, hash_hex: &str, suffix: &str) -> PathBuf {
+    located_in(layout, blobs_dir, hash_hex, suffix, true).unwrap_or_else(|| layout.path(blobs_dir, hash_hex, suffix))
+}
+
+/// The path of the blob `<hash_hex><suffix>` where it exists, `None` when it exists nowhere: its
+/// path in place when it is there, else (when `check_displaced`) the other layout's, moved into
+/// place when that works. The answer is the probe's own, so the caller needs no second `stat`: an
+/// absent blob costs one probe, or two with `check_displaced`.
+pub(crate) fn locate_existing(
+    blobs_dir: &Path,
+    hash_hex: &str,
+    suffix: &str,
+    check_displaced: bool,
+) -> Option<PathBuf> {
+    located_in(current_layout(), blobs_dir, hash_hex, suffix, check_displaced)
+}
+
+fn located_in(layout: Layout, blobs_dir: &Path, hash_hex: &str, suffix: &str, check_displaced: bool) -> Option<PathBuf> {
     #[cfg(test)]
     counters::note_locate();
     let placed = layout.path(blobs_dir, hash_hex, suffix);
     if blob_exists(&placed) {
-        return placed;
+        return Some(placed);
     }
+    if check_displaced {
+        displaced_found(layout, blobs_dir, hash_hex, suffix, placed)
+    } else {
+        None
+    }
+}
+
+/// [`locate_blob`] for a caller whose open of the path in place has just failed with `NotFound`:
+/// the path in place is not probed again, only the other layout is.
+pub(crate) fn locate_after_miss(blobs_dir: &Path, hash_hex: &str, suffix: &str) -> PathBuf {
+    #[cfg(test)]
+    counters::note_locate();
+    let layout = current_layout();
+    let placed = layout.path(blobs_dir, hash_hex, suffix);
+    displaced_found(layout, blobs_dir, hash_hex, suffix, placed.clone()).unwrap_or(placed)
+}
+
+/// The blob's path when it exists in the layout other than `layout`: in place after a successful
+/// move (or when a racing writer published it there), else where it lies.
+fn displaced_found(layout: Layout, blobs_dir: &Path, hash_hex: &str, suffix: &str, placed: PathBuf) -> Option<PathBuf> {
     let displaced = layout.other().path(blobs_dir, hash_hex, suffix);
     if !blob_exists(&displaced) {
-        return placed;
+        return None;
     }
     if move_blob(&displaced, &placed) || blob_exists(&placed) {
-        placed
+        Some(placed)
     } else {
-        displaced
+        Some(displaced)
     }
+}
+
+/// Whether `blobs_dir` holds anything of the layout this binary does not use: a flat blob file
+/// directly in a sharded namespace, a bucket directory in a flat one. A directory that cannot be
+/// read answers `true`. A namespace of one layout only needs no probe of the other for an absent
+/// blob.
+pub(crate) fn other_layout_present(blobs_dir: &Path) -> bool {
+    let sharded = uses_sharded_layout();
+    let Ok(entries) = std::fs::read_dir(blobs_dir) else {
+        return true;
+    };
+    entries.filter_map(Result::ok).any(|entry| {
+        entry.file_type().map_or(true, |kind| {
+            if sharded {
+                !kind.is_dir()
+            } else {
+                kind.is_dir() && entry.file_name().to_str().is_some_and(is_shard_name)
+            }
+        })
+    })
 }
 
 /// Run `op` on the blob `<hash_hex><suffix>`, opening its path in this binary's layout first so a

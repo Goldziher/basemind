@@ -6,7 +6,7 @@
 //! listed once into a set of file names, and a name in the set is present without a filesystem call.
 //!
 //! The set only ever answers "yes". A name that is not in it is looked up on the filesystem
-//! ([`locate_blob`], which also moves a blob of the other layout into place), so a blob written
+//! ([`locate_existing`], which also moves a blob of the other layout into place), so a blob written
 //! after the listing, by this process or another, is still found; a found blob joins the set.
 //! Writes by this process add their name ([`BlobPresence::note_written`]).
 //!
@@ -24,7 +24,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, RwLock, Weak};
 use std::time::{Duration, Instant};
 
-use crate::store_blob_layout::{blob_path, locate_blob};
+use crate::store_blob_layout::{blob_path, locate_existing, other_layout_present};
 
 /// How long a directory listing is trusted before it is taken again, so a blob another process
 /// deleted does not stay "present" for a long-lived process.
@@ -50,6 +50,9 @@ pub struct BlobPresence {
     listings: RwLock<HashMap<PathBuf, Listing>>,
     listed: AtomicU64,
     probed: AtomicU64,
+    /// Whether the namespace holds blobs of the layout this binary does not use, and when that was
+    /// read. Without any, an absent blob needs no probe of the other layout.
+    other_layout: Mutex<Option<(Instant, bool)>>,
 }
 
 /// One cache per blob directory in the process, so a sweep that holds only the directory reaches
@@ -63,6 +66,7 @@ impl BlobPresence {
             listings: RwLock::new(HashMap::new()),
             listed: AtomicU64::new(0),
             probed: AtomicU64::new(0),
+            other_layout: Mutex::new(None),
         }
     }
 
@@ -128,9 +132,25 @@ impl BlobPresence {
         self.probed.load(Ordering::Relaxed)
     }
 
+    /// One filesystem probe in place, plus one in the other layout only when the namespace holds
+    /// blobs of it. The probe's own answer is the result: no second `stat` confirms it.
     fn probe(&self, hash_hex: &str, suffix: &str) -> bool {
         self.probed.fetch_add(1, Ordering::Relaxed);
-        crate::store_blob_layout::blob_exists(&locate_blob(&self.dir, hash_hex, suffix))
+        locate_existing(&self.dir, hash_hex, suffix, self.other_layout_possible()).is_some()
+    }
+
+    /// Whether a blob may lie in the other layout, re-read once the [`LISTING_TTL`] has passed so a
+    /// release of the other layout that starts writing there is noticed.
+    fn other_layout_possible(&self) -> bool {
+        let mut cached = self.other_layout.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((read, possible)) = *cached
+            && read.elapsed() < LISTING_TTL
+        {
+            return possible;
+        }
+        let possible = other_layout_present(&self.dir);
+        *cached = Some((Instant::now(), possible));
+        possible
     }
 
     fn is_listed(&self, bucket: &Path, name: &str) -> bool {

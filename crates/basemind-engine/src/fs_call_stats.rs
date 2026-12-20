@@ -80,7 +80,41 @@ static COUNTERS: FsCounters = FsCounters::new();
 
 /// Count one call of kind `call`.
 pub(crate) fn note(call: FsCall) {
+    #[cfg(test)]
+    if isolated::note(call) {
+        return;
+    }
     COUNTERS.note(call);
+}
+
+/// A thread's own counters for a test: the process-wide set is bumped by every scan test running
+/// beside it, so an exact figure is read from a set only the measuring thread feeds.
+#[cfg(test)]
+pub(crate) mod isolated {
+    use std::cell::RefCell;
+
+    use super::{FsCall, FsCallSnapshot, FsCounters};
+
+    thread_local! {
+        static ACTIVE: RefCell<Option<FsCounters>> = const { RefCell::new(None) };
+    }
+
+    pub(super) fn note(call: FsCall) -> bool {
+        ACTIVE.with(|active| {
+            active.borrow().as_ref().is_some_and(|counters| {
+                counters.note(call);
+                true
+            })
+        })
+    }
+
+    /// Run `work` and return its result with the calls this thread counted while it ran.
+    pub(crate) fn measure<T>(work: impl FnOnce() -> T) -> (T, FsCallSnapshot) {
+        ACTIVE.with(|active| *active.borrow_mut() = Some(FsCounters::default()));
+        let result = work();
+        let calls = ACTIVE.with(|active| active.borrow_mut().take()).map(|counters| counters.take());
+        (result, calls.unwrap_or_default())
+    }
 }
 
 /// The counters at one moment.

@@ -235,3 +235,56 @@ fn blob_files_of_a_missing_directory_is_empty() {
     let tmp = tempfile::tempdir().unwrap();
     assert!(blob_files(&tmp.path().join("absent")).unwrap().is_empty());
 }
+
+/// The open in place already failed, so only the other layout is probed: one `stat` for an absent
+/// blob, not the two a full `locate_blob` makes.
+#[test]
+fn a_miss_in_place_costs_one_probe_of_the_other_layout() {
+    let tmp = tempfile::tempdir().unwrap();
+
+    let (found, calls) = crate::fs_call_stats::isolated::measure(|| locate_after_miss(tmp.path(), HASH, FM));
+
+    assert_eq!(found, blob_path(tmp.path(), HASH, FM));
+    assert_eq!(calls.presence_probes, 1);
+}
+
+#[test]
+fn a_miss_in_place_finds_and_moves_a_twin_of_the_other_layout() {
+    let tmp = tempfile::tempdir().unwrap();
+    touch(&displaced_blob_path(tmp.path(), HASH, FM));
+
+    let found = locate_after_miss(tmp.path(), HASH, FM);
+
+    assert_eq!(found, blob_path(tmp.path(), HASH, FM));
+    assert!(found.is_file(), "the twin was moved into place");
+}
+
+#[test]
+fn locate_existing_answers_from_its_own_probe_and_skips_the_other_layout_on_request() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (absent, calls) = crate::fs_call_stats::isolated::measure(|| locate_existing(tmp.path(), HASH, FM, false));
+    assert_eq!(absent, None);
+    assert_eq!(calls.presence_probes, 1);
+
+    let (absent, calls) = crate::fs_call_stats::isolated::measure(|| locate_existing(tmp.path(), HASH, FM, true));
+    assert_eq!(absent, None);
+    assert_eq!(calls.presence_probes, 2);
+
+    let placed = blob_path(tmp.path(), HASH, FM);
+    touch(&placed);
+    let (present, calls) = crate::fs_call_stats::isolated::measure(|| locate_existing(tmp.path(), HASH, FM, true));
+    assert_eq!(present, Some(placed));
+    assert_eq!(calls.presence_probes, 1, "a blob in place costs one probe");
+}
+
+#[test]
+fn other_layout_present_sees_only_a_twin_of_the_layout_not_in_use() {
+    let tmp = tempfile::tempdir().unwrap();
+    assert!(!other_layout_present(tmp.path()), "an empty namespace holds no twin");
+
+    touch(&blob_path(tmp.path(), HASH, FM));
+    assert!(!other_layout_present(tmp.path()), "blobs in place are not twins");
+
+    touch(&displaced_blob_path(tmp.path(), HASH, FM));
+    assert!(other_layout_present(tmp.path()));
+}

@@ -278,3 +278,45 @@ fn a_chunk_peek_of_a_blob_in_place_makes_no_layout_probe() {
 
     assert_eq!(counters::take().0, 0, "a peek costs the one read, no locate_blob stat");
 }
+
+/// The scanner's cold per-blob sequence (is it present, then write it) makes at most two
+/// filesystem probes per blob and creates each blob once.
+#[test]
+fn a_cold_write_of_distinct_blobs_makes_at_most_two_probes_each() {
+    const BLOBS: usize = 24;
+    let tmp = tempfile::tempdir().unwrap();
+    let store = open_store(tmp.path());
+    let hashes: Vec<String> = (0..BLOBS).map(|n| hash_hex(&format!("f{n:03}"))).collect();
+
+    let (_, calls) = crate::fs_call_stats::isolated::measure(|| {
+        for hash in &hashes {
+            assert!(!store.filemap_blob_present(hash));
+            store.write_filemap_hex(hash, &l1(), None).expect("write blob");
+        }
+    });
+
+    assert!(
+        calls.presence_probes <= 2 * BLOBS as u64,
+        "{} probes for {BLOBS} blobs",
+        calls.presence_probes
+    );
+    assert_eq!(calls.blob_creates, BLOBS as u64, "each blob is created once");
+    assert_eq!(calls.blob_renames, 0);
+}
+
+/// A blob written earlier is still seen as present and intact, and writing it again changes nothing.
+#[test]
+fn a_blob_already_in_the_store_is_still_detected() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = open_store(tmp.path());
+    let hash = hash_hex("d000");
+    store.write_filemap_hex(&hash, &l1(), None).expect("write blob");
+
+    assert!(store.filemap_blob_present(&hash));
+    assert!(store.filemap_blob_is_intact(&hash));
+    let (_, calls) = crate::fs_call_stats::isolated::measure(|| {
+        store.write_filemap_hex(&hash, &l1(), None).expect("rewrite blob");
+    });
+    assert_eq!(calls.blob_creates, 0, "an intact blob is not created again");
+    assert_eq!(calls.blob_renames, 0);
+}

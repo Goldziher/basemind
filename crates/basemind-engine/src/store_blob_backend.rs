@@ -12,7 +12,9 @@ use std::time::SystemTime;
 use crate::hashing::{Hash, from_hex, hex};
 use crate::store::StoreError;
 use crate::store_blob::{blob_bytes_complete, read_if_exists, write_blob_bytes};
-use crate::store_blob_layout::{blob_files, blob_path, displaced_blob_path, locate_blob, with_located};
+use crate::store_blob_layout::{
+    blob_files, blob_path, displaced_blob_path, locate_after_miss, locate_blob, with_located,
+};
 
 /// The file-suffix tier of a blob: which record the content hash names. (`BlobKind` names the
 /// envelope kind inside the file.)
@@ -321,7 +323,7 @@ impl BlobStore for FsBlobStore {
             // length in its envelope, so it is refused here rather than served as a blob.
             return Ok(blob_bytes_complete(&bytes).then_some(bytes));
         }
-        match read_if_exists(&locate_blob(&self.dir, &hash_hex, tier.suffix()))? {
+        match read_if_exists(&locate_after_miss(&self.dir, &hash_hex, tier.suffix()))? {
             Some(bytes) if blob_bytes_complete(&bytes) => Ok(Some(bytes)),
             Some(_) | None => Ok(None),
         }
@@ -334,7 +336,7 @@ impl BlobStore for FsBlobStore {
         if let Some(found) = read_prefix_bytes(&blob_path(&self.dir, &hash_hex, tier.suffix()), max)? {
             return Ok(Some(found));
         }
-        read_prefix_bytes(&locate_blob(&self.dir, &hash_hex, tier.suffix()), max)
+        read_prefix_bytes(&locate_after_miss(&self.dir, &hash_hex, tier.suffix()), max)
     }
 
     fn put(&self, tier: BlobTier, hash: &Hash, bytes: &[u8]) -> Result<(), StoreError> {
