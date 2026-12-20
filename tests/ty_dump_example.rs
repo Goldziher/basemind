@@ -8,7 +8,7 @@
 #![cfg(feature = "code-intel-ty")]
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 
 const RUN_HEADER: &str = "engine\twall_ms\tpeak_rss_kb\tfiles\tfailed_files\tedges";
@@ -20,16 +20,18 @@ const HELPERS: &str =
 
 fn example() -> PathBuf {
     let exe = std::env::current_exe().expect("this test binary");
-    let profile_dir = exe.parent().and_then(Path::parent).expect("target/<profile>/deps");
-    let binary = profile_dir
-        .join("examples")
-        .join(format!("python_resolver_dump{}", std::env::consts::EXE_SUFFIX));
-    assert!(
-        binary.is_file(),
-        "{} is missing: build it with `cargo build --example python_resolver_dump --features code-intel-ty`",
-        binary.display()
-    );
-    binary
+    let name = format!("python_resolver_dump{}", std::env::consts::EXE_SUFFIX);
+    // The test binary sits in `deps/` or, with a separate build directory, under `build/<pkg>/<hash>/`;
+    // the example is in `examples/` of the profile directory above either.
+    exe.ancestors()
+        .map(|dir| dir.join("examples").join(&name))
+        .find(|binary| binary.is_file())
+        .unwrap_or_else(|| {
+            panic!(
+                "{name} is missing under any parent of {}: build it with `cargo build --example python_resolver_dump --features code-intel-ty`",
+                exe.display()
+            )
+        })
 }
 
 fn dump(args: &[&str]) -> String {
