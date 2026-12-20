@@ -102,6 +102,38 @@ fn every_import_binding_matches_the_import_edge_local_start() {
 }
 
 #[test]
+fn import_edges_and_ty_edges_agree_on_every_binding_in_both_directions() {
+    let _ = crate::lang::ensure_grammars();
+    let source = "import a.b as n\nfrom m import x as y\nimport p.q\nprint(n, y, p)\n";
+    let mut facts = crate::intel::model::FileResolvedRefs::new("python");
+    crate::intel::stackgraph::populate_imports_exports("python", source.as_bytes(), &mut facts);
+    if facts.imports.is_empty() {
+        crate::testing::unavailable("BASEMIND_TEST_ALLOW_NO_GRAMMAR", "the python grammar is unavailable");
+        return;
+    }
+    let expected = [
+        (locate(source, "(n, y, p)", "n", 0), locate(source, "as n", "n", 0)),
+        (locate(source, "(n, y, p)", "y", 0), locate(source, "as y", "y", 0)),
+        (locate(source, "(n, y, p)", "p", 0), locate(source, "p.q", "p", 0)),
+    ];
+
+    let mut edges = pairs(&names(source));
+    edges.sort_unstable();
+    let mut wanted = expected.to_vec();
+    wanted.sort_unstable();
+    assert_eq!(edges, wanted, "ty binds each use to the binding identifier of its import");
+
+    let mut local_starts: Vec<u32> = facts.imports.iter().map(|import| import.local_start).collect();
+    local_starts.sort_unstable();
+    let mut definition_starts: Vec<u32> = expected.iter().map(|(_, definition)| definition.0).collect();
+    definition_starts.sort_unstable();
+    assert_eq!(
+        local_starts, definition_starts,
+        "every ImportEdge::local_start is the definition span of the ty edge of its use, and no other import is recorded"
+    );
+}
+
+#[test]
 fn a_reused_database_gives_the_same_edges_as_a_fresh_one() {
     let first = "import os\nclass A:\n    pass\nx = A()\n";
     let second = "import json\ny = json.dumps({})\nz = y\n";

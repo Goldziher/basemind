@@ -674,12 +674,21 @@ fn stage_facts(index_db: &IndexDb, facts: &[(String, FileResolvedRefs)]) -> bool
 /// This is the projection the whole chunking rests on: `FileFacts` has no `intra` field, so what
 /// accumulates across chunks *cannot* be the O(corpus) edge set — only the import/export lists and
 /// the import-bound slice of `intra`, which is the part the join actually needs.
+///
+/// Files of a language with no specifier resolver (`SpecifierResolver::supports`) are not kept
+/// either: they are never an importer of the join, and the one way the join reaches such a file, as
+/// the target a JS or Python specifier names, reads it through the catalogue, which loads its
+/// facts from the persisted blob on demand. A Rust, Go, C or C++ corpus, whose files import and
+/// export the most, therefore keeps nothing resident for them.
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 fn harvest_cross_file_facts(
     facts: Vec<(String, FileResolvedRefs)>,
     out: &mut ahash::AHashMap<String, crate::intel::xfile::FileFacts>,
 ) {
     for (rel, refs) in facts {
+        if !crate::intel::resolver::SpecifierResolver::supports(&refs.language) {
+            continue;
+        }
         if refs.imports.is_empty() && refs.exports.is_empty() && refs.reexports.is_empty() {
             continue;
         }

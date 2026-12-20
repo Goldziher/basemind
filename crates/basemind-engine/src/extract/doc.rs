@@ -397,6 +397,7 @@ mod tests {
     use super::*;
     use crate::backpressure::DocPhase;
     use crate::config::{KeywordsConfig, NerBackend, NerConfig, SummarizationConfig};
+    use xberg::core::config::OcrMode;
     use xberg::core::config::processing::ChunkerType;
     use xberg::types::{HeadingContext, HeadingLevel};
 
@@ -473,7 +474,7 @@ mod tests {
         );
         assert!(x.summarization.is_some(), "Full keeps summarisation");
         assert_eq!(
-            x.disable_ocr,
+            matches!(x.ocr_mode, OcrMode::Disabled),
             !crate::extract::doc_tiers::ocr_compiled(),
             "Full leaves OCR on exactly when the tier is compiled in"
         );
@@ -487,7 +488,7 @@ mod tests {
         assert!(x.keywords.is_none(), "CodeOnly forces keywords off");
         assert!(x.ner.is_none(), "CodeOnly forces NER off");
         assert!(x.summarization.is_none(), "CodeOnly forces summarisation off");
-        assert!(x.disable_ocr, "CodeOnly disables OCR");
+        assert!(matches!(x.ocr_mode, OcrMode::Disabled), "CodeOnly disables OCR");
         assert!(x.chunking.as_ref().and_then(|c| c.embedding.as_ref()).is_none());
     }
 
@@ -498,7 +499,7 @@ mod tests {
         assert!(x.keywords.is_none(), "None strips keywords");
         assert!(x.ner.is_none(), "None strips NER");
         assert!(x.summarization.is_none(), "None strips summarisation");
-        assert!(x.disable_ocr, "None disables OCR");
+        assert!(matches!(x.ocr_mode, OcrMode::Disabled), "None disables OCR");
         assert!(
             x.chunking.as_ref().and_then(|c| c.embedding.as_ref()).is_none(),
             "None skips embeddings entirely even when embed = true"

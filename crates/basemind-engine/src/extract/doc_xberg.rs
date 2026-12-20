@@ -2,7 +2,7 @@
 
 use xberg::LanguageDetectionConfig;
 use xberg::core::config::processing::{ChunkerType, ChunkingConfig};
-use xberg::core::config::{ConcurrencyConfig, ExtractionConfig};
+use xberg::core::config::{ConcurrencyConfig, ExtractionConfig, OcrMode};
 use xberg::extractors::security::SecurityLimits;
 
 use super::doc::DocConfig;
@@ -17,7 +17,7 @@ impl DocConfig {
         );
         // Tables repeat their header in every chunk they are split over (ADR-0029 rule 10).
         let chunking = ChunkingConfig {
-            max_characters: self.max_characters,
+            max_size: self.max_characters,
             overlap: self.overlap,
             embedding: None,
             preset: self.embedding_preset.clone(),
@@ -72,7 +72,7 @@ impl DocConfig {
             keywords,
             ner,
             summarization,
-            disable_ocr,
+            ocr_mode: if disable_ocr { OcrMode::Disabled } else { OcrMode::Auto },
             acceleration: crate::embeddings::acceleration(self.onnx_provider),
             concurrency,
             extraction_timeout_secs: Some(self.extraction_timeout_secs),

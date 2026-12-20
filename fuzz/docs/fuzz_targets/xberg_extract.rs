@@ -39,7 +39,7 @@ fn runtime() -> &'static tokio::runtime::Runtime {
 
 fn config(chunked: bool) -> ExtractionConfig {
     let chunking = chunked.then(|| ChunkingConfig {
-        max_characters: 1000,
+        max_size: 1000,
         overlap: 200,
         embedding: None,
         chunker_type: ChunkerType::Markdown,
@@ -48,7 +48,7 @@ fn config(chunked: bool) -> ExtractionConfig {
     });
     ExtractionConfig {
         use_cache: false,
-        disable_ocr: true,
+        ocr_mode: xberg::core::config::OcrMode::Disabled,
         chunking,
         extraction_timeout_secs: Some(TIMEOUT_SECS),
         security_limits: Some(SecurityLimits {
