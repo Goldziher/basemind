@@ -169,6 +169,7 @@ impl HostedStacks for ReadStacks {
         }
         if let Ok(mut held) = slot.slot.try_lock() {
             *held = None;
+            crate::allocator::request_release();
         }
     }
 
@@ -203,6 +204,8 @@ impl Drop for ServeConnGuard {
         // connect: a long session must not leave a stack that looks as old as the session.
         self.entry.touch();
         self.slot.active_conns.fetch_sub(1, Ordering::AcqRel);
+        // A session's per-connection buffers are freed here; the idle sweep returns their pages.
+        crate::allocator::request_release();
     }
 }
 
@@ -386,6 +389,8 @@ impl WorkspacePool {
         // resolves a stack on every request — so trimming on the cache-hit path would walk the pool
         // once per request to discover there is nothing to do. ~keep
         if built {
+            // The build decodes the file map into transients that outlive nothing; hand them back on the next idle sweep.
+            crate::allocator::request_release();
             self.trim_warm_read_stacks(entry.key());
         }
         Ok((shared, conn))

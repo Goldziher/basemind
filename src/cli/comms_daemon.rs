@@ -25,6 +25,10 @@ const PRUNE_EVERY: std::time::Duration = std::time::Duration::from_secs(60 * 60)
 /// so it runs often enough to keep up with a busy store.
 const AGENT_SWEEP_EVERY: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 
+/// How often the daemon returns free allocator pages to the OS if a session or read-stack event asked
+/// for it since the last tick, so a connect/disconnect burst settles within one tick of ending.
+const ALLOCATOR_RELEASE_EVERY: std::time::Duration = std::time::Duration::from_secs(15);
+
 /// How often the hosted-read-stack sweep runs. Two orders tighter than [`PRUNE_EVERY`] because it
 /// sheds something two orders larger: an hourly clock would leave an O(corpus) read stack resident
 /// for up to an hour past its last use, which is exactly the residency the sweep exists to bound.
@@ -317,6 +321,24 @@ pub fn run() -> Result<()> {
                 if dropped > 0 {
                     tracing::info!(dropped, "daemon: shed idle hosted read stacks from RAM");
                     crate::allocator::release_unused_memory();
+                }
+            }
+        });
+
+        // One task turns the release requests of session and read-stack events into at most one
+        // collect per tick, so a reconnect storm pays for none and the last transient still goes
+        // back to the OS. ~keep
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(ALLOCATOR_RELEASE_EVERY);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            tick.tick().await;
+            loop {
+                tick.tick().await;
+                if tokio::task::spawn_blocking(crate::allocator::release_if_requested)
+                    .await
+                    .unwrap_or(false)
+                {
+                    tracing::debug!("daemon: returned free allocator pages after session or stack events");
                 }
             }
         });
