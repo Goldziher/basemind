@@ -1,5 +1,5 @@
 use super::*;
-use crate::store_blob_layout::{blob_path, displaced_blob_path};
+use crate::store_blob_layout::{blob_path, displaced_blob_path, locate_blob};
 
 const FM: &str = ".fm.msgpack";
 const CHUNK: &str = ".chunk.msgpack";
@@ -183,4 +183,34 @@ fn the_cached_answer_equals_the_uncached_one() {
             }
         }
     }
+}
+
+/// A namespace of one layout makes one probe for an absent blob, not one per layout.
+#[test]
+fn an_absent_blob_costs_one_probe_when_the_namespace_has_one_layout() {
+    let tmp = tempfile::tempdir().unwrap();
+    put(tmp.path(), &hash("ab", 1), FM);
+    let cache = BlobPresence::new(tmp.path());
+    let absent = hash("ab", 2);
+
+    let (found, calls) = crate::fs_call_stats::isolated::measure(|| cache.contains(&absent, FM));
+
+    assert!(!found);
+    assert_eq!(calls.presence_probes, 1);
+}
+
+/// A blob already in the store is still detected after the in-memory listing was taken without it.
+#[test]
+fn a_blob_already_present_is_detected_with_one_probe() {
+    let tmp = tempfile::tempdir().unwrap();
+    put(tmp.path(), &hash("ab", 1), FM);
+    let cache = BlobPresence::new(tmp.path());
+    assert!(cache.contains(&hash("ab", 1), FM));
+    let late = hash("ab", 2);
+    put(tmp.path(), &late, FM);
+
+    let (found, calls) = crate::fs_call_stats::isolated::measure(|| cache.contains(&late, FM));
+
+    assert!(found);
+    assert_eq!(calls.presence_probes, 1);
 }
