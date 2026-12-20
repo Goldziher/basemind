@@ -428,7 +428,7 @@ fn resolve_in_chunks(
     precise: bool,
     footprint: MaxFootprint,
     events: &crate::events::Sink,
-    harvest: impl FnMut(Vec<(String, FileResolvedRefs)>),
+    harvest: impl FnMut(Vec<(String, FileResolvedRefs)>) + Send,
 ) -> bool {
     // The admission point the primary scan's drive loop has and this pass lacked: before each chunk
     // is computed, park (bounded) while the process is over its footprint ceiling, so the previous
