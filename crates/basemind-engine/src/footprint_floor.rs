@@ -61,6 +61,40 @@ impl Drop for FloorGuard {
     }
 }
 
+/// The scope of one whole-tree pass: its engine's pools entered on the thread that drives it, and
+/// the footprint it starts from declared as its baseline unless an outer pass already declared one.
+///
+/// A pass run by a daemon's workspace pool has no engine in scope, so the baseline an outer owner
+/// declared on the engine's pools was never read by its gates and every chunk waited out the gate
+/// for memory the pass did not allocate. Dropping the scope restores both.
+#[must_use = "the scope applies only while it is held"]
+pub(crate) struct PassScope {
+    // Declared before `_entered` so the baseline is restored while the pools are still in scope.
+    _floor: Option<FloorGuard>,
+    _entered: crate::engine::pools::Entered,
+}
+
+impl PassScope {
+    /// Enter `pools` and, when no baseline stands, take the footprint they read now as the baseline.
+    pub(crate) fn begin(pools: &Arc<EnginePools>) -> Self {
+        let floor = (pools.footprint_baseline() == 0).then(|| FloorGuard::measure(pools));
+        Self {
+            _floor: floor,
+            _entered: crate::engine::pools::enter(pools),
+        }
+    }
+
+    /// [`Self::begin`] with the footprint supplied, for tests.
+    #[cfg(test)]
+    pub(crate) fn begin_at(pools: &Arc<EnginePools>, baseline: u64) -> Self {
+        let floor = (pools.footprint_baseline() == 0).then(|| FloorGuard::at(pools, baseline));
+        Self {
+            _floor: floor,
+            _entered: crate::engine::pools::enter(pools),
+        }
+    }
+}
+
 #[cfg(test)]
 #[path = "footprint_floor_tests.rs"]
 mod tests;

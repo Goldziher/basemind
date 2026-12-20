@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use super::{FloorGuard, ceiling_for, effective_ceiling};
+use super::{FloorGuard, PassScope, ceiling_for, effective_ceiling};
 use crate::engine::pools::{self, EnginePools};
 
 const MB: u64 = 1024 * 1024;
@@ -48,4 +48,25 @@ fn a_nested_guard_restores_the_baseline_it_replaced() {
 #[test]
 fn no_engine_in_scope_leaves_the_limit() {
     assert_eq!(ceiling_for(3072 * MB), 3072 * MB);
+}
+
+#[test]
+fn a_pass_scope_raises_the_ceiling_a_gate_outside_any_engine_reads() {
+    let pools = Arc::new(EnginePools::default());
+    assert_eq!(ceiling_for(3072 * MB), 3072 * MB, "no engine in scope before the pass");
+    let scope = PassScope::begin_at(&pools, 4000 * MB);
+    assert_eq!(ceiling_for(3072 * MB), 4000 * MB + 768 * MB);
+    drop(scope);
+    assert_eq!(ceiling_for(3072 * MB), 3072 * MB);
+    assert_eq!(pools.footprint_baseline(), 0);
+}
+
+#[test]
+fn a_pass_scope_keeps_the_baseline_an_outer_pass_declared() {
+    let pools = Arc::new(EnginePools::default());
+    let _outer = FloorGuard::at(&pools, 4000 * MB);
+    let inner = PassScope::begin_at(&pools, 6000 * MB);
+    assert_eq!(pools.footprint_baseline(), 4000 * MB);
+    drop(inner);
+    assert_eq!(pools.footprint_baseline(), 4000 * MB);
 }

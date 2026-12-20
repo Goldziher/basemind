@@ -552,6 +552,8 @@ pub(crate) fn scan_with_observer_capped_with_sink(
         filters.doc_guard_digest = crate::config::rules::doc_guard_digest(&config.documents, &filters.doc_digest);
     }
     filters.events = events.clone();
+    // A pass outside an engine's scope (a daemon workspace pool's) gates on its own growth. ~keep
+    let _pass_scope = crate::footprint_floor::PassScope::begin(&filters.pools);
     filters.cap = crate::scanner_cap::ScanCap::with_caps(&store.basemind_dir, caps);
     let policy = matches!(source, ScanSource::WorkingTree)
         .then(|| crate::scanner_policy::detect(store, config))
