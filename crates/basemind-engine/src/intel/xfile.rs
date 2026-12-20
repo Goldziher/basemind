@@ -154,7 +154,7 @@ struct FactsCatalog<'a> {
     store: &'a Store,
     resident: &'a AHashMap<String, FileFacts>,
     loaded: OnceMap<String, Option<Arc<FileFacts>>>,
-    export_maps: OnceMap<String, Option<Arc<AHashMap<String, u32>>>>,
+    export_maps: OnceMap<String, Option<Arc<ExportIndex>>>,
 }
 
 /// A borrowed-or-shared view of one file's [`FileFacts`].
@@ -210,19 +210,20 @@ impl<'a> FactsCatalog<'a> {
     }
 
     /// The `name_start` of `key`'s export called `name`. A file with few exports is scanned in
-    /// place; only a barrel with many gets a name map, so the catalogue keeps a copy of the names of
-    /// the few files where a scan would be slow instead of those of every file a stitch touches.
+    /// place; only a barrel with many gets an [`ExportIndex`], four bytes per export and no copy of the
+    /// names, so the catalogue keeps a small index for the few files where a scan would be slow.
     fn export_start(&self, key: &str, name: &str) -> Option<u32> {
         let facts = self.facts(key)?;
         if facts.exports.len() < EXPORT_MAP_MIN_EXPORTS {
             return last_export_start(&facts.exports, name);
         }
-        let map = self.export_maps.get_or_init(key.to_string(), || {
-            Some(Arc::new(
-                facts.exports.iter().map(|e| (e.name.clone(), e.name_start)).collect(),
-            ))
-        })?;
-        map.get(name).copied()
+        let index = self
+            .export_maps
+            .get_or_init(key.to_string(), || ExportIndex::build(&facts.exports).map(Arc::new));
+        match index {
+            Some(index) => index.last_start(&facts.exports, name),
+            None => last_export_start(&facts.exports, name),
+        }
     }
 }
 
@@ -570,9 +571,17 @@ impl FileEdgesBuilder {
 #[path = "xfile_parallel.rs"]
 mod parallel;
 
+#[path = "xfile_exports.rs"]
+mod export_index;
+use export_index::ExportIndex;
+
 #[path = "xfile_uses.rs"]
 mod uses;
 pub use uses::ImportUses;
+
+#[cfg(test)]
+#[path = "xfile_exports_tests.rs"]
+mod export_index_tests;
 
 #[cfg(test)]
 #[path = "xfile_catalog_tests.rs"]
