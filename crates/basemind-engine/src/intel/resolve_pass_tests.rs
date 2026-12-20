@@ -184,9 +184,9 @@ fn the_harvest_retains_only_import_bound_edges() {
     assert_eq!(
         facts.import_uses.len(),
         2,
-        "only the edges bound to an import may survive the chunk"
+        "only the uses bound to an import may survive the chunk"
     );
-    assert!(facts.import_uses.iter().all(|e| e.def_start == 7));
+    assert_eq!(facts.import_uses.use_starts(7), vec![7, 1000, 1000 + 128 * 16]);
 }
 
 /// The pass's half of the release invariant, over MANY chunks rather than one: what the harvest

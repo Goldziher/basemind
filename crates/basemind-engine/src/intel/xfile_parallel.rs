@@ -359,16 +359,10 @@ impl ImporterRun<'_, '_> {
     /// binding.
     fn bind(&mut self, import: &ImportEdge, def: RelPath, name_start: u32) {
         self.targets.push((import.local_start, def.clone(), name_start));
-        let mut use_starts: Vec<u32> = vec![import.local_start];
-        for edge in &self.facts.import_uses {
-            if edge.def_start == import.local_start && !use_starts.contains(&edge.use_start) {
-                use_starts.push(edge.use_start);
-            }
-        }
         self.bindings.push(Binding {
             def,
             name_start,
-            use_starts,
+            use_starts: self.facts.import_uses.use_starts(import.local_start),
         });
     }
 
