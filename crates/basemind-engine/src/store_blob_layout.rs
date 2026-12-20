@@ -183,15 +183,18 @@ fn displaced_found(layout: Layout, blobs_dir: &Path, hash_hex: &str, suffix: &st
 }
 
 /// Whether `blobs_dir` holds anything of the layout this binary does not use: a flat blob file
-/// directly in a sharded namespace, a bucket directory in a flat one. A directory that cannot be
-/// read answers `true`. A namespace of one layout only needs no probe of the other for an absent
+/// directly in a sharded namespace, a bucket directory in a flat one. A directory or entry that cannot
+/// be read answers `true`. A namespace of one layout only needs no probe of the other for an absent
 /// blob.
 pub(crate) fn other_layout_present(blobs_dir: &Path) -> bool {
     let sharded = uses_sharded_layout();
-    let Ok(entries) = std::fs::read_dir(blobs_dir) else {
+    let Ok(mut entries) = std::fs::read_dir(blobs_dir) else {
         return true;
     };
-    entries.filter_map(Result::ok).any(|entry| {
+    entries.any(|entry| {
+        let Ok(entry) = entry else {
+            return true;
+        };
         entry.file_type().map_or(true, |kind| {
             if sharded {
                 !kind.is_dir()
