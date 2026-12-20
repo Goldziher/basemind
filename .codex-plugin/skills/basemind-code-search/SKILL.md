@@ -9,8 +9,8 @@ metadata:
 
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:d28a4d9cc4b523144ab7803fbf8bb636d62ff9f4c6bd8177af9cdc51cb263d24
-Source-Hash: blake3:00326cdc711b879e1cf3d3ec932eda7e21e423ad074f5c29b179d859d9d9e90b
+Content-Hash: blake3:214c57b56327a3dfc6a8574870a59beb6d5b5bec9f35250df36101f50b3b63a6
+Source-Hash: blake3:9ac8928cb1bf67b85fccf65c5e877d56990358de4162d3cef0205708b45f0f50
 Schema-Version: v1
 -->
 
@@ -494,7 +494,8 @@ the rows per grade, before any filter.
   records the engine `ty` and the rules' reason. `ty` resolves plain names with ty alone and builds no
   stack graph and also resolves attribute accesses through ty's type inference (`self.method`,
   `Class.CONST`: only definitions in the same file; an attribute whose definition is in another file or in
-  typeshed has no edge); a ty failure falls back to tree-sitter scope binding. ty reads only the file
+  typeshed has no edge; a store target such as `self.x = 1` is not a use of itself); a ty failure falls back
+  to that file's stack-graph facts, and to tree-sitter scope binding when the rules give up too. ty reads only the file
   itself and its vendored typeshed, so a file's facts depend on its bytes alone. `hybrid` and `ty` need a
   build with the `code-intel-ty` feature, which links ty and is not in `code-intel` or `full` yet; without it
   every mode resolves as `stackgraph`. A `del` target and a name inside a lambda body or a string annotation
