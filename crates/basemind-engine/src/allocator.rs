@@ -106,9 +106,14 @@ pub fn request_release() {
 /// Return free pages to the OS if [`request_release`] was called since the last call, and report
 /// whether it did. The daemon's idle tick calls this; a tick with no request does nothing.
 pub fn release_if_requested() -> bool {
-    let pending = REQUESTS.take();
+    sweep(&REQUESTS, release_unused_memory)
+}
+
+/// Run `collect` when `gate` holds a request, consuming it, and report whether it ran.
+fn sweep(gate: &ReleaseRequests, collect: impl FnOnce()) -> bool {
+    let pending = gate.take();
     if pending {
-        release_unused_memory();
+        collect();
     }
     pending
 }
@@ -201,16 +206,20 @@ mod tests {
         assert!(!gate.take(), "a request is consumed once");
     }
 
-    /// A pending request makes the sweep collect; an idle sweep does not. The global release counter
-    /// is shared with tests that release concurrently, so only the sweep's own answer is asserted.
+    /// A pending request makes the sweep run its collector exactly once; an idle sweep never does.
+    /// A local gate and collector keep the test clear of the process-wide counter other tests move.
     #[test]
     fn the_sweep_collects_only_after_a_request() {
-        // Drain a request another test in this process may have left pending.
-        release_if_requested();
-        assert!(!release_if_requested());
-        request_release();
-        assert!(release_if_requested());
-        assert!(!release_if_requested(), "a request is consumed once");
+        let gate = ReleaseRequests::new();
+        let mut collected = 0;
+        assert!(!sweep(&gate, || collected += 1));
+        assert_eq!(collected, 0, "an idle sweep collects nothing");
+        gate.request();
+        gate.request();
+        assert!(sweep(&gate, || collected += 1));
+        assert_eq!(collected, 1, "any number of requests collect once");
+        assert!(!sweep(&gate, || collected += 1));
+        assert_eq!(collected, 1, "a request is consumed once");
     }
 
     /// Every release is counted, so a test can tell a path that hands pages back from one that does not.
