@@ -3,7 +3,11 @@ use super::*;
 #[test]
 fn an_unset_or_blank_value_takes_the_default() {
     for raw in [None, Some(""), Some("  ")] {
-        assert_eq!(FlushBound::parse(raw).bytes(), Some(DEFAULT_FLUSH_BOUND_MB * MIB), "{raw:?}");
+        assert_eq!(
+            FlushBound::parse(raw).bytes(),
+            Some(DEFAULT_FLUSH_BOUND_MB * MIB),
+            "{raw:?}"
+        );
     }
 }
 

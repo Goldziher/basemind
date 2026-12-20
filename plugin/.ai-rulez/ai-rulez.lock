@@ -4,7 +4,7 @@
 version = 1
 ai_rulez_version = '5.18.0'
 scope = 'all'
-tree = 'sha256:73dd308f4bdfd551e799db3c8e0461d0741c2de283e50111b4d8e711e6a7639a'
+tree = 'sha256:e5413815cc98476a8e6bcdc9ccd5765f14d08d0cfc086de1ec21ff078aed5162'
 
 [[item]]
 kind = 'command'
@@ -58,7 +58,7 @@ digest = 'sha256:387ce0932a28ab674313334c68d522eeb02da51314d72472b271ca13ef28705
 kind = 'skill'
 id = 'basemind-code-search'
 path = 'skills/basemind-code-search'
-digest = 'sha256:627f970039161e8fcea109942a69a4d8eb98c65b96e27d0746397a40425d20bb'
+digest = 'sha256:1f9085bef83062519345f85db6a4f9ac2b717b569431da9eaab0d233a2c2a7ac'
 
 [[item]]
 kind = 'skill'

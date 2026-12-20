@@ -130,7 +130,7 @@ impl BlobPresence {
 
     fn probe(&self, hash_hex: &str, suffix: &str) -> bool {
         self.probed.fetch_add(1, Ordering::Relaxed);
-        locate_blob(&self.dir, hash_hex, suffix).exists()
+        crate::store_blob_layout::blob_exists(&locate_blob(&self.dir, hash_hex, suffix))
     }
 
     fn is_listed(&self, bucket: &Path, name: &str) -> bool {
@@ -160,6 +160,7 @@ impl BlobPresence {
     /// then falls through to the filesystem, which is the answer without the cache.
     fn list(&self, bucket: &Path) -> HashSet<String> {
         self.listed.fetch_add(1, Ordering::Relaxed);
+        crate::fs_call_stats::note(crate::fs_call_stats::FsCall::PresenceListing);
         let Ok(entries) = std::fs::read_dir(bucket) else {
             return HashSet::new();
         };

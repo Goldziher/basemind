@@ -84,8 +84,8 @@ fn should_turn_seconds_into_budgets() {
 
 #[test]
 fn should_read_the_memory_ceiling_from_the_components_limits() {
-    let configuration = Configuration::parse("[components.limits]\nmemory_mb = 1024\ndeadline_secs = 9\n")
-        .expect("a valid payload");
+    let configuration =
+        Configuration::parse("[components.limits]\nmemory_mb = 1024\ndeadline_secs = 9\n").expect("a valid payload");
     assert_eq!(configuration.memory_mb, Some(1024));
     assert_eq!(Configuration::parse("").expect("an empty payload").memory_mb, None);
 }

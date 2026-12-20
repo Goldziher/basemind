@@ -185,7 +185,14 @@ impl Workspace {
         }
         let embedded = std::sync::atomic::AtomicUsize::new(0);
         let reporter = crate::embed_progress::EmbedReporter::begin(self.cache_dir(), owed.len(), &embedded);
-        for batch in owed.chunks(batch_documents.max(1)) {
+        // The scan before this pass left the process above its footprint ceiling; the batches gate on
+        // growth over that, so none waits out the gate for memory it did not allocate.
+        let _floor = crate::footprint_floor::FloorGuard::measure(&self.pools());
+        let pass_started = std::time::Instant::now();
+        let batches = owed.len().div_ceil(batch_documents.max(1));
+        tracing::info!(owed = owed.len(), batches, batch_documents, "embedding catch-up: started");
+        for (index, batch) in owed.chunks(batch_documents.max(1)).enumerate() {
+            let batch_started = std::time::Instant::now();
             scan_batch(batch.to_vec())?;
             let still_owed: std::collections::HashSet<PathBuf> =
                 crate::embed_progress::owed_doc_paths(&self.store_read())
@@ -196,7 +203,22 @@ impl Workspace {
             embedded.store(done, Ordering::Relaxed);
             reporter.report();
             after_batch(done);
+            tracing::info!(
+                phase = "embedding",
+                batch = index + 1,
+                batches,
+                batch_documents = batch.len(),
+                owed_remaining = remaining_documents(owed.len(), done),
+                batch_ms = u64::try_from(batch_started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                elapsed_s = pass_started.elapsed().as_secs(),
+                "embedding catch-up: batch done"
+            );
         }
+        tracing::info!(
+            owed = owed.len(),
+            elapsed_s = pass_started.elapsed().as_secs(),
+            "embedding catch-up: batches done"
+        );
         Ok(())
     }
 
@@ -472,3 +494,9 @@ mod resume_tests;
 #[cfg(all(test, feature = "code-search", feature = "documents", feature = "intelligence"))]
 #[path = "vector_seam_tests.rs"]
 mod seam_tests;
+
+/// How many of the `total` owed documents the pass has yet to settle after `done` have.
+#[cfg(feature = "documents")]
+pub(crate) fn remaining_documents(total: usize, done: usize) -> usize {
+    total.saturating_sub(done)
+}

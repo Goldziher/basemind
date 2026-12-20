@@ -74,8 +74,7 @@ impl crate::scan_retrieval::Embedder for ScanEmbedder {
         spec: &crate::scan_retrieval::EmbedderSpec<'_>,
         texts: &[&str],
     ) -> Result<Vec<Vec<f32>>, crate::scan_retrieval::RetrievalError> {
-        self.embedder(spec)?
-            .embed_batch(texts)
+        self.embedder(spec)?.embed_batch(texts)
     }
 
     fn embed_query(
@@ -83,7 +82,6 @@ impl crate::scan_retrieval::Embedder for ScanEmbedder {
         spec: &crate::scan_retrieval::EmbedderSpec<'_>,
         query: &str,
     ) -> Result<Vec<f32>, crate::scan_retrieval::RetrievalError> {
-        self.embedder(spec)?
-            .embed_query(query)
+        self.embedder(spec)?.embed_query(query)
     }
 }

@@ -93,7 +93,9 @@ pub(super) fn plan(ceiling_bytes: Option<u64>, hidden: usize, batch_tokens: usiz
     let per_position = bytes_per_position(hidden).max(1);
     let room = ceiling.saturating_sub(weight_bytes(hidden));
     let positions = usize::try_from(room / per_position).unwrap_or(usize::MAX);
-    let tokens = batch_tokens.min(positions / threads).max(MIN_BATCH_TOKENS.min(batch_tokens));
+    let tokens = batch_tokens
+        .min(positions / threads)
+        .max(MIN_BATCH_TOKENS.min(batch_tokens));
     EmbedPlan {
         batch_tokens: tokens,
         concurrency: (positions / tokens).clamp(1, threads),

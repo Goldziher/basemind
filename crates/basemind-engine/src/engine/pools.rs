@@ -48,6 +48,8 @@ pub(crate) struct EnginePools {
     #[cfg_attr(not(feature = "intelligence"), allow(dead_code, reason = "no vector store compiles"))]
     store_blocking_threads: Option<usize>,
     probe: ProbeSetting,
+    /// The footprint a long pass of this engine started from, in bytes; `0` when none declared.
+    footprint_baseline: std::sync::atomic::AtomicU64,
     scan: OnceLock<std::sync::Arc<rayon::ThreadPool>>,
     #[cfg(feature = "intelligence")]
     embed: OnceLock<std::sync::Arc<rayon::ThreadPool>>,
@@ -85,6 +87,16 @@ impl EnginePools {
     /// The probe this engine's admission gates read.
     pub(crate) fn probe(&self) -> std::sync::Arc<dyn MemoryProbe> {
         self.probe.probe()
+    }
+
+    /// The footprint baseline the pass in progress declared, `0` when none did.
+    pub(crate) fn footprint_baseline(&self) -> u64 {
+        self.footprint_baseline.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Declare `bytes` as the pass's baseline, returning the one it replaced.
+    pub(crate) fn replace_footprint_baseline(&self, bytes: u64) -> u64 {
+        self.footprint_baseline.swap(bytes, std::sync::atomic::Ordering::Relaxed)
     }
 
     /// The scan pool: `config_threads` decides for the process default, the engine's own width when

@@ -290,7 +290,7 @@ fn probe_file(path: &SystemPath, reads: &mut Reads) {
 #[derive(Clone)]
 struct ResolverDb {
     storage: salsa::Storage<Self>,
-    files: Files,
+    files: std::sync::Arc<Files>,
     system: InMemorySystem,
     vendored: VendoredFileSystem,
 }
@@ -299,7 +299,7 @@ impl ResolverDb {
     fn new(system: InMemorySystem) -> Self {
         Self {
             storage: salsa::Storage::default(),
-            files: Files::default(),
+            files: std::sync::Arc::default(),
             system,
             vendored: VendoredFileSystem::default(),
         }

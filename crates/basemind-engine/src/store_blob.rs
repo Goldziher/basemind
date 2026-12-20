@@ -453,6 +453,7 @@ pub(crate) fn write_bytes_atomic(path: PathBuf, bytes: &[u8]) -> Result<(), Stor
             source,
         })?;
     }
+    crate::fs_call_stats::note(crate::fs_call_stats::FsCall::BlobRename);
     #[cfg(test)]
     crate::store_blob_layout::counters::note_rename();
     if let Err(source) = std::fs::rename(&tmp, &path) {
@@ -506,7 +507,10 @@ pub(crate) fn write_blob_bytes(path: PathBuf, bytes: &[u8]) -> Result<(), StoreE
 
 /// Create `path`, failing when it exists, making its bucket directory when that is missing.
 fn create_new_blob_file(path: &Path) -> std::io::Result<std::fs::File> {
-    let open = || std::fs::OpenOptions::new().write(true).create_new(true).open(path);
+    let open = || {
+        crate::fs_call_stats::note(crate::fs_call_stats::FsCall::BlobCreate);
+        std::fs::OpenOptions::new().write(true).create_new(true).open(path)
+    };
     open().or_else(|error| match (error.kind(), path.parent()) {
         // The blob's bucket directory is created by its first writer.
         (std::io::ErrorKind::NotFound, Some(bucket)) => std::fs::create_dir_all(bucket).and_then(|()| open()),

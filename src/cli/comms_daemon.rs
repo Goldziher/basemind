@@ -252,7 +252,7 @@ pub fn run() -> Result<()> {
         // bounded for a daemon that stays up for weeks.
         let comms_dir_for_log = paths.comms_dir.clone();
         tokio::spawn(async move {
-            let mut tick = tokio::time::interval(std::time::Duration::from_secs(600));
+            let mut tick = tokio::time::interval(crate::comms::singleton::DAEMON_LOG_TRIM_EVERY);
             loop {
                 tick.tick().await;
                 crate::comms::singleton::trim_daemon_log(&comms_dir_for_log);

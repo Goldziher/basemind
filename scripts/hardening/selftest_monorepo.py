@@ -25,6 +25,7 @@ from analyze import rule_verdict
 from analyze_monorepo import analyze, build_parser
 from monorepo_soak import (
     CORPUS,
+    JOURNAL,
     MSGPACK,
     MsgpackWatcher,
     add_worktree,
@@ -253,11 +254,12 @@ def rewritten_counts() -> dict[str, int]:
         root = Path(tmp)
         old = root / "old.bin"
         fresh = root / "cache" / "blobs" / "v9" / "ab.msgpack"
-        journal = root / "cache" / "groups" / "g" / "index.fjall" / "journal"
+        journal = root / "cache" / "groups" / "g" / "index.fjall" / "1.jnl"
+        table = root / "cache" / "groups" / "g" / "index.fjall" / "tables" / "7"
         packed = root / "cache" / "workspaces" / "w" / "views" / "working" / MSGPACK
-        for path in (fresh, journal, packed):
+        for path in (fresh, journal, table, packed):
             path.parent.mkdir(parents=True, exist_ok=True)
-        for path, size, ns in ((old, 10, 1_000), (fresh, 20, 5_000), (journal, 7, 5_000), (packed, 30, 6_000)):
+        for path, size, ns in ((old, 10, 1_000), (fresh, 20, 5_000), (journal, 7, 5_000), (table, 9, 5_000), (packed, 30, 6_000)):
             path.write_bytes(b"z" * size)
             os.utime(path, ns=(ns, ns))
         return rewritten_bytes(root, 5_000)
@@ -317,7 +319,7 @@ CASES: list[tuple[str, Callable[[], object], object]] = [
     (
         "bytes rewritten since a time, attributed to a store",
         rewritten_counts,
-        {"total": 57, MSGPACK: 30, "blobs": 20, "index.fjall": 7, "workspaces": 30},
+        {"total": 59, MSGPACK: 30, JOURNAL: 7, "blobs": 20, "index.fjall": 9, "workspaces": 30},
     ),
     ("the watcher counts a rewrite once, not the first sight, and a same-mtime resize", watcher_counts, (550, 2)),
     ("daemon write totals sum pids, never shrink, skip unreadable pids", write_accounting, (None, 570, 970, 970, 970)),
