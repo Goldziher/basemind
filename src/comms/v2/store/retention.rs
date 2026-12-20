@@ -22,7 +22,9 @@ use fjall::OwnedWriteBatch;
 
 use super::records::{MessageMeta, Reader, ThreadRecord, backend, decode};
 use super::{FjallAgents, Writer, keys};
-use crate::comms::v2::api::{Actor, CommsError, MAX_ARCHIVED_THREADS_PER_REPO, MAX_MESSAGES_PER_THREAD, MESSAGE_TTL, REPLAY_TTL, ThreadId};
+use crate::comms::v2::api::{
+    Actor, CommsError, MAX_ARCHIVED_THREADS_PER_REPO, MAX_MESSAGES_PER_THREAD, MESSAGE_TTL, REPLAY_TTL, ThreadId,
+};
 use crate::comms::v2::rules;
 
 /// Records one [`FjallAgents::sweep`] removes at most. A thread counts once for itself and once
@@ -280,7 +282,10 @@ impl Sweep<'_> {
                 archived.entry(group.to_vec()).or_default().push(id);
             }
         }
-        for ids in archived.into_values().filter(|ids| ids.len() > MAX_ARCHIVED_THREADS_PER_REPO) {
+        for ids in archived
+            .into_values()
+            .filter(|ids| ids.len() > MAX_ARCHIVED_THREADS_PER_REPO)
+        {
             let mut stored = Vec::with_capacity(ids.len());
             for id in ids {
                 if let Some(record) = reader.thread(&id)? {

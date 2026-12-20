@@ -327,7 +327,11 @@ fn sweep_bounds_the_archived_threads_of_a_repository_dropping_the_least_recently
             (expected, expected, expected, expected, expected),
             "{archived} archived: no row of a removed thread is left in an index"
         );
-        assert_eq!(rows[11], expiry_before - removed, "{archived} archived: its expiry entry goes too");
+        assert_eq!(
+            rows[11],
+            expiry_before - removed,
+            "{archived} archived: its expiry entry goes too"
+        );
         assert_eq!(harness.store().sweep(), Ok(SweepReport::default()));
     }
 }
@@ -342,7 +346,11 @@ fn sweep_never_removes_an_active_thread_for_the_archived_cap() {
     let reader = harness.store().reader();
     let active = reader.repo_threads(&caller("a").repo, false).expect("active");
     assert_eq!(active.len(), MAX_ACTIVE_THREADS_PER_REPO);
-    assert!(active.iter().all(|id| threads[MAX_ARCHIVED_THREADS_PER_REPO + 5..].contains(id)));
+    assert!(
+        active
+            .iter()
+            .all(|id| threads[MAX_ARCHIVED_THREADS_PER_REPO + 5..].contains(id))
+    );
     for id in &active {
         say(&harness, "a", id, "still live");
     }
