@@ -69,6 +69,55 @@ pub fn release_unused_memory() {
     unsafe { libmimalloc_sys::mi_collect(true) }
 }
 
+/// A coalescing request to return free pages, for paths that free a large transient on a hot or
+/// bursty route (a session connect or disconnect, a read-stack build or drop).
+///
+/// A forced collect on every such event would stall a reconnect storm; skipping it leaves the last
+/// transient resident until the next rescan. Raising the flag costs one atomic store, and one
+/// periodic caller ([`release_if_requested`]) turns any number of requests into at most one collect
+/// per tick, which also lands after the burst ends.
+#[derive(Debug, Default)]
+pub struct ReleaseRequests(std::sync::atomic::AtomicBool);
+
+impl ReleaseRequests {
+    /// A gate with no request pending.
+    pub const fn new() -> Self {
+        Self(std::sync::atomic::AtomicBool::new(false))
+    }
+
+    /// Ask for a release at the next [`take`](Self::take).
+    pub fn request(&self) {
+        self.0.store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Clear the request and report whether one was pending.
+    pub fn take(&self) -> bool {
+        self.0.swap(false, std::sync::atomic::Ordering::AcqRel)
+    }
+}
+
+static REQUESTS: ReleaseRequests = ReleaseRequests::new();
+
+/// Ask the periodic sweep to return free pages to the OS soon (see [`ReleaseRequests`]).
+pub fn request_release() {
+    REQUESTS.request();
+}
+
+/// Return free pages to the OS if [`request_release`] was called since the last call, and report
+/// whether it did. The daemon's idle tick calls this; a tick with no request does nothing.
+pub fn release_if_requested() -> bool {
+    sweep(&REQUESTS, release_unused_memory)
+}
+
+/// Run `collect` when `gate` holds a request, consuming it, and report whether it ran.
+fn sweep(gate: &ReleaseRequests, collect: impl FnOnce()) -> bool {
+    let pending = gate.take();
+    if pending {
+        collect();
+    }
+    pending
+}
+
 /// Bytes mimalloc has committed from the OS, freed or not: what the allocator retains beyond live
 /// allocations is this minus the process's live heap.
 pub fn committed_bytes() -> usize {
@@ -143,6 +192,34 @@ mod tests {
         let before = committed_bytes();
         release_unused_memory();
         assert!(committed_bytes() <= before);
+    }
+
+    /// Many requests collapse into one pending release, which `take` consumes exactly once.
+    #[test]
+    fn requests_coalesce_into_one_release() {
+        let gate = ReleaseRequests::new();
+        assert!(!gate.take(), "nothing requested yet");
+        gate.request();
+        gate.request();
+        gate.request();
+        assert!(gate.take());
+        assert!(!gate.take(), "a request is consumed once");
+    }
+
+    /// A pending request makes the sweep run its collector exactly once; an idle sweep never does.
+    /// A local gate and collector keep the test clear of the process-wide counter other tests move.
+    #[test]
+    fn the_sweep_collects_only_after_a_request() {
+        let gate = ReleaseRequests::new();
+        let mut collected = 0;
+        assert!(!sweep(&gate, || collected += 1));
+        assert_eq!(collected, 0, "an idle sweep collects nothing");
+        gate.request();
+        gate.request();
+        assert!(sweep(&gate, || collected += 1));
+        assert_eq!(collected, 1, "any number of requests collect once");
+        assert!(!sweep(&gate, || collected += 1));
+        assert_eq!(collected, 1, "a request is consumed once");
     }
 
     /// Every release is counted, so a test can tell a path that hands pages back from one that does not.
