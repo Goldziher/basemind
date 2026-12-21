@@ -238,7 +238,8 @@ impl Env {
     }
 
     fn json(&self, bin: &Path, args: &[&str]) -> Value {
-        self.try_json(bin, args).unwrap_or_else(|err| panic!("{args:?} failed: {err}"))
+        self.try_json(bin, args)
+            .unwrap_or_else(|err| panic!("{args:?} failed: {err}"))
     }
 
     /// [`Self::json`] returning the command's stderr on failure.
