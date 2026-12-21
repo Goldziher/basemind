@@ -91,6 +91,8 @@ pub struct Workspace {
         allow(dead_code, reason = "the import graph's commands and arguments land in later waves")
     )]
     pub(crate) import_graph: crate::engine::import_graph::GraphCache,
+    /// The whole-file-map figures of `index_status`, kept for one index generation.
+    pub(crate) status_aggregates: crate::engine::ops::index_cache::AggregateCache,
     /// Per-repo scope key for LanceDB tables and `memory_by_key` Fjall keyspace.
     /// Computed once at boot. Do NOT recompute per-call.
     #[cfg_attr(
@@ -311,6 +313,8 @@ pub struct Workspace {
         allow(dead_code, reason = "the import graph's commands and arguments land in later waves")
     )]
     pub(crate) import_graph: crate::engine::import_graph::GraphCache,
+    /// The whole-file-map figures of `index_status`, kept for one index generation.
+    pub(crate) status_aggregates: crate::engine::ops::index_cache::AggregateCache,
     /// Per-repo scope key for LanceDB tables and `memory_by_key` Fjall keyspace.
     /// Computed once at boot. Do NOT recompute per-call.
     #[cfg_attr(

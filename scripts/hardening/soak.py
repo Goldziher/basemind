@@ -78,8 +78,10 @@ time.sleep(3600)
 
 # Retries of an `index_rescan` answered busy, and the seconds waited before each.
 RESCAN_BACKOFF_S = (0.5, 1.0, 2.0)
-# The poll period while waiting for the daemon to settle.
-SETTLE_POLL_S = 2.0
+# The poll period while waiting for the daemon to settle. Each `index_status` call costs the daemon
+# CPU, so a short period keeps it busy and the wait never sees it quiet: the poll must not be the
+# load it waits out.
+SETTLE_POLL_S = 10.0
 # Lifecycle notice states of `index_status` that mean the index is still being built or refreshed.
 ACTIVE_NOTICE_STATES = frozenset({"warming_up", "building_index", "rescanning"})
 # `RUST_LOG` the daemon is started with, so its log says what it was doing.

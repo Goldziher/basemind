@@ -77,6 +77,7 @@ pub(crate) mod impact;
 mod impact_calls;
 mod impact_order;
 pub mod index;
+pub(crate) mod index_cache;
 mod memory;
 mod migration;
 pub mod overview;

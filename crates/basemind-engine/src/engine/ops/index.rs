@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
 use crate::engine::error::EngineError;
+use crate::engine::ops::index_cache::AggregateKey;
 use crate::engine::timing::elapsed_us;
 use crate::engine::types::files::SizedFile;
 use crate::engine::types::index::{
@@ -95,11 +96,11 @@ pub(crate) const LARGE_FILE_LINES: u32 = 2000;
 const LARGE_FILES_LISTED: usize = 5;
 
 /// Most-imported files `index_status` names; `basemind overview` lists more.
-const MOST_IMPORTED_LISTED: usize = 5;
+pub(super) const MOST_IMPORTED_LISTED: usize = 5;
 
 /// The code files of at least [`LARGE_FILE_LINES`] lines: their count and the
 /// [`LARGE_FILES_LISTED`] longest, largest first and ties by path.
-fn large_files<'a>(
+pub(super) fn large_files<'a>(
     files: impl IntoIterator<Item = (&'a crate::path::RelPath, &'a crate::store::FileEntry)>,
 ) -> LargeFiles {
     let mut large: Vec<(&crate::path::RelPath, &crate::store::FileEntry)> = files
@@ -233,19 +234,15 @@ impl Workspace {
                 provenance: None,
             });
         };
-        let mut by_lang_ref: BTreeMap<&str, usize> = BTreeMap::new();
-        let mut total_size: u64 = 0;
-        for entry in store.index.files.values() {
-            *by_lang_ref.entry(entry.language.as_str()).or_insert(0) += 1;
-            total_size = total_size.saturating_add(entry.size_bytes);
-        }
-        let large_files = large_files(&store.index.files);
-        // No graph (no index view in this session) is no list, not a failed status.
-        let most_imported = crate::engine::import_graph::import_graph_held(self, &store)
-            .map(|graph| crate::engine::ops::overview::most_imported(&graph, MOST_IMPORTED_LISTED).0)
-            .unwrap_or_default();
-        let by_lang: BTreeMap<String, usize> = by_lang_ref.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
         let file_count = store.index.files.len();
+        let aggregates = self.status_aggregates.get_or_compute(
+            AggregateKey {
+                generation: self.cache_generation.load(Ordering::Acquire),
+                files: file_count,
+                listed: store.index.listed.len(),
+            },
+            || self.compute_aggregates(&store),
+        );
         let last_scan = crate::store::read_status_sidecar(&store.basemind_dir);
         let blob_count = status_blob_count(
             file_count,
@@ -284,15 +281,12 @@ impl Workspace {
             scan_progress,
             embeddings,
             git_history_build,
-            total_size_bytes: total_size,
-            languages: by_lang,
-            listed: listed_by_kind(&store.index.listed),
-            roles: files_by_role(
-                &crate::config::PathRoles::from_scan(&self.config.scan),
-                store.index.files.keys(),
-            ),
-            large_files: Some(large_files),
-            most_imported,
+            total_size_bytes: aggregates.total_size_bytes,
+            languages: aggregates.languages.clone(),
+            listed: aggregates.listed.clone(),
+            roles: aggregates.roles.clone(),
+            large_files: Some(aggregates.large_files.clone()),
+            most_imported: aggregates.most_imported.clone(),
             cache_dir: self.cache_dir().display().to_string(),
             workspace_id: self.identity.workspace.to_string(),
             group_id: self.identity.group.to_string(),
@@ -422,7 +416,7 @@ struct RepoIdentity {
 }
 
 /// How many list-only files the index holds of each kind.
-fn listed_by_kind(
+pub(super) fn listed_by_kind(
     listed: &ahash::AHashMap<crate::path::RelPath, crate::config::list_only::ListedEntry>,
 ) -> BTreeMap<String, usize> {
     let mut counts = BTreeMap::new();
@@ -434,7 +428,7 @@ fn listed_by_kind(
 
 /// How many of `paths` carry each role; a path with two roles counts under both, and a path with
 /// none under neither.
-fn files_by_role<'a>(
+pub(super) fn files_by_role<'a>(
     roles: &crate::config::PathRoles,
     paths: impl IntoIterator<Item = &'a crate::path::RelPath>,
 ) -> BTreeMap<String, usize> {
