@@ -163,7 +163,7 @@ impl Broker {
         if !shed.is_empty() {
             let _closed = tokio::task::spawn_blocking(crate::spans::carry(move || {
                 drop(shed);
-                crate::allocator::release_unused_memory();
+                crate::allocator::release_unused_memory_everywhere();
             }))
             .await;
         }

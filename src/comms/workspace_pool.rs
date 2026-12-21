@@ -504,7 +504,7 @@ impl WorkspacePool {
             }
         }
         if shed {
-            crate::allocator::release_unused_memory();
+            crate::allocator::release_unused_memory_everywhere();
         }
     }
 

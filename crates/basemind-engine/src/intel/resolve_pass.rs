@@ -74,6 +74,7 @@ use crate::intel::stage_budget::BudgetedWriter;
 use crate::intel::stage_memory;
 use crate::lang;
 use crate::path::RelPath;
+use crate::scanner::ScanCancel;
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 use crate::scanner_lanes::LANE_RESOLVE_CATALOGUE;
 use crate::scanner_lanes::{LANE_RESOLVE_CHUNK, LANE_RESOLVE_WRITE, contain_panic};
@@ -131,6 +132,10 @@ struct FileSnapshot {
 /// Returns whether every index commit succeeded: only then may the caller record the pass as
 /// complete. A fatal commit failure (disk full, poisoned handle) also latches on `index_db`, which
 /// the scan polls to abort.
+///
+/// A tripped `cancel` stops the pass at its next chunk (and before the stitch), and the pass is then
+/// not complete: the chunks already staged stay committed and the per-file cache answers them again,
+/// so the pass that runs next resumes instead of starting over.
 #[cfg_attr(
     not(any(feature = "code-intel-js", feature = "code-intel-stack")),
     allow(unused_variables, reason = "only the module stitch reads the Ruby load paths")
@@ -142,6 +147,7 @@ pub(crate) fn resolve_pass(
     footprint: MaxFootprint,
     intel: &CodeIntelConfig,
     events: &crate::events::Sink,
+    cancel: &ScanCancel,
 ) -> bool {
     let Some(index_db) = store.index_db.as_ref() else {
         return true;
@@ -167,10 +173,20 @@ pub(crate) fn resolve_pass(
         }
         let mut cross_file: ahash::AHashMap<String, crate::intel::xfile::FileFacts> = ahash::AHashMap::new();
         let mut modules: Vec<String> = Vec::new();
-        let staged = resolve_in_chunks(root, store, index_db, &files, precise, footprint, events, |facts| {
-            module_resolver::harvest_module_importers(&facts, &mut modules);
-            harvest_cross_file_facts(facts, &mut cross_file);
-        });
+        let staged = resolve_in_chunks(
+            root,
+            store,
+            index_db,
+            &files,
+            precise,
+            footprint,
+            events,
+            cancel,
+            |facts| {
+                module_resolver::harvest_module_importers(&facts, &mut modules);
+                harvest_cross_file_facts(facts, &mut cross_file);
+            },
+        );
         stage_memory::record(
             "chunks_done",
             Some(crate::intel::xfile::resident_heap_bytes(&cross_file)),
@@ -180,7 +196,8 @@ pub(crate) fn resolve_pass(
         drop(files);
         crate::allocator::release_unused_memory();
         stage_memory::record("chunks_released", None);
-        let stitched = stitch_in_span(root, store, index_db, cross_file, &modules, intel);
+        let stitched =
+            !cancel.is_cancelled() && stitch_in_span(root, store, index_db, cross_file, &modules, intel, cancel);
         #[cfg(feature = "code-intel-stack")]
         crate::intel::stackgraph::release_worker_scratch();
         crate::allocator::release_unused_memory();
@@ -194,7 +211,7 @@ pub(crate) fn resolve_pass(
         staged && stitched
     };
     #[cfg(not(any(feature = "code-intel-js", feature = "code-intel-stack")))]
-    let committed = resolve_in_chunks(root, store, index_db, &files, precise, footprint, events, drop);
+    let committed = resolve_in_chunks(root, store, index_db, &files, precise, footprint, events, cancel, drop);
     committed
 }
 
@@ -212,6 +229,10 @@ pub(crate) fn resolve_pass(
 /// stage runs once more to give back the index's edges that pass cleared in them. Returns whether
 /// every commit succeeded.
 #[cfg(feature = "code-intel-scip")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the resolve pass's settings plus the stage's reuse switch"
+)]
 pub(crate) fn apply_external_indexes(
     root: &Path,
     store: &Store,
@@ -219,6 +240,7 @@ pub(crate) fn apply_external_indexes(
     footprint: MaxFootprint,
     intel: &CodeIntelConfig,
     events: &crate::events::Sink,
+    cancel: &ScanCancel,
     edges_in_place: bool,
 ) -> bool {
     let config = &intel.external_indexes;
@@ -246,12 +268,16 @@ pub(crate) fn apply_external_indexes(
         removed: &[],
         other: &[],
     };
-    let resolved = resolve_pass_incremental(root, store, &delta, precise, footprint, intel, events);
+    let resolved = resolve_pass_incremental(root, store, &delta, precise, footprint, intel, events, cancel);
     first.committed && resolved && run(false).committed
 }
 
 /// Without the `code-intel-scip` feature no external index is read.
 #[cfg(not(feature = "code-intel-scip"))]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the same signature as the scip build, which passes every one of them on"
+)]
 pub(crate) fn apply_external_indexes(
     _root: &Path,
     _store: &Store,
@@ -259,6 +285,7 @@ pub(crate) fn apply_external_indexes(
     _footprint: MaxFootprint,
     _intel: &CodeIntelConfig,
     _events: &crate::events::Sink,
+    _cancel: &ScanCancel,
     _edges_in_place: bool,
 ) -> bool {
     true
@@ -290,6 +317,10 @@ pub(crate) fn probed_only(view: &dyn IndexView, candidates: Vec<String>) -> Vec<
     not(any(feature = "code-intel-js", feature = "code-intel-stack")),
     allow(unused_variables, reason = "only the module stitch reads the Ruby load paths")
 )]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the resolve pass's settings plus the token that stops it"
+)]
 pub(crate) fn resolve_pass_incremental(
     root: &Path,
     store: &Store,
@@ -298,6 +329,7 @@ pub(crate) fn resolve_pass_incremental(
     footprint: MaxFootprint,
     intel: &CodeIntelConfig,
     events: &crate::events::Sink,
+    cancel: &ScanCancel,
 ) -> bool {
     let Some(index_db) = store.index_db.as_ref() else {
         return true;
@@ -305,11 +337,22 @@ pub(crate) fn resolve_pass_incremental(
     #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
     if !index_db.view().import_probes_complete() {
         tracing::info!("resolve pass: import-probe index not built yet — running the wholesale pass once");
-        return resolve_pass(root, store, precise, footprint, intel, events);
+        return resolve_pass(root, store, precise, footprint, intel, events, cancel);
     }
 
     #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
-    return resolve_with_probe_view(root, store, delta, precise, footprint, intel, events, &index_db.view()).0;
+    return resolve_with_probe_view(
+        root,
+        store,
+        delta,
+        precise,
+        footprint,
+        intel,
+        events,
+        cancel,
+        &index_db.view(),
+    )
+    .0;
     #[cfg(not(any(feature = "code-intel-js", feature = "code-intel-stack")))]
     resolve_in_chunks(
         root,
@@ -319,6 +362,7 @@ pub(crate) fn resolve_pass_incremental(
         precise,
         footprint,
         events,
+        cancel,
         drop,
     )
 }
@@ -336,6 +380,7 @@ pub(crate) fn resolve_with_probe_view(
     footprint: MaxFootprint,
     intel: &CodeIntelConfig,
     events: &crate::events::Sink,
+    cancel: &ScanCancel,
     probe_view: &dyn crate::index::view::IndexView,
 ) -> (bool, Vec<String>) {
     let Some(index_db) = store.index_db.as_ref() else {
@@ -346,10 +391,20 @@ pub(crate) fn resolve_with_probe_view(
     let changed = snapshot_of(store, delta.changed.iter());
     let affected = xfile_incremental::affected_importers(probe_view, store, delta);
     let affected_snapshot = snapshot_of(store, affected.iter());
-    let changed_complete = resolve_in_chunks(root, store, index_db, &changed, precise, footprint, events, |facts| {
-        module_resolver::harvest_module_importers(&facts, &mut modules);
-        harvest_cross_file_facts(facts, &mut importers);
-    });
+    let changed_complete = resolve_in_chunks(
+        root,
+        store,
+        index_db,
+        &changed,
+        precise,
+        footprint,
+        events,
+        cancel,
+        |facts| {
+            module_resolver::harvest_module_importers(&facts, &mut modules);
+            harvest_cross_file_facts(facts, &mut importers);
+        },
+    );
     let affected_complete = resolve_in_chunks(
         root,
         store,
@@ -358,13 +413,16 @@ pub(crate) fn resolve_with_probe_view(
         precise,
         footprint,
         events,
+        cancel,
         |facts| {
             module_resolver::harvest_module_importers(&facts, &mut modules);
             harvest_cross_file_facts(facts, &mut importers);
         },
     );
-    let complete =
-        changed_complete && affected_complete && stitch_in_span(root, store, index_db, importers, &modules, intel);
+    let complete = changed_complete
+        && affected_complete
+        && !cancel.is_cancelled()
+        && stitch_in_span(root, store, index_db, importers, &modules, intel, cancel);
     (complete, affected)
 }
 
@@ -378,10 +436,11 @@ fn stitch_in_span(
     importers: ahash::AHashMap<String, crate::intel::xfile::FileFacts>,
     modules: &[String],
     intel: &CodeIntelConfig,
+    cancel: &ScanCancel,
 ) -> bool {
     let _catalogue = spans::scan_lane(LANE_RESOLVE_CATALOGUE).entered();
     let resident = crate::intel::xfile::resident_heap_bytes(&importers);
-    let cross_file = crate::intel::xfile::stitch_cross_file_edges(root, store, index_db, &importers);
+    let cross_file = crate::intel::xfile::stitch_cross_file_edges(root, store, index_db, &importers, cancel);
     stage_memory::record("xfile_stitch_done", Some(resident));
     // The module-edge stitch needs only `modules`; the importers' facts (every import use site of
     // the repo) are freed before it runs instead of at the end of the pass.
@@ -390,6 +449,9 @@ fn stitch_in_span(
     // before the module stitch builds its own caches on top of them.
     crate::allocator::release_unused_memory();
     stage_memory::record("xfile_released", None);
+    if cancel.is_cancelled() {
+        return false;
+    }
     let module_edges = module_resolver::stitch_module_edges(root, store, index_db, modules, intel);
     stage_memory::record("module_stitch_done", None);
     cross_file & module_edges
@@ -428,6 +490,7 @@ fn resolve_in_chunks(
     precise: bool,
     footprint: MaxFootprint,
     events: &crate::events::Sink,
+    cancel: &ScanCancel,
     harvest: impl FnMut(Vec<(String, FileResolvedRefs)>) + Send,
 ) -> bool {
     // The admission point the primary scan's drive loop has and this pass lacked: before each chunk
@@ -439,12 +502,19 @@ fn resolve_in_chunks(
     let tally = Tally::default();
     let workers = rayon::current_num_threads();
     let flush_bound = crate::intel::resolve_flush::FlushBound::from_env();
+    let stopped = std::cell::Cell::new(false);
     let all_committed = drive_chunks_staged(
         files,
         || {
             // A fatal commit failure (disk full, poisoned handle) dooms every later chunk's commit;
             // stop computing facts that can only be thrown away.
             if index_db.fatal_fault().is_some() {
+                return None;
+            }
+            // A client waiting for the workspace, or a draining daemon: the chunks staged so far
+            // stay, and the pass is not complete. ~keep
+            if cancel.is_cancelled() {
+                stopped.set(true);
                 return None;
             }
             gate.admit();
@@ -477,7 +547,7 @@ fn resolve_in_chunks(
     crate::intel::stackgraph::release_worker_scratch();
     let (hits, misses) = tally.counts();
     tracing::debug!(files = files.len(), hits, misses, "resolve pass: per-file cache");
-    all_committed && index_db.fatal_fault().is_none()
+    all_committed && !stopped.get() && index_db.fatal_fault().is_none()
 }
 
 /// Hand the pages every pool worker's heap holds free back to the OS. A worker's freed stack-graph

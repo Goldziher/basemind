@@ -69,6 +69,66 @@ pub fn release_unused_memory() {
     unsafe { libmimalloc_sys::mi_collect(true) }
 }
 
+/// Every worker pool whose threads allocate in bulk (the scan and embedding pools), by weak
+/// reference so a pool the engine drops is forgotten.
+static WORKER_POOLS: std::sync::Mutex<Vec<std::sync::Weak<rayon::ThreadPool>>> = std::sync::Mutex::new(Vec::new());
+
+/// Record `pool` so [`release_unused_memory_everywhere`] collects its workers' heaps. Idempotent;
+/// pools already dropped are pruned on the way.
+pub(crate) fn register_worker_pool(pool: &std::sync::Arc<rayon::ThreadPool>) {
+    let mut pools = WORKER_POOLS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    pools.retain(|held| held.strong_count() > 0);
+    let weak = std::sync::Arc::downgrade(pool);
+    if !pools.iter().any(|held| held.ptr_eq(&weak)) {
+        pools.push(weak);
+    }
+}
+
+/// The registered pools still alive.
+fn live_worker_pools() -> Vec<std::sync::Arc<rayon::ThreadPool>> {
+    let pools = WORKER_POOLS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    pools.iter().filter_map(std::sync::Weak::upgrade).collect()
+}
+
+/// [`release_unused_memory`] on the calling thread and, without waiting, on every worker of every
+/// registered pool.
+///
+/// mimalloc frees a block into the heap of the thread that owns its page, and `mi_collect` returns
+/// only the calling thread's pages (plus abandoned ones). A bare `release_unused_memory` from the
+/// driver or the idle tick therefore leaves the pages a scan's workers freed committed for as long
+/// as those threads stay idle, which is how a daemon sat at its scan's high-water mark. Each worker
+/// collects its own heap when it next takes the queued job; a worker busy with another scan does so
+/// after its task, so a caller never waits on someone else's work.
+pub fn release_unused_memory_everywhere() {
+    for pool in live_worker_pools() {
+        pool.spawn_broadcast(|_| release_unused_memory());
+    }
+    release_unused_memory();
+    relieve_system_malloc();
+}
+
+/// Hand the system allocator's free pages back to the OS and return how many bytes it released.
+///
+/// The C libraries the engine links (tree-sitter, ONNX Runtime, libgit2, zstd) call `malloc`
+/// directly, not mimalloc, and macOS's `libmalloc` keeps what they free in its zones until asked.
+/// An embedding engine's arenas or a parser's stacks freed after a pass therefore stay in the
+/// process footprint however often `mi_collect` runs. A no-op off macOS, where glibc trims on its own.
+#[cfg(target_os = "macos")]
+pub(crate) fn relieve_system_malloc() -> usize {
+    unsafe extern "C" {
+        fn malloc_zone_pressure_relief(zone: *mut c_void, goal: usize) -> usize;
+    }
+    // SAFETY: a null zone means every registered zone and a goal of 0 means as much as possible;
+    // the call only frees pages libmalloc already considers free and is safe from any thread.
+    unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) }
+}
+
+/// See the macOS variant; glibc returns freed pages on its own.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn relieve_system_malloc() -> usize {
+    0
+}
+
 /// A coalescing request to return free pages, for paths that free a large transient on a hot or
 /// bursty route (a session connect or disconnect, a read-stack build or drop).
 ///
@@ -106,7 +166,7 @@ pub fn request_release() {
 /// Return free pages to the OS if [`request_release`] was called since the last call, and report
 /// whether it did. The daemon's idle tick calls this; a tick with no request does nothing.
 pub fn release_if_requested() -> bool {
-    sweep(&REQUESTS, release_unused_memory)
+    sweep(&REQUESTS, release_unused_memory_everywhere)
 }
 
 /// Run `collect` when `gate` holds a request, consuming it, and report whether it ran.
@@ -228,6 +288,67 @@ mod tests {
         let before = releases();
         release_unused_memory();
         assert!(releases() > before);
+    }
+
+    /// A release reaches the workers of a registered pool, not just the calling thread: each worker
+    /// counts one release of its own, so the process counter rises by at least the worker count
+    /// plus the caller's. The registry holds the pool weakly.
+    #[test]
+    fn release_everywhere_collects_on_every_registered_worker() {
+        const WORKERS: usize = 3;
+        let pool = std::sync::Arc::new(
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(WORKERS)
+                .build()
+                .expect("pool"),
+        );
+        register_worker_pool(&pool);
+        register_worker_pool(&pool);
+        assert_eq!(
+            live_worker_pools()
+                .iter()
+                .filter(|p| std::sync::Arc::ptr_eq(p, &pool))
+                .count(),
+            1,
+            "registering twice keeps one entry"
+        );
+        let before = releases();
+        release_unused_memory_everywhere();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while releases() < before + WORKERS + 1 && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(
+            releases() > before + WORKERS,
+            "the caller and each of {WORKERS} workers released"
+        );
+        let weak = std::sync::Arc::downgrade(&pool);
+        drop(pool);
+        assert!(weak.upgrade().is_none(), "the registry holds no strong reference");
+    }
+
+    /// The relief is safe to call after many C allocations were freed. How many bytes `libmalloc`
+    /// hands back depends on its zone state and on whether `malloc` is routed to mimalloc, so the
+    /// count is advisory and not asserted; the soak's footprint series is the measurement.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn relieve_system_malloc_is_safe_after_c_frees() {
+        const BLOCK: usize = 8 * 1024;
+        const BLOCKS: usize = 16384;
+        // SAFETY: each block is checked for null, written within its length and freed once.
+        let blocks: Vec<*mut u8> = (0..BLOCKS)
+            .map(|_| unsafe {
+                let p = libc::malloc(BLOCK).cast::<u8>();
+                assert!(!p.is_null());
+                std::ptr::write_bytes(p, 0xA5, BLOCK);
+                p
+            })
+            .collect();
+        for p in blocks {
+            // SAFETY: allocated above by `libc::malloc`, freed exactly once.
+            unsafe { libc::free(p.cast()) };
+        }
+        let _released = relieve_system_malloc();
     }
 
     /// The shim round-trips every entry point, over-aligned layouts included.

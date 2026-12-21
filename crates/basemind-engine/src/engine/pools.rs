@@ -175,7 +175,9 @@ fn built_pool(
         return Ok(std::sync::Arc::clone(pool));
     }
     let pool = std::sync::Arc::new(build()?);
-    Ok(std::sync::Arc::clone(cell.get_or_init(|| pool)))
+    let pool = std::sync::Arc::clone(cell.get_or_init(|| pool));
+    crate::allocator::register_worker_pool(&pool);
+    Ok(pool)
 }
 
 thread_local! {

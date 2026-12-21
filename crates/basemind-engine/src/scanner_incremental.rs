@@ -540,6 +540,7 @@ fn scan_paths_inner(
                             config.resources.max_footprint_mb,
                             &config.code_intel,
                             events,
+                            cancel,
                         )
                     },
                 );
@@ -552,6 +553,7 @@ fn scan_paths_inner(
                         config.resources.max_footprint_mb,
                         &config.code_intel,
                         events,
+                        cancel,
                         false,
                     );
                 complete && indexes_applied

@@ -818,6 +818,7 @@ pub(crate) fn scan_with_observer_capped_with_sink(
         return Ok(report);
     }
 
+    let mut resolve_unfinished = false;
     if matches!(source, ScanSource::WorkingTree) {
         advance(&mut breadcrumb, &mut phase_span, &phase_peaks, PHASE_RESOLVE, None);
         debug!(
@@ -865,6 +866,7 @@ pub(crate) fn scan_with_observer_capped_with_sink(
                         named,
                         config.scan.incremental_resolve_max,
                         events,
+                        cancel,
                     )
                 }));
                 resolved = complete;
@@ -891,6 +893,7 @@ pub(crate) fn scan_with_observer_capped_with_sink(
             .module_resolver()
             .and_then(|resolver| resolver.required().then(|| resolver.failure()).flatten());
         finish_resolve(store, resolved, resolution_degraded.as_ref())?;
+        resolve_unfinished = report.resolve_mode.is_some() && !resolved;
         // The resolve pass writes rows the per-file ledger never charged: re-measure, and record the
         // pass as capped when it took the index over (ADR-0061). Its sidecar write follows
         // `finish_resolve`, so the cap, not `complete`, is what the next reader sees.
@@ -904,7 +907,12 @@ pub(crate) fn scan_with_observer_capped_with_sink(
     }
 
     advance(&mut breadcrumb, &mut phase_span, &phase_peaks, PHASE_LANES, None);
-    flush_vector_lanes(store, config, &filters, &scope, doc_batches, code_batches, REQUEUE_ALL)?;
+    // A token tripped during the resolve pass (a client waits for the workspace) ends the pass as
+    // soon as the deletions are flushed: the resolve it did not finish is still owed, and the pass
+    // that runs next takes it up from the per-file cache. The vector backlog is not worked off here.
+    let yielded = cancel.is_cancelled();
+    let requeue = if yielded { REQUEUE_PER_INCREMENTAL } else { REQUEUE_ALL };
+    flush_vector_lanes(store, config, &filters, &scope, doc_batches, code_batches, requeue)?;
     run_optional_lane(LANE_CODE_REMOVALS, || {
         flush_code_removals_if_any(store, config, &filters, &stale);
     });
@@ -912,6 +920,14 @@ pub(crate) fn scan_with_observer_capped_with_sink(
     crate::scanner_integrity::remove_docs_and_flush(store, config, &filters, &scope, &doc_stale)?;
     #[cfg(not(all(feature = "documents", feature = "intelligence")))]
     crate::scanner_docs_component::purge_entries(store, &doc_stale);
+    if yielded && resolve_unfinished {
+        report.cancelled = true;
+        settle_cancelled_embed_progress(store, config, &filters, &source);
+        phase_peaks.sample_now();
+        report.phase_peaks = phase_peaks.snapshot();
+        report.file_map_bytes_written = store.file_map_bytes_written() - file_map_before;
+        return Ok(report);
+    }
     run_optional_lane(LANE_BM25_STATS, || {
         crate::scanner_flush::finish_bm25_pass(store, config, bm25_pass, true)
     });
@@ -960,7 +976,7 @@ fn advance(
         // Extract and resolve each free GBs of per-worker arenas (extract's include the warm-up
         // threads'); hand the pages back before the next phase allocates its own so the two never
         // stack in one resident set, and so the purge and flush do not idle on extract's high-water mark.
-        crate::allocator::release_unused_memory();
+        crate::allocator::release_unused_memory_everywhere();
     }
     peaks.enter(phase);
     if let Some(crumb) = breadcrumb.as_mut() {

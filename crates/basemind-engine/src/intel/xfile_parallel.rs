@@ -136,6 +136,7 @@ pub(super) fn stitch(
     index_db: &IndexDb,
     importers: &AHashMap<String, FileFacts>,
     exec: Exec,
+    cancel: &crate::scanner::ScanCancel,
 ) -> bool {
     if importers.is_empty() {
         return true;
@@ -154,7 +155,14 @@ pub(super) fn stitch(
     let mut keys: Vec<&String> = importers.keys().collect();
     keys.sort_unstable();
     let min_items = STITCH_MIN_IMPORTERS_PER_WORKER * rayon::current_num_threads();
-    let cut = || Some(ChunkCut::new(STITCH_CHUNK_IMPORTERS, STITCH_CHUNK_WEIGHT).with_min_items(min_items));
+    let stopped = std::cell::Cell::new(false);
+    let cut = || {
+        if cancel.is_cancelled() {
+            stopped.set(true);
+            return None;
+        }
+        Some(ChunkCut::new(STITCH_CHUNK_IMPORTERS, STITCH_CHUNK_WEIGHT).with_min_items(min_items))
+    };
     let span = tracing::Span::current();
     let (committed, edges) = match exec {
         Exec::Parallel => drive_chunks_pipelined(
@@ -183,7 +191,7 @@ pub(super) fn stitch(
     if committed {
         tracing::debug!(edges, "cross-file stitch: staged cross-file resolved edges");
     }
-    committed
+    committed && !stopped.get()
 }
 
 impl Pass<'_> {

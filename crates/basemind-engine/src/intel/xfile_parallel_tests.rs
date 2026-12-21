@@ -305,7 +305,8 @@ fn rows_of(exec: Exec, salt: u64) -> Vec<ResolutionRow> {
         &world.store,
         index_db,
         &world.importers,
-        exec
+        exec,
+        &crate::scanner::ScanCancel::new(),
     ));
     index_db.resolution_rows().expect("rows")
 }
@@ -338,6 +339,34 @@ fn the_parallel_stitch_writes_the_rows_of_the_sequential_reference() {
     assert!(
         reference == parallel,
         "the parallel stitch diverged from the sequential reference"
+    );
+}
+
+#[test]
+fn a_stitch_under_a_tripped_token_stages_nothing_and_is_not_complete() {
+    let world = world(next_salt());
+    let index_db = world.store.index_db.as_ref().expect("index db");
+    let cancel = crate::scanner::ScanCancel::new();
+    cancel.cancel();
+
+    let complete = on_pool(4, || {
+        stitch(
+            world.store.root.as_path(),
+            &world.store,
+            index_db,
+            &world.importers,
+            Exec::Parallel,
+            &cancel,
+        )
+    });
+
+    assert!(
+        !complete,
+        "a stitch that stopped before its first chunk is not a complete one"
+    );
+    assert!(
+        index_db.resolution_rows().expect("rows").is_empty(),
+        "a stopped stitch stages no edges"
     );
 }
 

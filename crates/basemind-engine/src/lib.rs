@@ -55,6 +55,9 @@ internal_module!(
 internal_module!(
     pub mod allocator;
 );
+internal_module!(
+    pub mod cache_activity;
+);
 /// The supported surface of the engine: what an embedder may depend on.
 pub mod api;
 internal_module!(

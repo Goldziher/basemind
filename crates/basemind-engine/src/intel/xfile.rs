@@ -438,13 +438,17 @@ fn indexed_submodule(
 /// skipped. Importers resolve in parallel chunks (see [`parallel`]); each worker builds a resolver per
 /// language once and reuses it, and all of them share one per-pass memo of file-system probes. The
 /// edges are staged serially, in importer order, so the rows are those of a sequential run.
+///
+/// A tripped `cancel` stops the stitch before its next chunk and the result is `false`: the chunks
+/// already staged stay, and the caller must not record the pass as complete.
 pub fn stitch_cross_file_edges(
     root: &Path,
     store: &Store,
     index_db: &IndexDb,
     importers: &AHashMap<String, FileFacts>,
+    cancel: &crate::scanner::ScanCancel,
 ) -> bool {
-    parallel::stitch(root, store, index_db, importers, parallel::Exec::Parallel)
+    parallel::stitch(root, store, index_db, importers, parallel::Exec::Parallel, cancel)
 }
 
 /// Collects one importer's `FileEdges` while its imports resolve. Shared with the file-level

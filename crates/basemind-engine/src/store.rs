@@ -864,6 +864,7 @@ impl Store {
             };
         }
         self.file_map.write(&self.view_dir, &self.index, delta)?;
+        crate::cache_activity::note_write();
         self.publish_live_keys();
         Ok(())
     }

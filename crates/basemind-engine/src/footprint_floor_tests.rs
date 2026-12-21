@@ -6,9 +6,24 @@ use crate::engine::pools::{self, EnginePools};
 const MB: u64 = 1024 * 1024;
 
 #[test]
-fn a_baseline_under_the_limit_leaves_the_limit() {
+fn a_baseline_far_under_the_limit_leaves_the_limit() {
     assert_eq!(effective_ceiling(3072 * MB, 2000 * MB), 3072 * MB);
     assert_eq!(effective_ceiling(3072 * MB, 0), 3072 * MB);
+}
+
+#[test]
+fn a_baseline_just_under_the_limit_still_allows_a_quarter_of_the_limit_of_growth() {
+    assert_eq!(effective_ceiling(3072 * MB, 2955 * MB), 2955 * MB + 768 * MB);
+    assert_eq!(effective_ceiling(3072 * MB, 3072 * MB), 3072 * MB + 768 * MB);
+}
+
+#[test]
+fn the_ceiling_never_falls_as_the_baseline_rises() {
+    let ceilings: Vec<u64> = (0..=5000)
+        .step_by(250)
+        .map(|mb| effective_ceiling(3072 * MB, mb * MB))
+        .collect();
+    assert!(ceilings.windows(2).all(|pair| pair[0] <= pair[1]), "{ceilings:?}");
 }
 
 #[test]
@@ -69,4 +84,30 @@ fn a_pass_scope_keeps_the_baseline_an_outer_pass_declared() {
     assert_eq!(pools.footprint_baseline(), 4000 * MB);
     drop(inner);
     assert_eq!(pools.footprint_baseline(), 4000 * MB);
+}
+
+#[test]
+fn a_pass_that_starts_just_under_the_ceiling_is_admitted_while_it_grows_a_little() {
+    use crate::backpressure::{AdmitOutcome, FootprintGate};
+
+    let pools = Arc::new(EnginePools::default());
+    let _scope = PassScope::begin_at(&pools, 2955 * MB);
+    let grown = || Some(3100 * MB);
+    let gate = FootprintGate::with_sampler(3072, grown).floor_aware().with_timing(
+        std::time::Duration::from_millis(1),
+        std::time::Duration::from_millis(50),
+    );
+
+    assert_eq!(gate.admit(), AdmitOutcome::Clear);
+
+    let unbounded = || Some((2955 + 768 + 1) * MB);
+    let gate = FootprintGate::with_sampler(3072, unbounded).floor_aware().with_timing(
+        std::time::Duration::from_millis(1),
+        std::time::Duration::from_millis(50),
+    );
+    assert_eq!(
+        gate.admit(),
+        AdmitOutcome::WaitedOut,
+        "growth past the allowance still waits"
+    );
 }

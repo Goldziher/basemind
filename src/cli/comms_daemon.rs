@@ -63,6 +63,21 @@ const CLEANUP_DEBOUNCE: std::time::Duration = std::time::Duration::from_secs(60)
 /// Delay before the first blob GC after daemon start.
 const STARTUP_GC_DELAY: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
+/// How long the cache must have gone without an index flush before a scheduled sweep starts. The
+/// sweep reads every workspace's index and walks the blob store, so run straight after a scan it
+/// competes with that scan's tail and shows up as CPU on a daemon that is otherwise idle.
+const GC_QUIET_BEFORE: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// The longest a due sweep waits for a quiet cache. A daemon that is never quiet still sweeps, as
+/// it did before the wait existed.
+const GC_MAX_DEFER: std::time::Duration = std::time::Duration::from_secs(3 * 60 * 60);
+
+/// The shortest and longest sleep while a due sweep waits for a quiet cache.
+const GC_DEFER_POLL: (std::time::Duration, std::time::Duration) = (
+    std::time::Duration::from_secs(5),
+    std::time::Duration::from_secs(5 * 60),
+);
+
 /// How often the Unix socket-ownership watchdog verifies we still own our bound socket. Short, so
 /// an orphaned daemon (its socket reclaimed by another) self-terminates within seconds.
 #[cfg(unix)]
@@ -303,7 +318,7 @@ pub fn run() -> Result<()> {
                 let vanished = broker_for_vanished.evict_vanished_workspaces();
                 if vanished > 0 {
                     tracing::info!(vanished, "daemon: released workspaces whose root is gone");
-                    crate::allocator::release_unused_memory();
+                    crate::allocator::release_unused_memory_everywhere();
                 }
             }
         });
@@ -320,7 +335,7 @@ pub fn run() -> Result<()> {
                 let dropped = broker_for_stacks.evict_read_stacks_past_idle_ttl();
                 if dropped > 0 {
                     tracing::info!(dropped, "daemon: shed idle hosted read stacks from RAM");
-                    crate::allocator::release_unused_memory();
+                    crate::allocator::release_unused_memory_everywhere();
                 }
             }
         });
@@ -356,12 +371,14 @@ pub fn run() -> Result<()> {
             // and running it in the first seconds stacks that peak on top of the reconnect storm's
             // read-stack builds. A daemon that lives this long still reclaims.
             tokio::time::sleep(STARTUP_GC_DELAY).await;
-            run_gc_cycle(&broker_for_gc).await;
+            run_gc_cycle_when_quiet(&broker_for_gc).await;
             let mut tick = tokio::time::interval(GC_EVERY);
+            // A sweep that waited for a quiet cache must not leave a burst of missed ticks behind it.
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             tick.tick().await;
             loop {
                 tick.tick().await;
-                run_gc_cycle(&broker_for_gc).await;
+                run_gc_cycle_when_quiet(&broker_for_gc).await;
             }
         });
 
@@ -520,6 +537,29 @@ fn log_retention_policy() {
     );
 }
 
+/// How long a due sweep sleeps before looking at the cache again, or `None` when it should start:
+/// the cache has been quiet for [`GC_QUIET_BEFORE`], or the sweep has already waited [`GC_MAX_DEFER`].
+fn gc_deferral(quiet_for: std::time::Duration, waited: std::time::Duration) -> Option<std::time::Duration> {
+    if quiet_for >= GC_QUIET_BEFORE || waited >= GC_MAX_DEFER {
+        return None;
+    }
+    let (shortest, longest) = GC_DEFER_POLL;
+    Some((GC_QUIET_BEFORE - quiet_for).clamp(shortest, longest))
+}
+
+/// [`run_gc_cycle`] once the cache has stopped changing (see [`gc_deferral`]).
+async fn run_gc_cycle_when_quiet(broker: &Broker) {
+    let due = tokio::time::Instant::now();
+    while let Some(wait) = gc_deferral(crate::cache_activity::quiet_for(), due.elapsed()) {
+        tracing::debug!(
+            wait_secs = wait.as_secs(),
+            "daemon: blob GC due; waiting for the cache to go quiet"
+        );
+        tokio::time::sleep(wait).await;
+    }
+    run_gc_cycle(broker).await;
+}
+
 /// One blob-GC + budget sweep, with every outcome logged: reclaim at info, a starved cycle at
 /// warn (skipped, retried next tick — never wedged), any other failure at warn.
 async fn run_gc_cycle(broker: &Broker) {
@@ -565,6 +605,43 @@ async fn wait_for_shutdown_signal() {
 #[cfg(windows)]
 async fn wait_for_shutdown_signal() {
     let _ = tokio::signal::ctrl_c().await;
+}
+
+#[cfg(test)]
+mod gc_deferral_tests {
+    use super::{GC_MAX_DEFER, GC_QUIET_BEFORE, gc_deferral};
+    use std::time::Duration;
+
+    const NOW: Duration = Duration::ZERO;
+
+    /// A cache that has been quiet long enough starts the sweep at once, even one that never wrote.
+    #[test]
+    fn a_quiet_cache_starts_the_sweep() {
+        assert_eq!(gc_deferral(GC_QUIET_BEFORE, NOW), None);
+        assert_eq!(gc_deferral(Duration::MAX, NOW), None);
+    }
+
+    /// A cache written a moment ago holds the sweep back for the rest of the quiet time, never
+    /// polling faster than every 5 s or slower than every 5 min.
+    #[test]
+    fn a_busy_cache_defers_the_sweep_for_the_rest_of_the_quiet_time() {
+        let cases = [
+            (Duration::ZERO, Duration::from_secs(5 * 60)),
+            (Duration::from_secs(5 * 60), Duration::from_secs(5 * 60)),
+            (Duration::from_secs(8 * 60), Duration::from_secs(2 * 60)),
+            (GC_QUIET_BEFORE - Duration::from_secs(1), Duration::from_secs(5)),
+        ];
+        for (quiet_for, expected) in cases {
+            assert_eq!(gc_deferral(quiet_for, NOW), Some(expected), "quiet for {quiet_for:?}");
+        }
+    }
+
+    /// A cache that never goes quiet cannot starve the sweep forever.
+    #[test]
+    fn the_wait_is_bounded() {
+        assert!(gc_deferral(Duration::ZERO, GC_MAX_DEFER - Duration::from_secs(1)).is_some());
+        assert_eq!(gc_deferral(Duration::ZERO, GC_MAX_DEFER), None);
+    }
 }
 
 #[cfg(all(test, unix))]

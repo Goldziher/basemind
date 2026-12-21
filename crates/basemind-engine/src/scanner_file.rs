@@ -67,6 +67,7 @@ pub(crate) fn scanner_pool(scan_threads: usize) -> Result<std::sync::Arc<rayon::
     })
     .map_err(ScanError::from)?;
     crate::thread_pool::warn_once_on_width_mismatch(&WARNED, "scanner", scan_threads, pool);
+    crate::allocator::register_worker_pool(pool);
     Ok(std::sync::Arc::clone(pool))
 }
 

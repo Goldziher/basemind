@@ -261,3 +261,45 @@ fn a_pass_after_the_warm_up_resolves_nothing_and_matches_independent_resolution(
         "every file of the pass is served from the warmed cache"
     );
 }
+
+/// Run the chunk driver of the resolve pass over `fx`'s files under `cancel`.
+fn drive_resolve(fx: &Fixture, cancel: &crate::scanner::ScanCancel) -> bool {
+    resolve_in_chunks(
+        &fx.root,
+        &fx.store,
+        fx.store.index_db.as_ref().expect("index db"),
+        &fx.files,
+        true,
+        MaxFootprint::Keyword(crate::config::FootprintKeyword::Off),
+        &crate::events::Sink::process_default(),
+        cancel,
+        drop,
+    )
+}
+
+#[test]
+fn a_resolve_pass_under_a_tripped_token_stops_before_its_first_chunk_and_is_not_complete() {
+    let small = format!("{SMALL}# compute-tests-cancel-small\n");
+    let big = format!("{BIG}# compute-tests-cancel-big\n");
+    let fx = fixture(&[("small.py", small.as_str()), ("big.py", big.as_str())]);
+    assert!(
+        drive_resolve(&fx, &crate::scanner::ScanCancel::new()),
+        "control: the same pass under a live token completes"
+    );
+
+    let cancel = crate::scanner::ScanCancel::new();
+    cancel.cancel();
+
+    assert!(!drive_resolve(&fx, &cancel));
+}
+
+#[test]
+fn a_resolve_pass_stopped_by_its_parent_token_is_not_complete() {
+    let source = format!("{SMALL}# compute-tests-cancel-child\n");
+    let fx = fixture(&[("small.py", source.as_str())]);
+    let parent = crate::scanner::ScanCancel::new();
+    let pass = parent.child();
+    parent.cancel();
+
+    assert!(!drive_resolve(&fx, &pass));
+}

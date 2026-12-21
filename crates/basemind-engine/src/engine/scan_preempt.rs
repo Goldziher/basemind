@@ -254,7 +254,7 @@ impl WorkspacePool {
             let dropped = self.evict_idle_read_stacks(Duration::ZERO);
             tracing::warn!(dropped, "footprint hard ceiling hit: shed idle hosted read stacks");
         }
-        crate::allocator::release_unused_memory();
+        crate::allocator::release_unused_memory_everywhere();
         outcome
     }
 

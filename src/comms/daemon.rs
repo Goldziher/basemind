@@ -701,7 +701,7 @@ impl Broker {
         drop(shed_histories);
         let evicted = self.workspaces.evict_idle(ttl);
         if evicted > 0 || released_histories > 0 {
-            crate::allocator::release_unused_memory();
+            crate::allocator::release_unused_memory_everywhere();
         }
         evicted
     }
@@ -768,7 +768,7 @@ impl Broker {
         };
         // The sweep reads every workspace's index to count references; hand those transient pages
         // back so an idle daemon does not sit at the sweep's high-water mark until the next one.
-        crate::allocator::release_unused_memory();
+        crate::allocator::release_unused_memory_everywhere();
         if let Err(error) = &result {
             crate::store_gc::persist_gc_error(&crate::data_root::DataRoot::current(), error);
         }

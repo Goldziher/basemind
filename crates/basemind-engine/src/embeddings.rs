@@ -124,7 +124,7 @@ fn clear_engines() -> usize {
 /// Hand the freed engine memory back to the OS when `dropped` engines were cleared.
 fn release_memory_if(dropped: usize) {
     if dropped > 0 {
-        crate::allocator::release_unused_memory();
+        crate::allocator::release_unused_memory_everywhere();
     }
 }
 

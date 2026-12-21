@@ -3,8 +3,9 @@
 //! The footprint gate parks work while the process is over `max_footprint_mb`. A daemon that
 //! finished its first scan already holds more than the ceiling (the allocator keeps what the scan
 //! grew to), so every later admission waited out the whole `max_wait` and narrowed the drive chunk,
-//! a cost paid per batch for memory no batch allocated. A pass that measures the footprint it starts
-//! from gates on growth over that baseline instead.
+//! a cost paid per batch for memory no batch allocated. The same holds for a daemon that idles just
+//! under the ceiling: the first growth of its next pass crosses it. A pass that measures the
+//! footprint it starts from gates on growth over that baseline instead.
 //!
 //! The baseline belongs to the engine whose pass declared it (its [`EnginePools`]), so passes of
 //! different workspaces running at once keep their own.
@@ -16,13 +17,18 @@ use crate::engine::pools::EnginePools;
 /// The growth over a baseline that is tolerated, as a divisor of the configured ceiling.
 const GROWTH_DIVISOR: u64 = 4;
 
-/// The ceiling an admission compares the footprint with: `limit` when the baseline fits under it,
-/// else the baseline plus a quarter of `limit` of growth. A disabled gate (`limit == 0`) stays so.
+/// The ceiling an admission compares the footprint with: `limit`, or the baseline plus a quarter of
+/// `limit` of growth when that is higher. A disabled gate (`limit == 0`) stays so.
+///
+/// The allowance applies to every baseline, not only to one over `limit`: a process that idles at
+/// 95% of the ceiling would otherwise have 5% of headroom where one that idles over it has a quarter
+/// of the limit, and every admission of its next pass waited out the whole `max_wait` as soon as the
+/// pass grew a little.
 pub(crate) fn effective_ceiling(limit: u64, baseline: u64) -> u64 {
-    if limit == 0 || baseline <= limit {
+    if limit == 0 {
         return limit;
     }
-    baseline.saturating_add(limit / GROWTH_DIVISOR)
+    limit.max(baseline.saturating_add(limit / GROWTH_DIVISOR))
 }
 
 /// The ceiling for `limit` under the pass of the engine in scope.

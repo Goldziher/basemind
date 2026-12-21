@@ -51,6 +51,7 @@ pub(crate) fn embed_pool(max_threads: usize) -> Result<std::sync::Arc<rayon::Thr
     let pool = crate::thread_pool::built_once(&EMBED_POOL, || build_embed_pool(max_threads).map(std::sync::Arc::new))
         .map_err(|error| RetrievalError::Runtime(format!("{error:#}")))?;
     crate::thread_pool::warn_once_on_width_mismatch(&WARNED, "embedding", max_threads, pool);
+    crate::allocator::register_worker_pool(pool);
     Ok(std::sync::Arc::clone(pool))
 }
 
