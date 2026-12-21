@@ -25,7 +25,7 @@ store. In order:
 2. Run `basemind upgrade --plan` to see what the first scan costs, then `basemind scan`. `BLOB_FORMAT`
    (34) is the value 0.34 had, so no blob is rewritten; `INDEX_FORMAT` is 42 (0.34 had 41), which the fresh group index below covers. The 0.35 group index is
    built fresh under `v35/` from the stored file maps. The extractors and the resolver changed what
-   they emit (`EXTRACT_EPOCH` 22, `RESOLVE_EPOCH` 6), so each file is re-extracted and re-resolved
+   they emit (`EXTRACT_EPOCH` 35, `RESOLVE_EPOCH` 66), so each file is re-extracted and re-resolved
    once with no wipe, and `GIT_HISTORY_FORMAT` 49 rebuilds the git-history index. With
    `[code_search] embed = true`, the code-chunk vectors move to `cache/groups/<group>/code-lance/` and
    are written again from the cached chunks without embedding.

@@ -63,7 +63,9 @@ impl Workspace {
             )
         })?;
         let sha = repo.resolve_rev(rev).map_err(|error| {
-            EngineError::invalid_argument(format!("`index_revision`: revision `{rev}` cannot be resolved ({error})"))
+            EngineError::invalid_argument(format!(
+                "`index_revision`: revision `{rev}` cannot be resolved ({error})"
+            ))
         })?;
         let view = view_name_for_rev(&sha[..SHORT_SHA_LEN.min(sha.len())]);
         let _span = crate::spans::op_in_view_of("index_revision", &self.identity.workspace, &view).entered();

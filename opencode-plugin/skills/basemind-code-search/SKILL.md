@@ -9,8 +9,8 @@ metadata:
 
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:214c57b56327a3dfc6a8574870a59beb6d5b5bec9f35250df36101f50b3b63a6
-Source-Hash: blake3:9ac8928cb1bf67b85fccf65c5e877d56990358de4162d3cef0205708b45f0f50
+Content-Hash: blake3:2d21ac8799f2b623c6aebc40308de23e38975911126642f7eeebd777edcf0480
+Source-Hash: blake3:4ce3ba684d320c5b9077e31ca86dbf94fce10029fb5ea8f7af3a98cfc81c0b68
 Schema-Version: v1
 -->
 
@@ -180,15 +180,16 @@ the rows per grade, before any filter.
   (`from pkg import mod`, then `mod.f()`) or an unresolvable path alias. Dropping those rows would
   lose real callers and report the rest as complete. Filter when you want precision; trust `total`
   when you need completeness.
-- **Coverage.** JavaScript and TypeScript (oxc), Python and Java (stack-graphs rules) resolve
-  across files through imports; every other language gets tree-sitter scope binding, apart from
-  the within-file stack-graphs rules below. Scope binding takes the nearest enclosing definition of a
+- **Coverage.** JavaScript and TypeScript (oxc), Python and Java (stack-graphs rules), and PHP,
+  Ruby, Protocol Buffers, Starlark and GraphQL (their own engines) resolve across files
+  through imports; every other language gets tree-sitter scope binding, apart from the within-file
+  stack-graphs rules and the Solidity and Lua engines below. Scope binding takes the nearest enclosing definition of a
   name from a `locals` query: the grammar pack's where it ships one, and basemind's own for Go,
   Python, TypeScript, TSX, Rust, C, C++, Kotlin, Dart and Elixir (Kotlin falls back to its query when
   the rules cannot load). A name is visible in the whole of
   its scope, so a use before a later declaration of the same name binds to it, and a member reached
   through a receiver (`a.b`, `a->b`, `a::b`) binds nothing. D and SCSS have no query and resolve
-  nothing; PHP and Solidity resolve through their own engines, below.
+  nothing.
 - **PHP.** In a build with the `code-intel-php` feature (part of `code-intel` and `full`), mago's
   names tier binds every identifier to its fully-qualified name: the namespace, `use` aliases
   (including group and `function`/`const` imports) and a leading `\` are folded in. A class,

@@ -203,15 +203,15 @@ Every key: the [configuration reference](https://basemind.ai/reference/configura
 
 ## CLI
 
-`basemind code`, `git`, `docs`, `memory`, `admin`, `cache`, `index`, `models`, `agent`, `comms`,
-`daemon` and `workspace` group the commands; `scan`, `rescan`, `watch`, `status`, `overview`,
+`basemind code`, `git`, `docs`, `memory`, `admin`, `cache`, `index`, `models`, `component`, `agent`,
+`comms`, `daemon` and `workspace` group the commands; `scan`, `rescan`, `watch`, `status`, `overview`,
 `serve`, `init`, `hook`, `doctor`, `lang`, `sessions`, `upgrade`, `completions`, `statusline`, `man`
 and `manual` sit at the top level. Add `--json` to a query for the response the MCP tool returns.
 
 - `basemind <command> --help`: a command's flags.
-- `basemind manual`: the offline manual (code, resolution, git, documents, memory, agents, indexing,
-  paging, tool-call budgets, setup, data, exit codes, environment, deploy, tracing, profiling,
-  worktree seeding, observability, troubleshooting). It needs no index.
+- `basemind manual`: the offline manual (code, resolution, components, git, documents, memory, agents,
+  indexing, paging, tool-call budgets, cli, setup, data, exit codes, environment, deploy, tracing,
+  profiling, trace file, worktree seeding, observability, troubleshooting). It needs no index.
 - The [CLI reference](https://basemind.ai/reference/cli/).
 
 ## How it works
@@ -242,12 +242,13 @@ to put it under a memory limit, run it from the user unit
 [`docs/systemd/basemind-comms.service`](docs/systemd/basemind-comms.service) with
 `BASEMIND_NO_AUTOSPAWN=1`.
 
-For JavaScript, TypeScript, Python and Java, navigation resolves each use to the definition it binds
-to, through scopes and imports. Bash, C#, HCL and Terraform resolve within one file by stack-graph rules. Every other
-language binds by tree-sitter scope. A reference result
+For JavaScript, TypeScript, Python, Java, PHP, Ruby, Protocol Buffers, Starlark and GraphQL,
+navigation resolves each use to the definition it binds to, through scopes and imports. Solidity,
+Lua, Bash, C#, Go, C, C++, Rust, Kotlin, HCL and Terraform resolve within one file, by their own
+engines or stack-graph rules. Every other language binds by tree-sitter scope. A reference result
 keeps every call site of the name and grades each one, so a result is never cut to what resolution
 could prove: `basemind manual resolution`. A file a precise resolver gave up on is reported with its
-reason by `code_refs`, `code_impact`, `index_status` and the scan summary.
+reason by `code_refs`, `basemind code impact`, `index_status` and the scan summary.
 
 `code_grep` skips files whose trigram filter proves they cannot match
 ([ADR-0012](docs/adr/0012-grep-content-prefilter.md)). Each tool's text answer uses the encoding that
@@ -305,23 +306,26 @@ and the [performance page](https://basemind.ai/reference/performance/).
 
 ## Crates
 
-Seven crates are published to crates.io. `cargo publish` needs each crate's dependencies on the
+Eight crates are published to crates.io. `cargo publish` needs each crate's dependencies on the
 registry first, so they go out in this order:
 
 1. `basemind-lsp-positions`
 2. `basemind-tree-sitter-graph`
 3. `basemind-stack-graphs`
 4. `basemind-tree-sitter-stack-graphs`
-5. `basemind-engine`
-6. `basemind-agents`
-7. `basemind`
+5. `basemind-component-protocol`
+6. `basemind-engine`
+7. `basemind-agents`
+8. `basemind`
 
 The first four are maintained forks of the stack-graphs libraries, ported to the tree-sitter version
 basemind uses; they keep their own version numbers and the release checks that each in-tree source
-equals its crates.io version. `basemind-engine`, `basemind-agents` and `basemind` are lock-step: they
-share the release version (`scripts/release-bump.sh` rewrites all three, and
-`scripts/check_release_versions.py` refuses a release where they differ).
+equals its crates.io version. `basemind-component-protocol`, `basemind-engine`, `basemind-agents` and
+`basemind` are lock-step: they share the release version (`scripts/release-bump.sh` rewrites all of
+them, and `scripts/check_release_versions.py` refuses a release where they differ).
 
+- `basemind-component-protocol` is the wire vocabulary between the core and its downloadable
+  components ([ADR-0063](docs/adr/0063-components-are-alef-helpers.md)).
 - `basemind-engine` is the index and its operations without a command line, MCP server or daemon,
   for programs that embed it: [`docs/embedding.md`](docs/embedding.md).
 - `basemind-agents` launches a coding agent in another harness with a brief, an identity and safety

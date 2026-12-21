@@ -135,11 +135,11 @@ another host is refused, since it would let a network attacker replace the archi
 together). The mirror keeps GitHub's layout under its base, one directory per release:
 
 ```text
-<base>/v0.34.0/basemind-aarch64-apple-darwin.tar.gz
-<base>/v0.34.0/basemind-aarch64-unknown-linux-gnu.tar.gz
-<base>/v0.34.0/basemind-x86_64-unknown-linux-gnu.tar.gz
-<base>/v0.34.0/basemind-x86_64-pc-windows-msvc.zip
-<base>/v0.34.0/basemind_0.34.0_checksums.txt
+<base>/v0.35.0/basemind-aarch64-apple-darwin.tar.gz
+<base>/v0.35.0/basemind-aarch64-unknown-linux-gnu.tar.gz
+<base>/v0.35.0/basemind-x86_64-unknown-linux-gnu.tar.gz
+<base>/v0.35.0/basemind-x86_64-pc-windows-msvc.zip
+<base>/v0.35.0/basemind_0.35.0_checksums.txt
 ```
 
 Copy the files unchanged from the GitHub release. The launcher downloads the archive and the

@@ -56,6 +56,30 @@ signatures depend on a build's features.
 daemon. A program that wants a repository's code map, references, git history or document search
 depends on it alone.
 
+## Changes against a base revision
+
+`change_impact` (`Workspace::change_impact("A..B")`, also `A...B`) lists the symbols a change touches and,
+with their dependents, who still calls what it removed or reshaped. The head side is read from the
+workspace's own index when it holds that commit cleanly; the base side is read from a revision view, which a
+host with no work tree to scan (a bare mirror) and no CLI to run `basemind scan --rev` builds with
+`Workspace::index_revision`:
+
+```rust
+let base = workspace.index_revision("origin/main")?; // a sha, a ref or any expression git resolves
+let impact = workspace.change_impact("origin/main..HEAD")?;
+```
+
+`index_revision` is the same pass as `basemind scan --rev <rev>`: the commit's blobs are read from the object
+database. It differs in one way: it runs `EmbedMode::Deferred`, so it writes the code map and the document text
+but no vectors, because `change_impact` reads only the code map and a model load would be paid for nothing.
+A revision view indexed this way is not served by semantic search until a scan of it embeds. It holds the
+store write lock while it runs, so reads block, and it returns the scan's `ScanReport`. It fails with
+`EngineError::Unavailable` when the workspace is read-only, hosted by a daemon or not in a git repository, and
+with `EngineError::InvalidArgument` when the revision does not resolve.
+
+Without it, `change_impact` still answers, but its `notes` say `dependents of base symbols were not read: no
+index holds revision <sha>`; index the revision and ask again.
+
 ## Identity
 
 A workspace is kept under a name in the data home: its cache directory, lock and `status.json` by

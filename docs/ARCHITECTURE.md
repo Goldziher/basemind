@@ -1,7 +1,7 @@
 # Architecture
 
-basemind is published as one Rust crate, `basemind`, that builds one binary (`basemind`) and
-exposes its internals as a library. The binary serves three roles: `basemind scan` indexes
+basemind is one Rust crate, `basemind`, that builds one binary (`basemind`) and exposes its CLI and
+MCP adapter as a library; it sits on the published `basemind-engine` crate (ADR-0039). The binary serves three roles: `basemind scan` indexes
 a workspace, the daemon (`basemind comms daemon`, auto-spawned; singleton per user) is the sole
 writer managing a machine-global cache and hosts the MCP router over one shared read stack per
 workspace, and `basemind serve` is a thin stdio relay that ensures the daemon and pumps bytes to it
@@ -232,7 +232,11 @@ src/
 │       daemon-forward plumbing for Seam B
 ├── engine/                 — the engine API (ADR-0039): no rmcp type; the MCP shims and the CLI
 │   │                         both run these operations through mcp/adapter.rs
-│   ├── ops/<tool>.rs       — one synchronous `impl Workspace` method per verb tool
+│   ├── ops/<tool>.rs       — one synchronous `impl Workspace` method per verb tool; ops/index_cache.rs
+│   │                         memoizes the whole-file-map figures of `index_status` (language and
+│   │                         role counts, largest and most-imported files) per index generation
+│   ├── scan_revision.rs    — `Workspace::index_revision(rev)`: index a git revision into the view
+│   │                         `change_impact` reads its base side from (the embedder's `scan --rev`)
 │   ├── git/                — the git_log / git_blame / git_diff operations
 │   ├── types/<area>.rs     — the operations' responses (code, files, git, grep, memory, refs,
 │   │                         search)

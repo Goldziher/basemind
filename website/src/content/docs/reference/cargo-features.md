@@ -25,10 +25,16 @@ every feature of the `basemind` crate and of `basemind-engine`; the
 | `memory` | `embed-presets` | Shared memory notes (`memory_save`, `memory_search`). The notes' index and lexical lane are in the core; embeddings and the dataset come from the `semantic` component (ADR-0064, ADR-0065), or from `intelligence` when it is also enabled. | yes |
 | `embed-presets` | none | The embedding preset table alone: model identity, dimension and query prefix, with no ONNX runtime. Enabled by `documents`, `memory`, `code-search` and `intelligence`; it is what lets a build name the vector space a `semantic` helper embeds into. | yes, through `memory` and `intelligence` |
 | `comms` | none | Agent-to-agent comms: threads, per-agent inboxes and the `agent_post`, `agent_inbox` and `agent_threads` tools, the `basemind agent` and `workspace` commands, and the daemon's HTTP front-end. | yes |
-| `code-intel` | `code-intel-js`, `code-intel-stack`, `code-intel-python` | Precise, import-resolved references for JavaScript and TypeScript (oxc) and for Python and Java (stack graphs). See [Reference resolution](/manual/resolution/). | yes |
+| `code-intel` | `code-intel-js`, `code-intel-stack`, `code-intel-python`, `code-intel-graphql`, `code-intel-php`, `code-intel-ruby`, `code-intel-proto`, `code-intel-starlark`, `code-intel-solidity` | Precise, import-resolved references for JavaScript and TypeScript (oxc), Python and Java (stack graphs), and the GraphQL, PHP, Ruby, Protocol Buffers, Starlark and Solidity resolvers below. See [Reference resolution](/manual/resolution/). | yes |
 | `code-intel-js` | none | Scope- and import-resolved JavaScript and TypeScript `code_refs` (oxc). | yes, through `code-intel` |
 | `code-intel-stack` | none | Stack-graph resolution of Python and Java references. | yes, through `code-intel` |
 | `code-intel-python` | `code-intel-stack` | Python import resolution through the ty module resolver: `src` layout, namespace and stub-only packages, and a project nested in a monorepo. Adds salsa and ruff's parser to the binary. | yes, through `code-intel` |
+| `code-intel-graphql` | `code-intel-stack` | GraphQL schema and document references resolved over `apollo-compiler`'s parser, joined across the files of a schema root. | yes, through `code-intel` |
+| `code-intel-starlark` | `code-intel-stack` | Starlark names resolved by `starlark_syntax` ahead of the stack-graph rules, which stay the fallback. | yes, through `code-intel` |
+| `code-intel-proto` | `code-intel-stack` | Protocol Buffers references resolved across files by `protox-parse`; the stack-graph rules stay the fallback. | yes, through `code-intel` |
+| `code-intel-php` | `code-intel-stack` | PHP names resolved by mago's names tier, joined across files through composer's PSR-4 roots. | yes, through `code-intel` |
+| `code-intel-ruby` | `code-intel-stack` | Ruby references resolved on the `ruby-prism` parser, joined across files through Zeitwerk autoload paths; tree-sitter `locals` stays the fallback. | yes, through `code-intel` |
+| `code-intel-ty` | `code-intel-stack` | Python names resolved by ty: `[code_intel] python_resolver = "hybrid" \| "ty"`. Not part of `code-intel` or `full` until the release binary's size is measured with it. | no |
 | `intelligence` | `embed-presets` | The in-process retrieval stack: xberg with its ONNX runtime and format readers (PDF, Office, spreadsheets, email, HTML, XML), LanceDB, the core's own embedder, cross-encoder and document extraction. `documents`, `memory` and `code-search` use it when it is on and a component otherwise. | yes |
 | `tokenizer` | none | The o200k token counter behind `basemind admin tokens` and the savings estimate, without the vector-store dependencies. Enabled by `documents`. A build without it asks an installed `semantic` component, then falls back to `bytes / 4`. | yes, through `documents` |
 | `profiling` | none | `BASEMIND_TRACE=<path>` writes the engine's spans as a Chrome trace for Perfetto. Records span names, timing and thread names only. A diagnostic, never part of `full`. See [Chrome trace file](/manual/trace-file/). | no |
@@ -56,7 +62,7 @@ same implications, so an embedder selects exactly what it needs. See
 | `documents`, `documents-ocr`, `documents-ocr-paddle`, `documents-heic`, `documents-ner` | Text extraction from PDFs, Office files, email, HTML and images, as above. |
 | `code-search` | Semantic search over code chunks: embeddings and a vector store. |
 | `memory` | The shared memory notes store. |
-| `code-intel`, `code-intel-js`, `code-intel-stack`, `code-intel-python` | Import-resolved navigation. |
+| `code-intel` and its parts (`code-intel-js`, `-stack`, `-python`, `-graphql`, `-php`, `-ruby`, `-proto`, `-starlark`, `-solidity`) | Import-resolved navigation. |
 | `intelligence`, `tokenizer` | The shared retrieval and token-counting dependencies. |
 | `comms` | The daemon-hosted code paths: the shared outline cache and the scan queue. The daemon itself lives in the `basemind` crate. |
 | `unstable-internals` | Shows the engine's internal modules in the documentation and in semver checks. They carry no compatibility promise; the supported surface is `basemind_engine::api`. The `basemind` crate enables it. |

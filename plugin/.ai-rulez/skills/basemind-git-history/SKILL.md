@@ -57,9 +57,9 @@ The CLI also keeps shorthands: `git recent`, `git touching <path>`, `git search 
 ## Examples
 
 ```text
-git_log {"limit":5}
-→ {"commits":["612df7e3a1c4 chore(release): v0.15.0",
-              "1779b9902d5e fix(git-history,serve): address code-review findings", …],
+git_log {"limit":5,"files":true}
+→ {"commits":[{"sha":"612df7e3a1c4","author":"…","date":"2026-12-01","subject":"chore(release): v0.15.0"},
+              {"sha":"1779b9902d5e","author":"…","date":"2026-11-30","subject":"fix(git-history,serve): address code-review findings"}, …],
    "files":{"612df7e3a1c4":{"Cargo.toml":"modified",…},…}, …}
 
 git_blame {"path":"crates/basemind-engine/src/scanner.rs","symbol":"process_file"}
@@ -75,15 +75,16 @@ git_diff {"path":"src/mcp/tools.rs","from":"HEAD~5","structural":true}
   they answer with an error result saying so.
 - History queries are indexed: commits touching a path resolve in tens of microseconds vs a live
   walk. The index auto-builds on first use and is a fraction of the size of `.git`.
-- A `git_log` list commit is the string `"<sha12> <summary>"` (the sha's first 12 hex digits, which
-  every tool taking a revision resolves), with no author or time. A search by `author` writes
-  `"<sha12> <author>: <summary>"`, since `author` matches part of a name or email and may select
-  several people. A symbol's history writes `[introduced]` or `[removed]` after the sha, and
-  `[modified]` only when a changed commit's summary itself starts with `[`. A list carries no date:
-  `rev` gives a commit's time. The recent list (no arguments)
-  and a directory list put the files in a top-level `files: {"<sha>": {"<path>": "<change>"}}`, where a merge lists only what it changed
-  against every parent. `rev` shows one commit with its full `sha`, `author`, `author_email`, time,
-  message `body` and `files`.
+- A `git_log` list row is `{sha, author, date, subject}`: a 12-hex-digit sha (which every tool taking a
+  revision resolves), the author's name, the author date as `YYYY-MM-DD` and the subject. The text
+  block writes the rows as TOON, or compact JSON when that is shorter. A search by `author` or `query`
+  uses the same rows; a typo-tolerant match lists the shas it matched only by tolerance in `fuzzy`.
+  A symbol's history keeps the string row `"<sha12> <summary>"`, with `[introduced]` or `[removed]`
+  after the sha, and `[modified]` only when a changed commit's summary itself starts with `[`. The
+  recent list (no arguments) and a directory list name no files unless `files: true` is passed; then
+  they put them in a top-level `files: {"<sha>": {"<path>": "<change>"}}`, at most 8 entries a commit
+  with the rest counted in `files_more`, where a merge lists only what it changed against every parent.
+  `rev` shows one commit with its full `sha`, `author`, `author_email`, time, message `body` and `files`.
 - `git_log` with no arguments is a recency window; use `query` or `author` to find a commit
   arbitrarily far back. `symbol` needs `path`. `limit` defaults to 20 and caps at 100, and
   `limit: 0` is refused. A `path` that no commit reachable from HEAD touches and that is not on

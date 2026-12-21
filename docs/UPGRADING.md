@@ -9,8 +9,7 @@ is cleaned up.
 ## A Python resolver mode
 
 `[code_intel] python_resolver` (`stackgraph`, `hybrid`, `ty` or `ruff`; default `stackgraph`) picks the engines that
-resolve Python names, and the resolve cache key carries it. `RESOLVE_EPOCH` is 29, so Python files re-resolve
-once at the next scan; the answers do not change under the default mode. Changing the mode re-resolves the
+resolve Python names, and the resolve cache key carries it. The answers do not change under the default mode. Changing the mode re-resolves the
 Python files again and leaves every other language's facts alone. `hybrid` and `ty` need a build with the
 `code-intel-ty` feature and `ruff` needs `code-intel-python`; other builds resolve every mode as `stackgraph`.
 
@@ -31,7 +30,7 @@ nothing is wiped.
 ## Constructor, component and generic-call uses
 
 TypeScript, TSX, Java and Go files now record constructor calls, JSX components, Java method references and Go
-generic calls as call sites, so `code_refs` callers, `code_impact` and `code_deadcode` report more uses than
+generic calls as call sites, so `code_refs` callers, `code impact` and `code deadcode` report more uses than
 before and a class that is only instantiated is no longer dead. The next scan re-extracts the files of these
 languages once; nothing is wiped.
 
@@ -89,7 +88,7 @@ store. In order:
 2. Run `basemind upgrade --plan` to see what the first scan costs, then `basemind scan`. `BLOB_FORMAT`
    (34) is the value 0.34 had, so no blob is rewritten; `INDEX_FORMAT` is 42 (0.34 had 41), which the fresh group index below covers. The 0.35 group index is
    built fresh under `v35/` from the stored file maps. The extractors and the resolver changed what
-   they emit (`EXTRACT_EPOCH` 22, `RESOLVE_EPOCH` 6), so each file is re-extracted and re-resolved
+   they emit (`EXTRACT_EPOCH` 35, `RESOLVE_EPOCH` 66), so each file is re-extracted and re-resolved
    once with no wipe, and `GIT_HISTORY_FORMAT` 49 rebuilds the git-history index. With
    `[code_search] embed = true`, the code-chunk vectors move to `cache/groups/<group>/code-lance/` and
    are written again from the cached chunks without embedding.
@@ -935,14 +934,14 @@ They have no hold.
 ## Adding a new on-disk component (checklist)
 
 A derived index should plug into the same hooks so it upgrades and cleans up like the rest (the grep
-trigram bloom, `src/index/grep_bloom.rs`, is a worked example: a versioned row per file, a missing or
+trigram bloom, `crates/basemind-engine/src/index/grep_bloom.rs`, is a worked example: a versioned row per file, a missing or
 older row reads as "no information" and is backfilled by the next scan):
 
 1. Stamp the component with its own format version and treat a mismatch as "rebuild lazily", never as an
    error. If it is per-file, store the stamp on the `FileEntry` (or the blob) the way `extract_epoch`
    does, so only stale files are rebuilt, inside the bounded scan.
 2. If it adds a blob suffix, add it to `BLOB_SUFFIXES` and, when a code-map entry owns it, to
-   `CODE_LANE_SUFFIXES` (`src/store_gc_live.rs`); a doc-tier suffix needs no entry. A suffix in neither
+   `CODE_LANE_SUFFIXES` (`crates/basemind-engine/src/store_gc_live.rs`); a doc-tier suffix needs no entry. A suffix in neither
    list is never swept.
 3. If it writes under a workspace, add it to `CacheComponent` / `clear_component_in` and to
    `cache_stats` so `cache clear` and `cache stats` account for it.
@@ -952,9 +951,9 @@ older row reads as "no information" and is backfilled by the next scan):
    suffixes it knows and never reads or sweeps the rest, and this one treats a missing tier as "no
    information" and writes it as files are next scanned. Bump `BLOB_FORMAT` only when the bytes of a
    tier that already exists change shape.
-6. A change to what an extractor emits (a `.scm` query under `src/queries/`, or the pinned
+6. A change to what an extractor emits (a `.scm` query under `crates/basemind-engine/src/queries/`, or the pinned
    `tree-sitter-language-pack` version) bumps `EXTRACT_EPOCH`, or a format constant when what is
-   written changes shape, and appends a row to `src/format_guard.manifest`; a unit test fails
+   written changes shape, and appends a row to `crates/basemind-engine/src/format_guard.manifest`; a unit test fails
    when the queries or the pack changed without a bump.
 7. Add a case to `tests/upgrade_from_release.rs` (it skips when no released binary is cached) and a unit
    test next to the new component.

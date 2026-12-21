@@ -297,10 +297,16 @@ impl Workspace {
 
     /// The retrieval stack a scan into `store` embeds through: this workspace's, asked for the
     /// store's `semantic` component and bound to the host's vector store when it has one.
-    #[allow(clippy::let_and_return, reason = "each feature set rebinds `retrieval` by its own cfg arm")]
+    #[allow(
+        clippy::let_and_return,
+        reason = "each feature set rebinds `retrieval` by its own cfg arm"
+    )]
     #[cfg_attr(
         not(all(feature = "intelligence", feature = "code-search")),
-        allow(unused_variables, reason = "only a build with the semantic lane asks the store for its embedder")
+        allow(
+            unused_variables,
+            reason = "only a build with the semantic lane asks the store for its embedder"
+        )
     )]
     pub(super) fn scan_retrieval(&self, store: &Store) -> crate::scan_retrieval::Retrieval {
         #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
