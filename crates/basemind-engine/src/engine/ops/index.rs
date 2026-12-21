@@ -333,7 +333,7 @@ impl Workspace {
                 ));
             }
             Some(requested) => {
-                let resolved = crate::engine::scan::resolve_rescan_paths(&self.root, &requested).map_err(|e| {
+                let resolved = crate::engine::scan::resolve_rescan_paths_in(&self.root, &self.identity, &requested).map_err(|e| {
                     EngineError::invalid_argument(format!(
                         "`index_rescan`: {e}\nName files or directories inside the repository; locate one with `find_files`."
                     ))

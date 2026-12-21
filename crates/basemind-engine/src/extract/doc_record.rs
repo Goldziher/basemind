@@ -341,6 +341,10 @@ pub(crate) fn read(path: &Path) -> Option<String> {
 /// Admit one more document to the scan's document phase, or defer it.
 pub(crate) fn admit_to_phase(path: &Path, phase: &DocPhase) -> Result<(), ExtractError> {
     phase.admit().map_err(|spent| {
+        if spent.cancelled {
+            tracing::debug!(path = %path.display(), "the scan was cancelled; deferring the document to the next scan");
+            return ExtractError::DocDeferred("the scan was cancelled before the document started".to_owned());
+        }
         tracing::debug!(
             path = %path.display(),
             elapsed_secs = spent.elapsed.as_secs(),

@@ -478,13 +478,18 @@ pub struct DocPhase {
 struct PhaseState {
     budget: Option<Duration>,
     started: Option<Instant>,
+    /// The scan's token: a tripped one refuses every later document like a spent budget does.
+    cancel: Option<crate::scanner::ScanCancel>,
 }
 
-/// The document-phase budget is spent.
+/// The document phase admits no more documents: its budget is spent, or the scan was cancelled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PhaseSpent {
     pub elapsed: Duration,
     pub budget: Duration,
+    /// The scan's token was tripped (a client preempted the pass, the daemon drains): the documents
+    /// not yet started are deferred at once, whatever is left of the budget.
+    pub cancelled: bool,
 }
 
 impl DocPhase {
@@ -494,6 +499,7 @@ impl DocPhase {
             state: Mutex::new(PhaseState {
                 budget: Some(budget),
                 started: None,
+                cancel: None,
             }),
         }
     }
@@ -504,6 +510,20 @@ impl DocPhase {
         *self.lock() = PhaseState {
             budget: Some(budget),
             started: None,
+            cancel: None,
+        };
+    }
+
+    /// [`begin`](Self::begin) for a scan stopped by `cancel`: once it trips, [`admit`](Self::admit)
+    /// refuses every document that has not started. A document waits in a queue (the concurrency
+    /// slot, the in-flight byte budget, the footprint gate) before it is admitted, and the queue
+    /// does not look at the token, so this check after the wait is what keeps a preempted pass from
+    /// extracting every document queued behind the one in flight.
+    pub fn begin_cancellable(&self, budget: Duration, cancel: &crate::scanner::ScanCancel) {
+        *self.lock() = PhaseState {
+            budget: Some(budget),
+            started: None,
+            cancel: Some(cancel.clone()),
         };
     }
 
@@ -514,13 +534,18 @@ impl DocPhase {
 
     fn admit_at(&self, now: Instant) -> Result<(), PhaseSpent> {
         let mut state = self.lock();
+        let cancelled = state.cancel.as_ref().is_some_and(crate::scanner::ScanCancel::is_cancelled);
         let Some(budget) = state.budget else {
             return Ok(());
         };
         let started = *state.started.get_or_insert(now);
         let elapsed = now.saturating_duration_since(started);
-        if elapsed >= budget {
-            Err(PhaseSpent { elapsed, budget })
+        if cancelled || elapsed >= budget {
+            Err(PhaseSpent {
+                elapsed,
+                budget,
+                cancelled,
+            })
         } else {
             Ok(())
         }
@@ -854,6 +879,30 @@ mod tests {
             phase.admit_at(t0 + Duration::from_secs(500)).is_ok(),
             "begin re-arms the phase"
         );
+    }
+
+    #[test]
+    fn a_cancelled_scan_refuses_every_document_that_has_not_started() {
+        let cancel = crate::scanner::ScanCancel::new();
+        let phase = DocPhase::default();
+        phase.begin_cancellable(Duration::from_secs(10), &cancel);
+        let t0 = Instant::now();
+        assert!(phase.admit_at(t0).is_ok(), "an untripped token leaves the budget in charge");
+        cancel.cancel();
+        let refused = phase.admit_at(t0).unwrap_err();
+        assert!(refused.cancelled, "the refusal names the token, not the budget");
+        assert_eq!(refused.budget, Duration::from_secs(10));
+
+        phase.begin(Duration::from_secs(10));
+        assert!(phase.admit_at(t0).is_ok(), "a plain begin drops the token");
+    }
+
+    #[test]
+    fn a_spent_budget_is_not_reported_as_a_cancel() {
+        let phase = DocPhase::with_budget(Duration::from_secs(1));
+        let t0 = Instant::now();
+        assert!(phase.admit_at(t0).is_ok());
+        assert!(!phase.admit_at(t0 + Duration::from_secs(2)).unwrap_err().cancelled);
     }
 
     #[test]

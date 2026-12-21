@@ -162,6 +162,17 @@ impl Preemption {
         }
     }
 
+    /// [`preempt`](Self::preempt) for a whole-tree client: it stops the holder only when that is a
+    /// pass over named paths. A whole-tree holder is joined, not stopped (see
+    /// [`WHOLE_TREE_JOIN_GRACE`]).
+    fn preempt_named(&self) {
+        if let Some(holder) = self.holder.lock().unwrap_or_else(PoisonError::into_inner).as_ref()
+            && !holder.whole_tree
+        {
+            holder.cancel.cancel();
+        }
+    }
+
     /// What a scan that timed out on the store lock was waiting for: `behind` (the generic holder),
     /// and when a background pass holds it, that pass and how long it has.
     pub(super) fn waiting_on(&self, behind: &str) -> String {
@@ -233,12 +244,13 @@ impl WorkspaceEntry {
     /// after the first ask is still reached. A background pass lets the clients ahead of it go
     /// first, here and again on every poll.
     ///
-    /// A whole-tree client (`whole_tree_client`) does neither: while a whole-tree background pass is
-    /// under way, holding the lock or waiting its turn, it is not counted (the pass does not yield to
+    /// A whole-tree client (`whole_tree_client`) does neither while a whole-tree background pass is
+    /// under way, holding the lock or waiting its turn: it is not counted (the pass does not yield to
     /// it) and does not take a free lock either, since its own walk would repeat that pass's. It
     /// waits [`WHOLE_TREE_JOIN_GRACE`] for the pass to end and then gives up as timed out, reporting
     /// the wait it made. The check runs on every poll, so a pass that starts after the client
-    /// arrived is seen too.
+    /// arrived is seen too. Behind a background pass over named paths (a batch of the embedding
+    /// catch-up) it is an ordinary client: it asks that pass to stop, as a named client does.
     pub(super) fn lock_store(
         &self,
         class: ScanClass,
@@ -276,6 +288,8 @@ impl WorkspaceEntry {
                 Err(TryLockError::WouldBlock) => {
                     if preempts {
                         claims.preempt();
+                    } else if joins {
+                        claims.preempt_named();
                     }
                     None
                 }

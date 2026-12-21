@@ -353,6 +353,35 @@ fn a_spent_document_phase_defers_a_document_before_the_helper_is_asked() {
     );
 }
 
+/// A document that waited in the admission queues while its pass was preempted (a client wants the
+/// store) is deferred before the helper is asked, so the pass stops after the documents in flight.
+#[test]
+fn a_cancelled_scan_defers_a_document_before_the_helper_is_asked() {
+    let path = fixtures().join("notes.txt");
+    let cancel = crate::scanner::ScanCancel::new();
+    let phase = Arc::new(DocPhase::default());
+    phase.begin_cancellable(Duration::from_secs(600), &cancel);
+    cancel.cancel();
+    let config = DocConfig {
+        embed: false,
+        phase: Some(phase),
+        ..DocConfig::default()
+    };
+    let helper = Unasked::default();
+    let error = match extract_with_component(&path, "notes.txt", "text/plain", &config, &helper) {
+        Err(error) => error,
+        Ok(_) => panic!("a cancelled scan defers the document"),
+    };
+    assert!(
+        matches!(&error, ExtractError::DocDeferred(reason) if reason.contains("cancelled")),
+        "the deferral names the cancel, not the budget: {error}"
+    );
+    assert!(
+        !helper.asked.load(std::sync::atomic::Ordering::Relaxed),
+        "a deferred document is not sent to the helper"
+    );
+}
+
 /// An answer that arrives past `[documents] extraction_timeout_secs` is not used: the document is
 /// degraded — the pass falls back and counts it — because the helper cannot be interrupted mid-call
 /// and the answer is no longer worth the budget it spent.

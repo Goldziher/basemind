@@ -76,26 +76,50 @@ fn a_named_client_rescan_cancels_the_background_pass_holding_the_store() {
     });
 }
 
+/// The embedding catch-up runs as background passes over named paths; a whole-tree client behind one
+/// must stop it, not wait out `scan_wait` for the batch.
 #[test]
-fn a_whole_tree_client_rescan_leaves_the_background_pass_alone() {
+fn a_whole_tree_client_rescan_cancels_a_named_background_pass_holding_the_store() {
     let pool = pool();
     let ws = workspace(2);
     let entry = pool.get_or_open(ws.path()).expect("open entry");
     let background = ScanCancel::new();
     let guard = entry.store.lock().unwrap_or_else(PoisonError::into_inner);
     let hold = entry.preemption.hold(ScanClass::Background, &background);
+    assert!(hold.is_some());
 
     std::thread::scope(|scope| {
-        let client = scope.spawn(|| pool.rescan(ws.path(), None, false, false, &ScanCancel::new()));
-        wait_until("the client to wait for the store", || {
-            entry.preemption.clients_waiting()
+        let client = scope.spawn(|| {
+            let started = Instant::now();
+            let outcome = pool.rescan(ws.path(), None, false, false, &ScanCancel::new());
+            (outcome, started.elapsed())
         });
-        std::thread::sleep(Duration::from_millis(300));
-        assert!(!background.is_cancelled(), "only a named-path rescan preempts");
+        wait_until("the whole-tree client to ask the named pass to stop", || {
+            background.is_cancelled()
+        });
         drop(hold);
         drop(guard);
-        client.join().expect("client thread").expect("the client rescan ran");
+        let (outcome, waited) = client.join().expect("client thread");
+        outcome.expect("the client rescan ran");
+        assert!(waited < SCAN_WAIT, "the client did not wait out `scan_wait`: {waited:?}");
     });
+}
+
+#[test]
+fn preempting_for_a_whole_tree_client_leaves_a_whole_tree_holder_alone() {
+    let pool = pool();
+    let ws = workspace(1);
+    let entry = pool.get_or_open(ws.path()).expect("open entry");
+    let whole = ScanCancel::new();
+    let hold = entry.preemption.hold_pass(ScanClass::Background, &whole, true);
+    entry.preemption.preempt_named();
+    assert!(!whole.is_cancelled(), "a whole-tree pass is joined, not stopped");
+    drop(hold);
+
+    let named = ScanCancel::new();
+    let _hold = entry.preemption.hold_pass(ScanClass::Background, &named, false);
+    entry.preemption.preempt_named();
+    assert!(named.is_cancelled(), "a pass over named paths is stopped");
 }
 
 #[test]
@@ -450,7 +474,6 @@ fn a_whole_tree_client_rescan_that_times_out_names_the_background_holder_and_how
         }
         other => panic!("expected Busy naming the holder: {other:?}"),
     }
-    assert!(!background.is_cancelled(), "a whole-tree rescan does not preempt");
 }
 
 #[test]
