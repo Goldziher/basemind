@@ -460,7 +460,7 @@ impl WorkspacePool {
             .scanning_within(self.config.scan_wait, || cancel.is_cancelled())
         {
             Ok(guard) => guard,
-            Err(end) => return self.wait_ended(end, WAIT_SWEEP.to_owned()),
+            Err(end) => return self.wait_ended(end, WAIT_SWEEP.to_owned(), self.config.scan_wait),
         };
         let entry = self.get_or_open(target)?;
         entry.touch();
@@ -481,13 +481,10 @@ impl WorkspacePool {
 
     /// The outcome of a scan that stopped waiting: cancelled is a cancelled pass, a timeout is
     /// [`WorkspacePoolError::Busy`].
-    fn wait_ended(&self, end: WaitEnd, waiting_on: String) -> Result<PassEnd, WorkspacePoolError> {
+    fn wait_ended(&self, end: WaitEnd, waiting_on: String, waited: Duration) -> Result<PassEnd, WorkspacePoolError> {
         match end {
             WaitEnd::Cancelled => Ok(PassEnd::cancelled()),
-            WaitEnd::TimedOut => Err(WorkspacePoolError::Busy {
-                waiting_on,
-                waited: self.config.scan_wait,
-            }),
+            WaitEnd::TimedOut => Err(WorkspacePoolError::Busy { waiting_on, waited }),
         }
     }
 
@@ -520,15 +517,21 @@ impl WorkspacePool {
         let retrieval = crate::retrieval_wiring::backend();
         // A client's named-path rescan stops the background pass holding the lock; see `scan_preempt`.
         let preempts = class == ScanClass::Client && !full && matches!(&paths, Some(p) if !p.is_empty());
-        let mut store = match entry.lock_store(class, preempts, self.config.scan_wait, || cancel.is_cancelled()) {
-            Ok(guard) => guard,
-            Err(end) => return self.wait_ended(end, entry.preemption.waiting_on(WAIT_SCAN)),
+        let named = matches!(&paths, Some(p) if !p.is_empty());
+        let whole_tree = full || !named;
+        let wait = if class == ScanClass::Client && whole_tree {
+            entry.preemption.whole_tree_wait(self.config.scan_wait)
+        } else {
+            self.config.scan_wait
         };
-        let _holding = entry.preemption.hold(class, cancel);
+        let mut store = match entry.lock_store(class, preempts, wait, || cancel.is_cancelled()) {
+            Ok(guard) => guard,
+            Err(end) => return self.wait_ended(end, entry.preemption.waiting_on(WAIT_SCAN), wait),
+        };
+        let _holding = entry.preemption.hold_pass(class, cancel, whole_tree);
         // Read under the lock: a full pass that finished while this scan waited has paid what the
         // index owed, and must not be paid for again. Named paths over blobs owed a verification
         // stay a scan of those paths, verifying theirs (`FullScanReason::widens_named_paths`). ~keep
-        let named = matches!(&paths, Some(p) if !p.is_empty());
         let escalation = if full {
             None
         } else if entry.rebuild_pending() {

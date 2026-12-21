@@ -470,3 +470,59 @@ fn a_timeout_behind_a_client_holder_names_no_background_pass() {
         other => panic!("expected the generic Busy: {other:?}"),
     }
 }
+
+#[test]
+fn a_whole_tree_client_rescan_behind_a_whole_tree_background_pass_answers_busy_after_the_grace() {
+    let pool = pool();
+    let ws = workspace(1);
+    let entry = pool.get_or_open(ws.path()).expect("open entry");
+    let background = ScanCancel::new();
+    let _guard = entry.store.lock().unwrap_or_else(PoisonError::into_inner);
+    let _hold = entry.preemption.hold_pass(ScanClass::Background, &background, true);
+
+    let started = Instant::now();
+    let outcome = pool.rescan(ws.path(), None, false, false, &ScanCancel::new());
+    let waited = started.elapsed();
+
+    match outcome {
+        Err(WorkspacePoolError::Busy { waiting_on, waited: reported }) => {
+            assert!(waiting_on.contains("whole-tree background pass"), "{waiting_on}");
+            assert_eq!(reported, WHOLE_TREE_JOIN_GRACE, "the Busy reports the wait it made");
+        }
+        other => panic!("expected Busy naming the whole-tree pass: {other:?}"),
+    }
+    assert!(waited < SCAN_WAIT / 2, "answered within the grace, not `scan_wait`: {waited:?}");
+    assert!(!background.is_cancelled(), "a whole-tree rescan does not preempt");
+}
+
+#[test]
+fn a_whole_tree_client_rescan_joins_a_whole_tree_background_pass_that_ends_within_the_grace() {
+    let pool = pool();
+    let ws = workspace(2);
+    let entry = pool.get_or_open(ws.path()).expect("open entry");
+    let background = ScanCancel::new();
+    let guard = entry.store.lock().unwrap_or_else(PoisonError::into_inner);
+    let hold = entry.preemption.hold_pass(ScanClass::Background, &background, true);
+
+    std::thread::scope(|scope| {
+        let client = scope.spawn(|| pool.rescan(ws.path(), None, false, false, &ScanCancel::new()));
+        wait_until("the client to wait for the store", || {
+            entry.preemption.clients_waiting()
+        });
+        drop(hold);
+        drop(guard);
+        client.join().expect("client thread").expect("the client rescan ran");
+    });
+}
+
+#[test]
+fn a_named_client_rescan_keeps_the_full_wait_behind_a_whole_tree_background_pass() {
+    let pool = pool();
+    let ws = workspace(1);
+    let entry = pool.get_or_open(ws.path()).expect("open entry");
+    let _hold = entry.preemption.hold_pass(ScanClass::Background, &ScanCancel::new(), true);
+
+    assert_eq!(entry.preemption.whole_tree_wait(SCAN_WAIT), WHOLE_TREE_JOIN_GRACE);
+    drop(_hold);
+    assert_eq!(entry.preemption.whole_tree_wait(SCAN_WAIT), SCAN_WAIT, "no holder, no shortened wait");
+}
