@@ -83,7 +83,9 @@ SETTLE_POLL_S = 2.0
 # Lifecycle notice states of `index_status` that mean the index is still being built or refreshed.
 ACTIVE_NOTICE_STATES = frozenset({"warming_up", "building_index", "rescanning"})
 # `RUST_LOG` the daemon is started with, so its log says what it was doing.
-DAEMON_LOG_FILTER = "info"
+# The dependencies' info events (salsa query execution, lance and fjall housekeeping) run to tens of
+# thousands of lines a minute and bury the daemon's own progress lines, so they stay at warn.
+DAEMON_LOG_FILTER = "info,salsa=warn,lance=warn,lance_index=warn,lance_table=warn,lance_core=warn,lance_file=warn,lance_io=warn,lance_encoding=warn,fjall=warn,lsm_tree=warn"
 
 # cache/workspaces/<key>/views/<view>/<store>: deep enough to name the store that grows.
 DIR_PARTS_DEPTH = 6
