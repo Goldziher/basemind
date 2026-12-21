@@ -48,7 +48,7 @@ use rayon::prelude::*;
 pub(crate) const MAX_RECORDED_READS: usize = 200_000;
 
 /// Most recorded existence probes of files that are not indexed.
-pub(crate) const MAX_RECORDED_PROBES: usize = 200_000;
+pub(crate) const MAX_RECORDED_PROBES: usize = 1_000_000;
 
 /// Bytes of a recorded hash.
 pub(crate) const HASH_LEN: usize = 16;
