@@ -412,7 +412,8 @@ class Workload:
         # A rescan refuses a path that neither exists nor is indexed, so a slot not yet added is left out,
         # and a slot is only deleted once an add rescan of it succeeded (else the index never held it).
         touched = [edited, added]
-        if slot_del in self.indexed_slots and deleted.exists():
+        deleted_now = slot_del in self.indexed_slots and deleted.exists()
+        if deleted_now:
             deleted.unlink()
             self.pending_deletes.add(deleted)
         touched.extend(p for p in sorted(self.pending_deletes) if p != added)
@@ -427,7 +428,8 @@ class Workload:
             res and not res.is_error and f"soak_edit_v{v}" in res.text and "hardening_soak/edited.py" in res.text
         )
         gone = self.call(sess, "code_symbols", {"name": f"soak_added_{slot_del}_", "limit": 5})
-        stale = bool(gone and f"added_{slot_del}.py" in gone.text)
+        # Only a file this cycle deleted can be stale: a slot whose add rescan failed was never deleted.
+        stale = deleted_now and bool(gone and f"added_{slot_del}.py" in gone.text)
         self.sink.write(
             {
                 "kind": "edit_check",
