@@ -78,8 +78,11 @@ time.sleep(3600)
 
 # Retries of an `index_rescan` answered busy, and the seconds waited before each.
 RESCAN_BACKOFF_S = (0.5, 1.0, 2.0)
-# The poll period while waiting for the daemon to settle.
+# The poll period while waiting for the daemon to settle. Each `index_status` call costs the daemon
+# CPU, so a short period keeps it busy and the wait never sees it quiet: the poll must not be the
+# load it waits out.
 SETTLE_POLL_S = 2.0
+SETTLE_STATUS_POLL_S = 10.0
 # Lifecycle notice states of `index_status` that mean the index is still being built or refreshed.
 ACTIVE_NOTICE_STATES = frozenset({"warming_up", "building_index", "rescanning"})
 # `RUST_LOG` the daemon is started with, so its log says what it was doing.
@@ -534,13 +537,20 @@ def wait_settled(wl: Workload, sampler: Sampler, sink: Ndjson, args: argparse.Na
     sink.write({"kind": "phase", "name": "settle_start"})
     quiet_since: float | None = None
     last_cpu: tuple[float, float] | None = None
+    status_idle = False
+    status_at: float | None = None
     settled = False
     while time.monotonic() - started < args.settle_timeout:
-        res = wl.call(wl.main, "index_status", {}) if wl.main is not None else None
-        busy = res is None or res.is_error or index_active(res.body)
+        now = time.monotonic()
+        # `index_status` is a daemon call, so it is asked every SETTLE_STATUS_POLL_S; the CPU rate
+        # (no call) is read every SETTLE_POLL_S so a short burst is not averaged away.
+        if status_at is None or now - status_at >= SETTLE_STATUS_POLL_S:
+            res = wl.call(wl.main, "index_status", {}) if wl.main is not None else None
+            status_idle = res is not None and not res.is_error and not index_active(res.body)
+            status_at = now
         daemon = next(iter(sorted(sampler.daemon_pids)), None)
         rate, last_cpu = daemon_cpu_rate(daemon, last_cpu)
-        quiet = not busy and rate is not None and rate <= args.settle_cpu
+        quiet = status_idle and rate is not None and rate <= args.settle_cpu
         now = time.monotonic()
         quiet_since = (quiet_since or now) if quiet else None
         if quiet_since is not None and now - quiet_since >= args.settle_quiet:

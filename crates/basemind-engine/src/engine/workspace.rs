@@ -230,6 +230,7 @@ impl Workspace {
             #[cfg(any(feature = "code-search", all(feature = "documents", feature = "intelligence")))]
             ranked: Default::default(),
             import_graph: Default::default(),
+            status_aggregates: Default::default(),
             scope,
             #[cfg(any(
                 feature = "memory",

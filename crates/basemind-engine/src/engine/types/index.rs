@@ -370,7 +370,7 @@ pub struct WatchStatus {
 
 /// The code files of at least `threshold_lines` lines: how many there are and the largest of them.
 /// `find_files` with `min_lines` lists them all.
-#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct LargeFiles {
     pub threshold_lines: u32,
     pub count: usize,

@@ -103,6 +103,10 @@ impl Workspace {
         let was_scoped = scoped_paths.is_some();
         let (report, RescanPaths { updated, removed }) = self
             .scan_into_store(scoped_paths, embed, named)
+            .inspect_err(|_| {
+                // A scan that fails while flushing may already have replaced entries in the store.
+                self.note_index_changed();
+            })
             .map_err(|e| rescan_error(&e))?;
 
         if was_scoped && updated.is_empty() && removed.is_empty() {
@@ -257,31 +261,7 @@ impl Workspace {
             (matches!(embed, EmbedMode::Inline) && scoped_paths.is_none()).then(crate::embeddings::begin_embed_pass);
         let (root, config) = (&self.root, &self.config);
         let events = self.events();
-        #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
-        let retrieval = self.retrieval();
-        // The scan embeds through the installed `semantic` component when one backs this store
-        // (ADR-0063, #857); a failed batch falls back to the in-process model.
-        #[cfg(all(feature = "intelligence", feature = "code-search"))]
-        let retrieval = retrieval.asking_component(store.embedder().cloned());
-        // A workspace whose host owns the vector store writes its rows there, not in this build's
-        // LanceDB store: without this the scan would write locally while every search read the
-        // helper, an answer with no rows (ADR-0065). Binding the backend also rewires the retrieval
-        // kept for the searches that follow, so reads and the next pass agree.
-        #[cfg(any(
-            feature = "memory",
-            feature = "code-search",
-            all(feature = "documents", feature = "intelligence")
-        ))]
-        let retrieval = match self.host_vector_backend() {
-            Some(host) => {
-                let retrieval = retrieval.backend(host);
-                self.set_retrieval(retrieval.clone());
-                retrieval
-            }
-            None => retrieval,
-        };
-        #[cfg(not(any(feature = "memory", feature = "documents", feature = "code-search")))]
-        let retrieval = crate::retrieval_wiring::backend();
+        let retrieval = self.scan_retrieval(&store);
         let report = if let Some(paths) = scoped_paths {
             let scan = if named {
                 crate::scanner::scan_named_paths_with_observer_with_sink
@@ -313,6 +293,42 @@ impl Workspace {
             )
         };
         report.map(|report| (report, observer))
+    }
+
+    /// The retrieval stack a scan into `store` embeds through: this workspace's, asked for the
+    /// store's `semantic` component and bound to the host's vector store when it has one.
+    #[allow(clippy::let_and_return, reason = "each feature set rebinds `retrieval` by its own cfg arm")]
+    #[cfg_attr(
+        not(all(feature = "intelligence", feature = "code-search")),
+        allow(unused_variables, reason = "only a build with the semantic lane asks the store for its embedder")
+    )]
+    pub(super) fn scan_retrieval(&self, store: &Store) -> crate::scan_retrieval::Retrieval {
+        #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+        let retrieval = self.retrieval();
+        // The scan embeds through the installed `semantic` component when one backs this store
+        // (ADR-0063, #857); a failed batch falls back to the in-process model.
+        #[cfg(all(feature = "intelligence", feature = "code-search"))]
+        let retrieval = retrieval.asking_component(store.embedder().cloned());
+        // A workspace whose host owns the vector store writes its rows there, not in this build's
+        // LanceDB store: without this the scan would write locally while every search read the
+        // helper, an answer with no rows (ADR-0065). Binding the backend also rewires the retrieval
+        // kept for the searches that follow, so reads and the next pass agree.
+        #[cfg(any(
+            feature = "memory",
+            feature = "code-search",
+            all(feature = "documents", feature = "intelligence")
+        ))]
+        let retrieval = match self.host_vector_backend() {
+            Some(host) => {
+                let retrieval = retrieval.backend(host);
+                self.set_retrieval(retrieval.clone());
+                retrieval
+            }
+            None => retrieval,
+        };
+        #[cfg(not(any(feature = "memory", feature = "documents", feature = "code-search")))]
+        let retrieval = crate::retrieval_wiring::backend();
+        retrieval
     }
 
     /// Serve `store`, which another process (the daemon's pool writer) just rewrote the file map of,

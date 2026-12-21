@@ -240,16 +240,12 @@ impl Store {
     /// Open another view of a group this process already holds open, such as a revision view beside
     /// the working view a query is reading. Unlike [`Store::open_read_only`] it may read the group
     /// index while this process holds the workspace write lock: the group handle is ours, so the
-    /// read takes no lock and writes nothing. A second *session* still opens with
-    /// [`Store::open_read_only`] and stays blob-only while a writer holds the group (ADR-0042).
-    pub(crate) fn open_held_view(root: &Path, view: &str) -> Result<Self, StoreError> {
-        Self::open_read_only_inner(
-            root,
-            view,
-            Some(ReadAccess::HeldHandle),
-            StoreIdentity::from_root(root),
-            true,
-        )
+    /// read takes no lock and writes nothing. `identity` is the one the holding workspace opened
+    /// under, so the view is read from the cache directory and group that workspace writes. A second
+    /// *session* still opens with [`Store::open_read_only`] and stays blob-only while a writer holds
+    /// the group (ADR-0042).
+    pub(crate) fn open_held_view(root: &Path, view: &str, identity: StoreIdentity) -> Result<Self, StoreError> {
+        Self::open_read_only_inner(root, view, Some(ReadAccess::HeldHandle), identity, true)
     }
 }
 
