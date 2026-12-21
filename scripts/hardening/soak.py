@@ -248,6 +248,9 @@ class Workload:
         self.targets: dict[str, Any] = {}
         self.session_seq = 0
         self.soak_dir = repo / "hardening_soak"
+        # True until the daemon's first catch-up settles: a whole-tree rescan then may be answered
+        # `busy` at once (a second whole-tree pass is deliberately not queued behind the first).
+        self.catching_up = True
 
     # ---- sessions ----
 
@@ -294,6 +297,8 @@ class Workload:
                 self.sink.write({"kind": "skip", "tool": tool, "reason": res.text[:200]})
             return None
         ok = not res.is_error
+        if not ok and self.catching_up and tool == "index_rescan" and not args.get("paths"):
+            expect_ok = False
         rec: dict[str, Any] = {
             "kind": "call",
             "session": sess.name,
@@ -493,12 +498,14 @@ class Workload:
                 err = out.stderr[:300] + (" ... " + out.stderr[-200:] if len(out.stderr) > 500 else "")
             except subprocess.TimeoutExpired:
                 code, err = None, "timeout"
+            busy_in_catch_up = self.catching_up and argv == ["rescan"] and "rescan_busy" in err
             self.sink.write(
                 {
                     "kind": "cli",
                     "argv": argv,
                     "exit_code": code,
-                    "ok": code == 0,
+                    "ok": code == 0 or busy_in_catch_up,
+                    **({"busy_during_catch_up": True} if busy_in_catch_up else {}),
                     "ms": round((time.monotonic() - started) * 1000, 1),
                     **({"stderr": err} if code != 0 else {}),
                 }
@@ -839,6 +846,7 @@ def main() -> int:  # noqa: PLR0915
             settle_started = time.monotonic()
             settled = wait_settled(wl, sampler, sink, args)
             load_start += time.monotonic() - settle_started
+            wl.catching_up = False
             if not settled:
                 log("the daemon never settled: skipping the rest of the load (R-settle fails)")
                 break
