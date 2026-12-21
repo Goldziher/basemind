@@ -402,7 +402,7 @@ fn watch_with<W: notify::Watcher>(
     root: &Path,
     config: &Config,
     mut reload: impl FnMut() -> Option<Arc<Config>>,
-    #[cfg_attr(not(target_os = "linux"), allow(unused_variables))] health: &WatchHealth,
+    health: &WatchHealth,
     shutdown: tokio::sync::oneshot::Receiver<()>,
     mut on_change: impl FnMut(Vec<PathBuf>, BatchKind),
 ) -> Result<(), WatchError> {
@@ -487,6 +487,7 @@ fn watch_with<W: notify::Watcher>(
         debouncer.watch(root, RecursiveMode::Recursive)?;
     }
 
+    health.arm();
     forward_shutdown(shutdown, stop_tx)?;
 
     loop {

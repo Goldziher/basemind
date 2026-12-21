@@ -539,6 +539,9 @@ fn spawn_serve_watcher_thread(
     let root = writer.ws.root.clone();
     let config = Arc::clone(&writer.ws.config);
     writer.ws.watch_health.begin();
+    if let Some(repo) = writer.ws.repo.as_ref() {
+        repo.watch_status(Arc::clone(&writer.ws.watch_health));
+    }
     spawn_drift_janitor(Arc::downgrade(&writer.ws), Arc::clone(&stopping));
     // ~keep A hosted batch drains on the runtime, and its scan warms the published map's term index there.
     let handle = tokio::runtime::Handle::current();
