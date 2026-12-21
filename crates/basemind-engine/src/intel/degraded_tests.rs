@@ -311,6 +311,43 @@ fn a_scoped_pass_reads_only_the_paths_it_touched() {
     assert_eq!(after.examples[0].path, RelPath::from("also.py"));
 }
 
+/// A whole-tree pass over an unchanged tree skips the resolve and keeps the recorded reasons: it
+/// must not reopen every file's resolution blob to re-derive them.
+#[cfg(feature = "code-intel-stack")]
+#[test]
+fn an_unchanged_whole_tree_pass_keeps_the_recorded_reasons_without_reading_the_blobs() {
+    let (dir, mut store, first) = scan_over_cap_python();
+    assert_eq!(first.resolution_degraded.expect("node_cap recorded").files, 1);
+
+    // Only the recorded map can still name the file: a sweep that reopened the blob would find none.
+    let hash = store
+        .index
+        .files
+        .get(&RelPath::from("big.py"))
+        .expect("big.py indexed")
+        .hash_hex
+        .clone();
+    std::fs::remove_file(store.blob_path_rref_hex(&hash)).expect("drop the facts");
+
+    let again = crate::scanner::scan(
+        dir.path(),
+        &mut store,
+        &crate::config::Config::with_defaults(),
+        crate::scanner::ScanSource::WorkingTree,
+        crate::scanner::EmbedMode::Inline,
+        crate::scan_retrieval::Retrieval::none(),
+    )
+    .expect("second scan");
+    assert_eq!(
+        again.resolve_mode,
+        Some(crate::intel::resolve_state::ResolveMode::Skipped),
+        "nothing moved, so the resolve did not run"
+    );
+    let degraded = again.resolution_degraded.expect("the recorded reason is carried");
+    assert_eq!(degraded.files, 1);
+    assert_eq!(degraded.examples[0].path, RelPath::from("big.py"));
+}
+
 /// A forced named pass re-resolves a file whose content never changed — the refresh a component
 /// install owes, where a plain named pass of an unchanged file ends before the resolve lane and the
 /// facts stay those the fallback engine cached.
