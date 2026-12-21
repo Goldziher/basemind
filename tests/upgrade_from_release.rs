@@ -238,18 +238,21 @@ impl Env {
     }
 
     fn json(&self, bin: &Path, args: &[&str]) -> Value {
+        self.try_json(bin, args).unwrap_or_else(|err| panic!("{args:?} failed: {err}"))
+    }
+
+    /// [`Self::json`] returning the command's stderr on failure.
+    fn try_json(&self, bin: &Path, args: &[&str]) -> Result<Value, String> {
         let mut full = vec!["--json"];
         full.extend_from_slice(args);
         let out = self.run(bin, &full, &[]);
-        assert!(
-            out.status.success(),
-            "{args:?} failed: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        if !out.status.success() {
+            return Err(String::from_utf8_lossy(&out.stderr).into_owned());
+        }
         let stdout = String::from_utf8_lossy(&out.stdout);
         // Log lines may precede the document on stdout; the JSON object starts at the first `{`.
         let start = stdout.find('{').expect("a JSON document on stdout");
-        serde_json::from_str(&stdout[start..]).expect("valid JSON")
+        Ok(serde_json::from_str(&stdout[start..]).expect("valid JSON"))
     }
 
     /// A new `scan` refuses to run next to a writer (exit 3), and any command of an old release may
@@ -293,7 +296,20 @@ impl Env {
     /// The symbol names an old release's outline of `path` lists, read from the file's blob.
     #[cfg(feature = "comms")]
     fn old_outline_names(&self, old: &Path, path: &str) -> Vec<String> {
-        self.json(old, &["code", "outline", path])["symbols"]
+        // A running old daemon opens a repository it has not served on its first request and answers
+        // "not indexed" until that open settles, which a loaded runner stretches; a file the new
+        // build's GC took stays unindexed past the deadline.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let outline = loop {
+            match self.try_json(old, &["code", "outline", path]) {
+                Ok(outline) => break outline,
+                Err(err) if err.contains("not indexed") && std::time::Instant::now() < deadline => {
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                }
+                Err(err) => panic!("outline of {path} failed: {err}"),
+            }
+        };
+        outline["symbols"]
             .as_array()
             .map(|symbols| {
                 symbols
