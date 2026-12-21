@@ -285,6 +285,7 @@ impl CSharpNamespaces {
 /// The namespace a plain `using Foo.Bar;` imports whole, as its dotted specifier: `None` for an alias
 /// (`using F = A.B;`), a `static` using, which imports the members of a type, and a directive no
 /// namespace name can be read from.
+#[cfg(feature = "code-intel-stack")]
 pub(crate) fn using_namespace(raw: &str) -> Option<String> {
     let (parts, is_static) = using_parts(raw)?;
     let code = raw.split("//").next().unwrap_or_default();

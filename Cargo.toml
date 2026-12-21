@@ -355,6 +355,17 @@ unwrap_used = "deny"
 [profile.dev.package.blake3]
 opt-level = 3
 
+# ~keep The stack-graph engine runs on every resolved file; unoptimized, resolving the 4 000-file
+# ~keep corpus of `scan_memory_budget` took 280-420 s on CI and timed out at 600 s on most runs.
+[profile.dev.package.basemind-stack-graphs]
+opt-level = 3
+
+[profile.dev.package.basemind-tree-sitter-graph]
+opt-level = 3
+
+[profile.dev.package.basemind-tree-sitter-stack-graphs]
+opt-level = 3
+
 [profile.release]
 lto = "thin"
 codegen-units = 1
