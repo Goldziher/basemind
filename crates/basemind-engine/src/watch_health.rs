@@ -28,6 +28,9 @@ pub struct WatchHealth {
     unwatched: AtomicUsize,
     /// Set by [`begin`](Self::begin) while a watcher runs; cleared when it exits.
     running: AtomicBool,
+    /// Set by [`arm`](Self::arm) once the watcher registered its watches, so an edit made from then
+    /// on reaches it; cleared when the watcher exits.
+    armed: AtomicBool,
     /// The index may no longer match the tree: the watcher exited, or a janitor walk found a file
     /// that differs from its indexed stamp. Only a whole-tree rescan clears it.
     stale: AtomicBool,
@@ -52,6 +55,18 @@ impl WatchHealth {
         self.running.store(true, Ordering::Relaxed);
     }
 
+    /// Record that the watcher registered its watches: from here an edit under them is reported.
+    pub fn arm(&self) {
+        self.armed.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether the watcher can be relied on to report an edit: it registered its watches, still
+    /// runs, and nothing [degrades](Self::is_degraded) it. Edits its filters drop are still not
+    /// reported, so a reader that relies on this keeps its own upper bound.
+    pub fn reports_edits(&self) -> bool {
+        self.armed.load(Ordering::Relaxed) && self.running.load(Ordering::Relaxed) && !self.is_degraded()
+    }
+
     /// Drop the counts once the watcher has exited: it holds no watches, and the directories it
     /// could not watch are no longer its to report. Silent, unlike [`record`](Self::record). A
     /// watcher that [began](Self::begin) leaves the index stale: edits made after it exits are
@@ -59,6 +74,7 @@ impl WatchHealth {
     pub fn clear(&self) {
         self.held.store(0, Ordering::Relaxed);
         self.unwatched.store(0, Ordering::Relaxed);
+        self.armed.store(false, Ordering::Relaxed);
         if self.running.swap(false, Ordering::Relaxed) {
             self.stale.store(true, Ordering::Relaxed);
         }
@@ -147,6 +163,26 @@ pub fn exhaustion_note(unwatched: usize, limit: Option<u64>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A watcher is relied on only between registering its watches and exiting or degrading.
+    #[test]
+    fn a_watcher_reports_edits_only_while_armed_and_sound() {
+        let health = WatchHealth::default();
+        assert!(!health.reports_edits(), "no watcher at all");
+        health.begin();
+        assert!(!health.reports_edits(), "started but its watches are not registered yet");
+        health.arm();
+        assert!(health.reports_edits());
+        health.record(10, 3);
+        assert!(!health.reports_edits(), "unwatched directories");
+        health.record(13, 0);
+        assert!(health.reports_edits());
+        health.note_drift();
+        assert!(!health.reports_edits(), "drift found");
+        health.note_rescanned();
+        health.clear();
+        assert!(!health.reports_edits(), "the watcher exited");
+    }
 
     #[test]
     fn a_host_without_a_watcher_is_not_degraded() {

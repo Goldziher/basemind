@@ -48,6 +48,10 @@ const SETTLED_WRITE_BUFFER_BYTES: u64 = 8 * 1_024 * 1_024;
 /// and a set of cached blocks; at this size the rewrite costs less than the flush that preceded it.
 const SMALL_KEYSPACE_BYTES: u64 = 16 * 1_024 * 1_024;
 
+/// Journal bytes on disk past which a pass flushes every keyspace rather than only its largest
+/// memtables (four times the 64 MiB journal ceiling, the bound rule R8b holds the set to).
+const JOURNAL_RECLAIM_BYTES: u64 = 256 * 1_024 * 1_024;
+
 /// How long [`IndexDb::settle_write_buffer`] waits for its flushes before it leaves them running.
 const SETTLE_FLUSH_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
@@ -275,7 +279,14 @@ impl IndexDb {
     /// keeps alive. Reads fjall's in-memory journal count, so a scan or a watcher batch that has not
     /// costs nothing; a flush of a small index would only add segments and delay the scan.
     pub fn reclaim_journal_if_grown(&self) -> bool {
-        self.db.journal_count() > RECLAIM_SEALED_JOURNALS && self.reclaim_journal()
+        (self.db.journal_count() > RECLAIM_SEALED_JOURNALS || self.journal_over_ceiling()) && self.reclaim_journal()
+    }
+
+    /// Whether the journals on disk are past [`JOURNAL_RECLAIM_BYTES`]. fjall keeps a journal until
+    /// every keyspace it covers has flushed, so a keyspace the pass never fills pins them all: a
+    /// resolve pass that flushed only its largest memtables was seen holding a 2.8 GiB journal set.
+    pub(crate) fn journal_over_ceiling(&self) -> bool {
+        self.db.journal_disk_space().is_ok_and(|bytes| bytes > JOURNAL_RECLAIM_BYTES)
     }
 
     /// Once more than `SETTLED_WRITE_BUFFER_BYTES` sit unflushed, flush the largest memtables
@@ -294,6 +305,9 @@ impl IndexDb {
     /// memtables (and the sealed ones awaiting the flush worker) for the whole chunk phase.
     pub fn settle_write_buffer_above(&self, limit: u64) -> usize {
         use fjall::AbstractTree;
+        if self.journal_over_ceiling() {
+            self.reclaim_journal();
+        }
         let mut unflushed = self.db.write_buffer_size();
         if unflushed <= limit {
             return 0;

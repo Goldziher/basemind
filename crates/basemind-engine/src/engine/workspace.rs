@@ -279,7 +279,7 @@ impl Workspace {
             read_only: options.read_only,
             history_catch_up: options.background,
             history_syncing: Arc::new(AtomicBool::new(false)),
-            watch_health: crate::watch_health::WatchHealth::default(),
+            watch_health: Arc::default(),
             history_sync: options.history_sync.map(|sync| Arc::new(sync) as HistorySync),
             work_pin: None,
             tracked: std::sync::Mutex::default(),

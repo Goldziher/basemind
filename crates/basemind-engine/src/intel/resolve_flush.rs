@@ -64,7 +64,7 @@ pub(crate) fn settle(index_db: &IndexDb, bound: FlushBound) -> usize {
     let Some(limit) = bound.bytes() else {
         return 0;
     };
-    if !bound.exceeded(index_db.unflushed_bytes()) {
+    if !bound.exceeded(index_db.unflushed_bytes()) && !index_db.journal_over_ceiling() {
         return 0;
     }
     index_db.settle_write_buffer_above(limit)
