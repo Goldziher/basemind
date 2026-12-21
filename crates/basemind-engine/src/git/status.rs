@@ -17,7 +17,7 @@ const MAX_THREADS: usize = 8;
 
 /// Threads the index-to-worktree comparison of an index of `entries` entries may use on a machine
 /// with `cores` cores: one per [`ENTRIES_PER_THREAD`], at most [`MAX_THREADS`] and at most one per
-/// core. A status of a ~76k-entry index ran on 4 threads of 18 cores when the cap was 4.
+/// core. A status of a very large index ran on 4 threads of 18 cores when the cap was 4.
 pub(super) fn thread_limit(entries: usize, cores: usize) -> usize {
     (entries / ENTRIES_PER_THREAD).clamp(1, MAX_THREADS).min(cores.max(1))
 }
