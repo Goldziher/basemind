@@ -12,6 +12,12 @@ slow-timeout = { period = "60s", terminate-after = 10 }
 filter = "binary(/daemon/) | binary(thread_churn)"
 slow-timeout = { period = "120s", terminate-after = 15 }
 
+# scan_memory_budget scans 4000 files in a debug build; a slow CI runner (Windows, loaded Linux)
+# needs far more than ten minutes, so give it forty.
+[[profile.default.overrides]]
+filter = "binary(scan_memory_budget)"
+slow-timeout = { period = "120s", terminate-after = 20 }
+
 [profile.ci]
 failure-output = "immediate-final"
 
