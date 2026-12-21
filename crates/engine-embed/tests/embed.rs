@@ -9,8 +9,8 @@ use std::sync::Arc;
 use basemind_engine::api::types::code::CodeOutlineParams;
 use basemind_engine::api::types::refs::CodeRefsParams;
 use basemind_engine::api::{
-    Config, ConfigSource, DataRoot, EmbedMode, Engine, EngineConfig, RelPath, ScanError, ScanReport, ScanSource, Store,
-    StoreError, VIEW_WORKING, Workspace, WorkspaceSpec, retrieval_wiring, scan,
+    Config, ConfigSource, DataRoot, EmbedMode, Engine, EngineConfig, EngineError, RelPath, ScanError, ScanReport,
+    ScanSource, Store, StoreError, VIEW_WORKING, Workspace, WorkspaceSpec, retrieval_wiring, scan,
 };
 
 const FIXTURE: &str = "pub fn helper() {}\n\npub fn driver() {\n    helper();\n}\n";
@@ -94,4 +94,18 @@ fn a_program_scans_and_queries_a_repository_through_the_engine_crate_alone() {
         wire.to_string().contains("lib.rs"),
         "the call to helper sits in lib.rs: {wire}"
     );
+}
+
+#[test]
+fn a_workspace_with_no_repository_refuses_to_index_a_revision() {
+    let data = tempfile::tempdir().expect("data home");
+    let engine = Engine::new(EngineConfig::new(DataRoot::new(data.path()))).expect("install the engine configuration");
+    let repo = tempfile::tempdir().expect("fixture directory");
+    fixture_repo(repo.path());
+    let workspace = scanned_workspace(&engine, repo.path(), Config::with_defaults());
+
+    let error = workspace
+        .index_revision("HEAD")
+        .expect_err("a directory with no repository has no revision to index");
+    assert!(matches!(error, EngineError::Unavailable(_)), "{error:?}");
 }

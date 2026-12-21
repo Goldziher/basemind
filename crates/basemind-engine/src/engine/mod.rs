@@ -62,6 +62,7 @@ pub mod savings;
 pub mod scan;
 pub mod scan_preempt;
 pub mod scan_queue;
+mod scan_revision;
 pub mod scope;
 pub(crate) mod skip_reason;
 pub mod stale;

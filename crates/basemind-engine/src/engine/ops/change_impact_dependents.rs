@@ -112,7 +112,8 @@ pub(super) fn attach_dependents(ws: &Workspace, base: &str, head: &str, tiers: T
             if missing.insert(side) {
                 out.notes.push(format!(
                     "dependents of {side} symbols were not read: no index holds revision {sha}; run \
-                     `basemind scan --rev {sha}` and retry"
+                     `basemind scan --rev {sha}` (or `Workspace::index_revision(\"{sha}\")` from an embedding host) \
+                     and retry"
                 ));
             }
             continue;
@@ -166,7 +167,7 @@ fn resolve_index<'a>(ws: &'a Workspace, sha: &str) -> Option<SideIndex<'a>> {
         });
     }
     let view = view_name_for_rev(short(sha));
-    let store = Store::open_held_view(&ws.root, &view).ok()?;
+    let store = Store::open_held_view(&ws.root, &view, ws.identity.clone()).ok()?;
     let (commit, _dirty) = provenance_revision(&store)?;
     if commit != sha {
         return None;

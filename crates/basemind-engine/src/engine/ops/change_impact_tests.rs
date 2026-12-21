@@ -173,6 +173,7 @@ fn a_changed_symbol_carries_a_stable_id_and_its_container() {
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 mod scanned {
     use super::*;
+    use crate::engine::error::EngineError;
     use crate::engine::ops::graph_report::tests::{scanned_workspace, write};
     use crate::engine::ops::impact_calls::is_caller;
     use crate::engine::refs::calls::{index_for_refs, run_find_callers};
@@ -208,6 +209,11 @@ mod scanned {
     /// The base commit's sha, the head commit's, and a workspace scanned at head, with the base
     /// revision view scanned.
     fn fixture() -> (tempfile::TempDir, Workspace, String, String) {
+        fixture_with(true)
+    }
+
+    /// [`fixture`], the base revision view scanned only when `scan_base`.
+    fn fixture_with(scan_base: bool) -> (tempfile::TempDir, Workspace, String, String) {
         crate::store::init_isolated_cache();
         let dir = empty_repo();
         let root = dir.path();
@@ -227,7 +233,9 @@ mod scanned {
             .expect("repo")
             .resolve_rev("HEAD")
             .expect("base sha");
-        scan_revision(root, &base);
+        if scan_base {
+            scan_revision(root, &base);
+        }
         write(root, "src/a.rs", HEAD_A);
         commit(root, &[], "head");
         let head = crate::git::Repo::discover(root)
@@ -284,6 +292,64 @@ mod scanned {
             [RelPath::from("src/b.rs"), RelPath::from("src/b_tests.rs")]
         );
         assert_eq!(dependents.tests, [RelPath::from("src/b_tests.rs")]);
+    }
+
+    #[test]
+    fn an_indexed_revision_answers_the_dependents_of_a_removed_symbol() {
+        let (_dir, ws, base, _head) = fixture_with(false);
+        let before = ws.change_impact("HEAD~1..HEAD").expect("impact before indexing");
+        assert!(
+            before
+                .notes
+                .iter()
+                .any(|note| note.contains("dependents of base symbols were not read")
+                    && note.contains("Workspace::index_revision")),
+            "{:?}",
+            before.notes
+        );
+
+        let report = ws.index_revision("HEAD~1").expect("index the base revision");
+        assert!(report.stats.scanned >= 1, "the base commit's files are scanned");
+
+        let after = ws.change_impact("HEAD~1..HEAD").expect("impact after indexing");
+        assert!(
+            after.notes.iter().all(|note| !note.contains("were not read")),
+            "{:?}",
+            after.notes
+        );
+        let gone = after
+            .symbols
+            .iter()
+            .find(|symbol| symbol.name == "gone")
+            .expect("gone is removed");
+        let dependents = gone.dependents.as_ref().expect("the indexed base answers");
+        assert_eq!(
+            (dependents.side.as_str(), dependents.revision.as_str()),
+            ("base", base.as_str())
+        );
+        assert_eq!(
+            dependents.callers,
+            [
+                DependentCaller {
+                    path: RelPath::from("src/b.rs"),
+                    line: 2
+                },
+                DependentCaller {
+                    path: RelPath::from("src/b_tests.rs"),
+                    line: 2
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn indexing_a_revision_that_does_not_resolve_is_an_invalid_argument() {
+        let (_dir, ws, _base, _head) = fixture_with(false);
+        let error = ws.index_revision("no-such-revision").expect_err("an unknown revision");
+        assert!(
+            matches!(&error, EngineError::InvalidArgument(message) if message.contains("no-such-revision")),
+            "{error:?}"
+        );
     }
 
     #[test]
