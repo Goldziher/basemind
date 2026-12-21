@@ -50,7 +50,8 @@ impl Workspace {
     }
 }
 
-/// What an [`IndexAggregates`] was computed for. The cache generation moves on every rescan, watcher
+/// What an [`IndexAggregates`] was computed for. The generation is read before the store snapshot the
+/// aggregates come from, so a snapshot newer than its key can only be filed under an older key. The cache generation moves on every rescan, watcher
 /// publish and daemon refresh; the two counts guard a store that changed without a bump.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct AggregateKey {
@@ -134,5 +135,16 @@ mod tests {
         assert_eq!(ask(key(2, 11)).total_size_bytes, 3, "a changed file count recomputes");
         assert_eq!(ask(key(2, 11)).total_size_bytes, 3);
         assert_eq!(computed.get(), 3);
+    }
+
+    #[test]
+    fn aggregates_of_an_older_generation_never_answer_a_newer_key() {
+        let cache = AggregateCache::default();
+        // A status call that read generation 1 before a publish computes from the newer snapshot...
+        assert_eq!(cache.get_or_compute(key(1, 10), || aggregates(7)).total_size_bytes, 7);
+        // ...and the call that reads generation 2 must not be served that memo.
+        assert_eq!(cache.get_or_compute(key(2, 10), || aggregates(8)).total_size_bytes, 8);
+        // A late call still holding generation 1 recomputes rather than reusing generation 2's.
+        assert_eq!(cache.get_or_compute(key(1, 10), || aggregates(9)).total_size_bytes, 9);
     }
 }

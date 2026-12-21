@@ -178,6 +178,9 @@ impl Workspace {
         );
         let identity = self.repo_identity();
         let submodules = self.repo.as_ref().map(|r| r.submodule_paths()).unwrap_or_default();
+        // Read before the snapshot: a publish between the two can only file the aggregates under an
+        // older key, never a stale snapshot under a newer one.
+        let generation = self.cache_generation.load(Ordering::Acquire);
         let Ok(store) = self.try_store_read() else {
             return Ok(StatusResponse {
                 file_count: 0,
@@ -237,7 +240,7 @@ impl Workspace {
         let file_count = store.index.files.len();
         let aggregates = self.status_aggregates.get_or_compute(
             AggregateKey {
-                generation: self.cache_generation.load(Ordering::Acquire),
+                generation,
                 files: file_count,
                 listed: store.index.listed.len(),
             },

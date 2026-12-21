@@ -103,6 +103,10 @@ impl Workspace {
         let was_scoped = scoped_paths.is_some();
         let (report, RescanPaths { updated, removed }) = self
             .scan_into_store(scoped_paths, embed, named)
+            .inspect_err(|_| {
+                // A scan that fails while flushing may already have replaced entries in the store.
+                self.note_index_changed();
+            })
             .map_err(|e| rescan_error(&e))?;
 
         if was_scoped && updated.is_empty() && removed.is_empty() {

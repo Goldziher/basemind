@@ -38,10 +38,11 @@ impl Workspace {
     /// scan's report. The same pass as `basemind scan --rev <rev>`: the commit's blobs are read from
     /// the object database, so no work tree is needed.
     ///
-    /// The pass is [`EmbedMode::Deferred`]: it writes the code map and the document text but no
-    /// vectors, because `change_impact` reads only the code map of the view and a model load (or its
-    /// download) would be paid for nothing. `basemind scan --rev` embeds inline; a revision view
-    /// indexed here is not served by semantic search until a scan of it embeds.
+    /// The pass is [`EmbedMode::Deferred`]: it queues no embedding work of its own, because
+    /// `change_impact` reads only the code map of the view and a model load (or its download) would be
+    /// paid for nothing. Vectors an earlier inline pass of the same revision still owes may be written
+    /// by it. `basemind scan --rev` embeds inline; a revision view indexed here is not served by
+    /// semantic search until a scan of it embeds.
     ///
     /// Holds the store write lock for the duration of the scan; reads block while it runs.
     ///
