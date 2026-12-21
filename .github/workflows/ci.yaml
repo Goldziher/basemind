@@ -113,6 +113,12 @@ jobs:
       # ~keep backtraces it bought are not what keeps a test green.
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
+      # ~keep macOS `full` still ran out of disk with debuginfo off ("ld: write() failed, errno=28",
+      # ~keep run 50762646740): each of the ~200 integration-test binaries links the whole `full`
+      # ~keep stack. Dropping the symbol table of the test binaries shrinks each of them; panic
+      # ~keep locations survive, only function names in backtraces go.
+      CARGO_PROFILE_DEV_STRIP: ${{ matrix.os == 'macos-26' && 'symbols' || 'none' }}
+      CARGO_PROFILE_TEST_STRIP: ${{ matrix.os == 'macos-26' && 'symbols' || 'none' }}
     # ~keep The legs are os x features minus the excluded pairs: an `include` entry cannot be
     # ~keep excluded, and a branch push (see `on`) drops every leg but the default Linux one.
     strategy:
