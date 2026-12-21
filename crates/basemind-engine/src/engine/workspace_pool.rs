@@ -15,7 +15,7 @@
 //! so the core never names a runtime type. Everything here is concrete (ADR-0042).
 
 use std::path::PathBuf;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use ahash::AHashMap;
@@ -182,6 +182,9 @@ pub struct WorkspaceEntry {
     /// Who holds or waits for the store lock, so a client-waited rescan can preempt a background
     /// pass ([`crate::engine::scan_preempt`]).
     pub(super) preemption: Preemption,
+    /// Held by whoever reads the file map this entry's passes wrote and serves it, so two
+    /// publishers cannot interleave their read and their swap (see [`Self::publish_turn`]).
+    publish_turn: Mutex<()>,
 }
 
 /// RAII marker for one in-flight operation on a [`WorkspaceEntry`]; see [`WorkspaceEntry::busy`].
@@ -209,6 +212,18 @@ impl WorkspaceEntry {
     /// the host's seam ([`HostedStacks::live_conns`]).
     fn evictable(&self) -> bool {
         self.busy.load(std::sync::atomic::Ordering::Acquire) == 0
+    }
+
+    /// The turn to read the file map this entry's passes wrote and serve it: one publisher at a
+    /// time, the read inside the turn.
+    ///
+    /// A pass's publisher reads the flushed map after the pass released the store. Two publishers
+    /// that overlap can swap in the older read last, or a later pass that changed nothing of its own
+    /// (an earlier pass already removed the file) can answer before the earlier pass's publish has
+    /// landed. Reading under this turn makes every publisher after the first see at least what the
+    /// one before it saw, and a caller that takes the turn has waited out the publishes in flight.
+    pub fn publish_turn(&self) -> MutexGuard<'_, ()> {
+        self.publish_turn.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The writer's current index handle.
@@ -518,15 +533,11 @@ impl WorkspacePool {
         // A client's named-path rescan stops the background pass holding the lock; see `scan_preempt`.
         let preempts = class == ScanClass::Client && !full && matches!(&paths, Some(p) if !p.is_empty());
         let named = matches!(&paths, Some(p) if !p.is_empty());
-        let whole_tree = full || !named;
-        let wait = if class == ScanClass::Client && whole_tree {
-            entry.preemption.whole_tree_wait(self.config.scan_wait)
-        } else {
-            self.config.scan_wait
-        };
-        let mut store = match entry.lock_store(class, preempts, wait, || cancel.is_cancelled()) {
+        let whole_tree = crate::engine::scan_preempt::is_whole_tree(full, paths.as_deref());
+        let wait = self.config.scan_wait;
+        let mut store = match entry.lock_store(class, preempts, whole_tree, wait, || cancel.is_cancelled()) {
             Ok(guard) => guard,
-            Err(end) => return self.wait_ended(end, entry.preemption.waiting_on(WAIT_SCAN), wait),
+            Err((end, waited)) => return self.wait_ended(end, entry.preemption.waiting_on(WAIT_SCAN), waited),
         };
         let _holding = entry.preemption.hold_pass(class, cancel, whole_tree);
         // Read under the lock: a full pass that finished while this scan waited has paid what the
@@ -831,6 +842,7 @@ impl WorkspacePool {
             busy: std::sync::atomic::AtomicUsize::new(0),
             evict_after_scan: std::sync::atomic::AtomicBool::new(false),
             preemption: Preemption::default(),
+            publish_turn: Mutex::new(()),
         });
 
         // Victims are dropped AFTER the map lock is released: the last `Arc` to an entry closes its

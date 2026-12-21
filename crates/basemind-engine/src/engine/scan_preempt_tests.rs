@@ -120,7 +120,7 @@ fn a_background_pass_waits_for_the_clients_ahead_of_it() {
 
     std::thread::scope(|scope| {
         let background = scope.spawn(|| {
-            let guard = entry.lock_store(ScanClass::Background, false, SCAN_WAIT, || false);
+            let guard = entry.lock_store(ScanClass::Background, false, false, SCAN_WAIT, || false);
             got_it.store(true, Ordering::SeqCst);
             guard.is_ok()
         });
@@ -506,9 +506,9 @@ fn a_whole_tree_client_rescan_joins_a_whole_tree_background_pass_that_ends_withi
 
     std::thread::scope(|scope| {
         let client = scope.spawn(|| pool.rescan(ws.path(), None, false, false, &ScanCancel::new()));
-        wait_until("the client to wait for the store", || {
-            entry.preemption.clients_waiting()
-        });
+        // A whole-tree client is not counted while it waits for a whole-tree pass, so only time
+        // tells that it is waiting: it must not have answered Busy before the pass ended.
+        std::thread::sleep(Duration::from_millis(200));
         drop(hold);
         drop(guard);
         client.join().expect("client thread").expect("the client rescan ran");
@@ -517,12 +517,114 @@ fn a_whole_tree_client_rescan_joins_a_whole_tree_background_pass_that_ends_withi
 
 #[test]
 fn a_named_client_rescan_keeps_the_full_wait_behind_a_whole_tree_background_pass() {
+    let pool = WorkspacePool::with_config(
+        PoolConfig::default()
+            .with_hot_cap(4)
+            .with_scan_wait(Duration::from_millis(1500)),
+    );
+    store::init_isolated_cache();
+    let ws = workspace(1);
+    let entry = pool.get_or_open(ws.path()).expect("open entry");
+    let _pass = entry.preemption.begin_whole_tree_pass();
+    let guard = entry.store.lock().unwrap_or_else(PoisonError::into_inner);
+
+    let started = Instant::now();
+    let outcome = entry.lock_store(ScanClass::Client, true, false, Duration::from_millis(1500), || false);
+    assert!(
+        matches!(outcome, Err((WaitEnd::TimedOut, waited)) if waited == Duration::from_millis(1500)),
+        "a named rescan waits its whole bound"
+    );
+    assert!(started.elapsed() >= Duration::from_millis(1400), "{:?}", started.elapsed());
+    drop(guard);
+}
+
+/// A whole-tree background pass that is preempted by a named client (or sits out a retry) holds no
+/// lock for a while, but is still the pass a whole-tree client must not repeat.
+#[test]
+fn a_whole_tree_client_rescan_answers_busy_within_the_grace_while_the_background_pass_is_between_attempts() {
     let pool = pool();
     let ws = workspace(1);
     let entry = pool.get_or_open(ws.path()).expect("open entry");
-    let _hold = entry.preemption.hold_pass(ScanClass::Background, &ScanCancel::new(), true);
+    let _pass = entry.preemption.begin_whole_tree_pass();
+    assert!(
+        entry.preemption.holder.lock().unwrap_or_else(PoisonError::into_inner).is_none(),
+        "the pass holds no lock"
+    );
 
-    assert_eq!(entry.preemption.whole_tree_wait(SCAN_WAIT), WHOLE_TREE_JOIN_GRACE);
-    drop(_hold);
-    assert_eq!(entry.preemption.whole_tree_wait(SCAN_WAIT), SCAN_WAIT, "no holder, no shortened wait");
+    let started = Instant::now();
+    let outcome = pool.rescan(ws.path(), None, false, false, &ScanCancel::new());
+    let waited = started.elapsed();
+
+    match outcome {
+        Err(WorkspacePoolError::Busy { waiting_on, waited: reported }) => {
+            assert!(waiting_on.contains("whole-tree background pass"), "{waiting_on}");
+            assert_eq!(reported, WHOLE_TREE_JOIN_GRACE);
+        }
+        other => panic!("expected Busy, not a second walk of the tree: {other:?}"),
+    }
+    assert!(waited < SCAN_WAIT / 2, "answered within the grace, not `scan_wait`: {waited:?}");
+}
+
+/// A pass that registered after the client began waiting is seen: the client's wait was no longer
+/// than `scan_wait` when it arrived, so the grace must be applied on every poll.
+#[test]
+fn a_whole_tree_client_rescan_waiting_behind_a_named_scan_answers_busy_once_a_whole_tree_pass_appears() {
+    let pool = pool();
+    let ws = workspace(1);
+    let entry = pool.get_or_open(ws.path()).expect("open entry");
+    let guard = entry.store.lock().unwrap_or_else(PoisonError::into_inner);
+
+    std::thread::scope(|scope| {
+        let client = scope.spawn(|| {
+            let started = Instant::now();
+            let outcome = pool.rescan(ws.path(), None, false, false, &ScanCancel::new());
+            (outcome, started.elapsed())
+        });
+        wait_until("the client to wait for the store", || entry.preemption.clients_waiting());
+        let _pass = entry.preemption.begin_whole_tree_pass();
+        let (outcome, waited) = client.join().expect("client thread");
+        assert!(matches!(outcome, Err(WorkspacePoolError::Busy { .. })), "{outcome:?}");
+        assert!(waited < SCAN_WAIT / 2, "{waited:?}");
+    });
+    drop(guard);
+}
+
+/// A whole-tree background pass is outstanding from its first attempt, whatever it does between
+/// attempts, and no longer once it ends.
+#[test]
+fn a_whole_tree_background_pass_is_outstanding_until_it_ends() {
+    let pool = pool();
+    let ws = workspace(8);
+    let entry = pool.get_or_open(ws.path()).expect("open entry");
+    assert!(!entry.preemption.whole_tree_outstanding());
+
+    let seen = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let guard = entry.store.lock().unwrap_or_else(PoisonError::into_inner);
+        let background = scope.spawn(|| pool.rescan_background(ws.path(), None, false, false, false, &ScanCancel::new()));
+        wait_until("the background pass to be registered", || {
+            let outstanding = entry.preemption.whole_tree_outstanding();
+            seen.store(outstanding, Ordering::SeqCst);
+            outstanding
+        });
+        drop(guard);
+        background.join().expect("background thread").expect("the pass ran");
+    });
+    assert!(seen.load(Ordering::SeqCst), "the pass was registered while it waited for the lock");
+    assert!(!entry.preemption.whole_tree_outstanding(), "the pass ended");
+}
+
+#[test]
+fn a_named_background_pass_is_not_a_whole_tree_pass() {
+    let pool = pool();
+    let ws = workspace(1);
+    let entry = pool.get_or_open(ws.path()).expect("open entry");
+    let named = Some(vec![ws.path().join("f0.rs")]);
+    pool.rescan_background(ws.path(), named, false, false, false, &ScanCancel::new())
+        .expect("the pass ran");
+    assert!(!entry.preemption.whole_tree_outstanding());
+    assert!(is_whole_tree(false, None));
+    assert!(is_whole_tree(false, Some(&[])));
+    assert!(is_whole_tree(true, Some(&[ws.path().join("f0.rs")])));
+    assert!(!is_whole_tree(false, Some(&[ws.path().join("f0.rs")])));
 }

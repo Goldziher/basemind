@@ -168,10 +168,7 @@ impl Writer {
                     // Earlier attempts of the pass committed files before it failed: serve them, and
                     // tell the caller they exist. ~keep
                     let wrote = partial.updated + partial.removed + partial.docs_indexed + partial.tier_migrated > 0;
-                    if wrote
-                        && let Ok(store) = pool.read_store(&target)
-                        && let Some(cache) = self.ws.publish_store_if_changed(store)
-                    {
+                    if wrote && let Ok(Some(cache)) = pool.serve_written(&self.ws, &target, false) {
                         warm_terms(&cache);
                     }
                     return Err(TreePassFailure {
@@ -189,10 +186,10 @@ impl Writer {
             if cancelled {
                 return Ok(None);
             }
-            let store = pool.read_store(&target).map_err(|error| {
+            let published = pool.serve_written(&self.ws, &target, false).map_err(|error| {
                 TreePassFailure::of(super::daemon_forward::pool_error("reopen read-only store", error))
             })?;
-            if let Some(cache) = self.ws.publish_store_if_changed(store) {
+            if let Some(cache) = published {
                 warm_terms(&cache);
             }
             return Ok(Some((stats.scanned, stats.updated, stats.removed)));

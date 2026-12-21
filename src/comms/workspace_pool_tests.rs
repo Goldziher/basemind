@@ -133,6 +133,9 @@ async fn settled(shared: &crate::mcp::ServedWorkspace) {
 #[path = "workspace_pool_catchup_tests.rs"]
 mod catchup;
 
+#[path = "workspace_pool_publish_tests.rs"]
+mod publish;
+
 /// A hosted stack reads the writer's index while a scan holds the writer store: its store borrows the
 /// writer's index handle, so a reference read neither waits for the scan nor falls back to anything.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

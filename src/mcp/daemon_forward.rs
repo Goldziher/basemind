@@ -68,8 +68,7 @@ fn served_after(
         Err(WorkspacePoolError::AfterPartialPass { partial, source }) => {
             // Earlier attempts of the pass committed files before it failed: serve them. ~keep
             if changed_the_index(&partial)
-                && let Ok(store) = pool.read_store(target)
-                && let Some(cache) = ws.publish_store(store)
+                && let Ok(Some(cache)) = pool.serve_written(ws, target, true)
             {
                 super::background::warm_terms(&cache);
             }
@@ -85,15 +84,15 @@ fn served_after(
              it stopped stay indexed, retry for the rest",
         ));
     }
-    // A pass that changed nothing leaves the served map as it is: re-reading the index and
-    // publishing it would bump the generations, which invalidates every cursor and cached graph.
-    if changed_the_index(&stats) {
-        let store = pool
-            .read_store(target)
-            .map_err(|error| pool_error("reopen read-only store", error))?;
-        if let Some(cache) = ws.publish_store(store) {
-            super::background::warm_terms(&cache);
-        }
+    // A pass that changed nothing itself still serves what another pass flushed before this call
+    // (a watcher batch that already removed the file this rescan was asked about, whose own publish
+    // may not have landed): the map is swapped in only when it differs, since a publish bumps the
+    // generations, which invalidates every cursor and cached graph.
+    let published = pool
+        .serve_written(ws, target, changed_the_index(&stats))
+        .map_err(|error| pool_error("reopen read-only store", error))?;
+    if let Some(cache) = published {
+        super::background::warm_terms(&cache);
     }
     Ok(RescanStats {
         scanned: stats.scanned,
