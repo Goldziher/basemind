@@ -18,6 +18,7 @@
 /npm-package/bin/*
 !/npm-package/bin/basemind.js
 /npm-package/node_modules
+/plugin/node_modules
 /npm-package/*.tgz
 /opencode-plugin/node_modules
 /opencode-plugin/*.tgz
