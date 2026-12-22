@@ -1,5 +1,6 @@
 {
   "name": "basemind",
+  "displayName": "basemind",
   "description": "Coding agents ask a local index of your code, git history, documents and memory over MCP or the CLI, get paths and lines instead of reading files, and coordinate in shared threads.",
   "version": "0.35.0",
   "author": {
@@ -17,6 +18,7 @@
     "code-map",
     "tree-sitter"
   ],
+  "icon": "./assets/basemind-logo.png",
   "mcpServers": {
     "basemind": {
       "command": "${CLAUDE_PLUGIN_ROOT}/scripts/mcp-launch.cmd",
