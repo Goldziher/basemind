@@ -535,10 +535,12 @@ impl WorkspacePool {
         let named = matches!(&paths, Some(p) if !p.is_empty());
         let whole_tree = crate::engine::scan_preempt::is_whole_tree(full, paths.as_deref());
         let wait = self.config.scan_wait;
+        let queued_at = std::time::Instant::now();
         let mut store = match entry.lock_store(class, preempts, whole_tree, wait, || cancel.is_cancelled()) {
             Ok(guard) => guard,
             Err((end, waited)) => return self.wait_ended(end, entry.preemption.waiting_on(WAIT_SCAN), waited),
         };
+        let pass_started = std::time::Instant::now();
         let _holding = entry.preemption.hold_pass(class, cancel, whole_tree);
         // Read under the lock: a full pass that finished while this scan waited has paid what the
         // index owed, and must not be paid for again. Named paths over blobs owed a verification
@@ -633,6 +635,21 @@ impl WorkspacePool {
             escalated_to_full: escalated,
             ..report.stats
         };
+        let slow = std::time::Duration::from_secs(5);
+        if pass_started.elapsed() >= slow || queued_at.elapsed() >= slow {
+            tracing::info!(
+                class = ?class,
+                named,
+                whole_tree,
+                escalated = ?escalated,
+                incremental,
+                verify,
+                cancelled = report.cancelled,
+                queued_ms = u64::try_from(pass_started.duration_since(queued_at).as_millis()).unwrap_or(u64::MAX),
+                ran_ms = u64::try_from(pass_started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                "slow scan pass"
+            );
+        }
         Ok(PassEnd::ran(stats, report.cancelled || report.cap_hit))
     }
 
