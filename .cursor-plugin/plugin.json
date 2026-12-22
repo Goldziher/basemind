@@ -17,5 +17,6 @@
       "command": "${CURSOR_PLUGIN_ROOT}/scripts/mcp-launch.sh",
       "args": ["serve", "--root", "${workspaceFolder}"]
     }
-  }
+  },
+  "logo": "assets/basemind-logo.png"
 }

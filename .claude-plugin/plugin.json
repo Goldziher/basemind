@@ -4,26 +4,17 @@
   "version": "0.35.0",
   "author": {
     "name": "Na'aman Hirschfeld",
-    "email": "nhirschfeld@gmail.com"
+    "email": "nhirschfeld@gmail.com",
+    "url": "https://github.com/Goldziher"
   },
   "homepage": "https://basemind.ai",
   "repository": "https://github.com/Goldziher/basemind",
   "license": "MIT",
-  "keywords": [
-    "mcp",
-    "agent-context",
-    "rag",
-    "code-map",
-    "tree-sitter"
-  ],
+  "keywords": ["mcp", "agent-context", "rag", "code-map", "tree-sitter"],
   "mcpServers": {
     "basemind": {
       "command": "${CLAUDE_PLUGIN_ROOT}/scripts/mcp-launch.sh",
-      "args": [
-        "serve",
-        "--root",
-        "${CLAUDE_PROJECT_DIR}"
-      ]
+      "args": ["serve", "--root", "${CLAUDE_PROJECT_DIR}"]
     }
   }
 }

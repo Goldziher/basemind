@@ -4,7 +4,8 @@
   "description": "Coding agents ask a local index of your code, git history, documents and memory over MCP or the CLI, get paths and lines instead of reading files, and coordinate in shared threads.",
   "author": {
     "name": "Na'aman Hirschfeld",
-    "email": "nhirschfeld@gmail.com"
+    "email": "nhirschfeld@gmail.com",
+    "url": "https://github.com/Goldziher"
   },
   "homepage": "https://basemind.ai",
   "license": "MIT",
@@ -25,7 +26,18 @@
     "shortDescription": "The context and communication layer for coding agents",
     "longDescription": "Coding agents ask a local index of your code, git history, documents and memory over MCP or the CLI, get paths and lines instead of reading files, and coordinate in shared threads.",
     "developerName": "Na'aman Hirschfeld",
+    "category": "Developer Tools",
     "capabilities": ["Interactive", "Read"],
-    "websiteURL": "https://basemind.ai"
-  }
+    "defaultPrompt": [
+      "Outline this file.",
+      "What calls `<symbol>` in this repo?",
+      "Where is `<symbol>` defined?",
+      "What changed in this file in the last 20 commits?"
+    ],
+    "websiteURL": "https://basemind.ai",
+    "brandColor": "#965aff",
+    "composerIcon": "assets/basemind-icon.svg",
+    "logo": "assets/basemind-logo.png"
+  },
+  "repository": "https://github.com/Goldziher/basemind"
 }
