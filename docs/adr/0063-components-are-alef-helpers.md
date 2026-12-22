@@ -35,13 +35,13 @@ support and core size.
 out-of-process stdio helper.**
 
 1. **Pin one alef release, for its Rust API.** `alef-component-abi` and
-   `alef-component-runtime` carry the same exact requirement, currently `0.134.17`, recorded with a
+   `alef-component-runtime` carry the same exact requirement, currently `1.0.0`, recorded with a
    `// ~keep` comment in `Cargo.toml`. The ABI itself already has a load-time range
    (`ABI_MAJOR_V1`/`ABI_MINOR_V1` plus the contract hash): a newer host loads an older component and
    an older host refuses a newer one. The exact pin exists because alef's policy (alef ADR-0015)
    keeps the runtime's Rust API and the non-`repr(C)` parts of the ABI unstable through 0.x and asks
    every host that embeds the runtime to pin both crates exactly. It lifts at alef 1.0, not at an ABI
-   range. Alef's producer template applies the same exact pin (`alef-component-abi = "=0.134.17"`),
+   range. Alef's producer template applies the same exact pin (`alef-component-abi = "=1.0.0"`),
    so a producer cannot float either.
 2. **The process boundary is the only mode for heavy engines.** Components are helpers that speak
    protocol 2 over stdio (binary frames, pipelined up to their declared `max_in_flight`). In-process
