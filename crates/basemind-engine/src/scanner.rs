@@ -675,7 +675,7 @@ pub(crate) fn scan_with_observer_capped_with_sink(
                 seen_count,
                 total_candidates,
             ),
-            false,
+            !unlisted.is_owed(),
             has_root,
         )?;
         let (docs, code) = (driven.doc_batches, driven.code_batches);
