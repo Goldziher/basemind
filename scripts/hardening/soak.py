@@ -489,7 +489,7 @@ class Workload:
             ["git", "log", "--limit", "5"],
             ["code", "grep", self.targets["symbol"]],
         ]
-        if cycle % self.args.full_scan_every == 0:
+        if cycle % self.args.full_scan_every == 0 and not self.catching_up:
             # `rescan`, not `scan`: on main a CLI `scan` refuses (exit 3) while the daemon runs.
             commands.append(["rescan"])
         for argv in commands:
@@ -863,7 +863,9 @@ def main() -> int:  # noqa: PLR0915
         sink.write({"kind": "cycle", "cycle": cycle, "phase": sampler.phase})
         wl.sweep(wl.main, cycle)
         wl.edit_cycle(wl.main, cycle)
-        if cycle % args.full_scan_every == 0:
+        if cycle % args.full_scan_every == 0 and not wl.catching_up:
+            # A whole-tree rescan is a verifying pass that runs to the end, so one issued while the
+            # first catch-up is still embedding holds its caller for the whole window.
             wl.call(wl.main, "index_rescan", {})
         wl.churn_sessions(cycle)
         wl.cli_oneshot(cycle)
