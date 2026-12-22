@@ -248,6 +248,9 @@ class Workload:
         self.targets: dict[str, Any] = {}
         self.session_seq = 0
         self.soak_dir = repo / "hardening_soak"
+        # True until the daemon's first catch-up settles: a whole-tree rescan then may be answered
+        # `busy` at once (a second whole-tree pass is deliberately not queued behind the first).
+        self.catching_up = True
 
     # ---- sessions ----
 
@@ -294,6 +297,8 @@ class Workload:
                 self.sink.write({"kind": "skip", "tool": tool, "reason": res.text[:200]})
             return None
         ok = not res.is_error
+        if is_busy(res) and self.catching_up and tool == "index_rescan" and not args.get("paths"):
+            expect_ok = False
         rec: dict[str, Any] = {
             "kind": "call",
             "session": sess.name,
@@ -407,7 +412,8 @@ class Workload:
         # A rescan refuses a path that neither exists nor is indexed, so a slot not yet added is left out,
         # and a slot is only deleted once an add rescan of it succeeded (else the index never held it).
         touched = [edited, added]
-        if slot_del in self.indexed_slots and deleted.exists():
+        deleted_now = slot_del in self.indexed_slots and deleted.exists()
+        if deleted_now:
             deleted.unlink()
             self.pending_deletes.add(deleted)
         touched.extend(p for p in sorted(self.pending_deletes) if p != added)
@@ -422,7 +428,8 @@ class Workload:
             res and not res.is_error and f"soak_edit_v{v}" in res.text and "hardening_soak/edited.py" in res.text
         )
         gone = self.call(sess, "code_symbols", {"name": f"soak_added_{slot_del}_", "limit": 5})
-        stale = bool(gone and f"added_{slot_del}.py" in gone.text)
+        # Only a file this cycle deleted can be stale: a slot whose add rescan failed was never deleted.
+        stale = deleted_now and bool(gone and f"added_{slot_del}.py" in gone.text)
         self.sink.write(
             {
                 "kind": "edit_check",
@@ -482,7 +489,7 @@ class Workload:
             ["git", "log", "--limit", "5"],
             ["code", "grep", self.targets["symbol"]],
         ]
-        if cycle % self.args.full_scan_every == 0:
+        if cycle % self.args.full_scan_every == 0 and not self.catching_up:
             # `rescan`, not `scan`: on main a CLI `scan` refuses (exit 3) while the daemon runs.
             commands.append(["rescan"])
         for argv in commands:
@@ -493,12 +500,14 @@ class Workload:
                 err = out.stderr[:300] + (" ... " + out.stderr[-200:] if len(out.stderr) > 500 else "")
             except subprocess.TimeoutExpired:
                 code, err = None, "timeout"
+            busy_in_catch_up = self.catching_up and argv == ["rescan"] and "rescan_busy" in err
             self.sink.write(
                 {
                     "kind": "cli",
                     "argv": argv,
                     "exit_code": code,
-                    "ok": code == 0,
+                    "ok": code == 0 or busy_in_catch_up,
+                    **({"busy_during_catch_up": True} if busy_in_catch_up else {}),
                     "ms": round((time.monotonic() - started) * 1000, 1),
                     **({"stderr": err} if code != 0 else {}),
                 }
@@ -839,6 +848,7 @@ def main() -> int:  # noqa: PLR0915
             settle_started = time.monotonic()
             settled = wait_settled(wl, sampler, sink, args)
             load_start += time.monotonic() - settle_started
+            wl.catching_up = False
             if not settled:
                 log("the daemon never settled: skipping the rest of the load (R-settle fails)")
                 break
@@ -853,7 +863,9 @@ def main() -> int:  # noqa: PLR0915
         sink.write({"kind": "cycle", "cycle": cycle, "phase": sampler.phase})
         wl.sweep(wl.main, cycle)
         wl.edit_cycle(wl.main, cycle)
-        if cycle % args.full_scan_every == 0:
+        if cycle % args.full_scan_every == 0 and not wl.catching_up:
+            # A whole-tree rescan is a verifying pass that runs to the end, so one issued while the
+            # first catch-up is still embedding holds its caller for the whole window.
             wl.call(wl.main, "index_rescan", {})
         wl.churn_sessions(cycle)
         wl.cli_oneshot(cycle)

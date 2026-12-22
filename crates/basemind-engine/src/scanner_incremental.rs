@@ -444,10 +444,10 @@ fn scan_paths_inner(
 
     crate::scanner_integrity::drop_unheld_grep_bloom_rows(store, &retired);
 
-    if cancel.is_cancelled() || purge_failure.is_some() {
+    if purge_failure.is_some() {
         store.flush_delta()?;
     } else {
-        if report.stats.updated + report.stats.removed > 0 {
+        if !cancel.is_cancelled() && report.stats.updated + report.stats.removed > 0 {
             crate::index_provenance::record_scan(store, root, config, &source);
         }
         store.flush_ending_rows_pass_delta()?;

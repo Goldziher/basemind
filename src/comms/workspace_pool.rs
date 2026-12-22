@@ -437,15 +437,28 @@ impl WorkspacePool {
         ))
     }
 
-    /// A fresh read-only store for a hosted `root` after the writer scanned it: the file map the
-    /// scan flushed, borrowing the writer's index handle per call.
-    pub(crate) fn read_store(
+    /// Serve from `ws` the file map the pool wrote for `target`, one publisher at a time.
+    ///
+    /// The read and the swap both happen inside the entry's `publish_turn`,
+    /// so a publisher that read before another pass flushed cannot swap its older map in after a
+    /// newer one, and a caller that finds nothing of its own to publish still waits out a publish
+    /// that is in flight: when it returns, `ws` serves every file map any pass flushed before the
+    /// call. `republish` swaps the map in whatever it holds (the pass changed the index), otherwise
+    /// only when it differs from the served one.
+    pub(crate) fn serve_written(
         self: &Arc<Self>,
+        ws: &crate::engine::Workspace,
         target: impl Into<WorkspaceTarget>,
-    ) -> Result<crate::store::Store, WorkspacePoolError> {
-        let target = target.into();
-        let entry = self.get_or_open(&target)?;
-        Ok(self.hosted_store(&entry)?)
+        republish: bool,
+    ) -> Result<Option<Arc<crate::mcp::MapCache>>, WorkspacePoolError> {
+        let entry = self.get_or_open(target.into())?;
+        let _turn = entry.publish_turn();
+        let store = self.hosted_store(&entry)?;
+        Ok(if republish {
+            ws.publish_store(store)
+        } else {
+            ws.publish_store_if_changed(store)
+        })
     }
 
     /// A read-only store over `entry`'s file map whose index reads borrow the handle of the

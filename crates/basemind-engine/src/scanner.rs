@@ -675,7 +675,7 @@ pub(crate) fn scan_with_observer_capped_with_sink(
                 seen_count,
                 total_candidates,
             ),
-            false,
+            !unlisted.is_owed(),
             has_root,
         )?;
         let (docs, code) = (driven.doc_batches, driven.code_batches);
@@ -877,10 +877,14 @@ pub(crate) fn scan_with_observer_capped_with_sink(
         }
         // The summary is computed once, here, from the facts the pass just committed; every reader
         // takes it from the status sidecar instead of reopening each file's resolution blob.
-        let resolution_degraded = if resolved {
-            crate::intel::degraded::sweep(store)
-        } else {
-            None
+        let resolution_degraded = match (resolved, report.resolve_mode) {
+            (false, _) => None,
+            // Nothing the resolver reads moved, so every recorded reason still holds: reuse them
+            // rather than reopening every file's resolution blob (a minute on a large monorepo). ~keep
+            (true, Some(crate::intel::resolve_state::ResolveMode::Skipped)) => {
+                crate::intel::degraded::sweep_paths(store, &[])
+            }
+            (true, _) => crate::intel::degraded::sweep(store),
         };
         // The stitch asks a component first when one is installed: a lookup it could not answer is a
         // fallback the answer states, with the install command the host recorded. ~keep

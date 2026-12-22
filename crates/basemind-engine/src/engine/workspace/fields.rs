@@ -216,7 +216,7 @@ pub struct Workspace {
     pub history_syncing: Arc<AtomicBool>,
     /// The working-tree watcher's watch counts, which `index_status` reports. Stays empty on a host
     /// that runs no per-directory watcher.
-    pub watch_health: crate::watch_health::WatchHealth,
+    pub watch_health: Arc<crate::watch_health::WatchHealth>,
     /// The host's git-history sync ([`OpenOptions::history_sync`] or [`Hooks::history_sync`]).
     pub history_sync: Option<HistorySync>,
     /// Keeps the host process up while a git-history sync of this workspace runs detached. Set for a
@@ -438,7 +438,7 @@ pub struct Workspace {
     pub(crate) history_syncing: Arc<AtomicBool>,
     /// The working-tree watcher's watch counts, which `index_status` reports. Stays empty on a host
     /// that runs no per-directory watcher.
-    pub(crate) watch_health: crate::watch_health::WatchHealth,
+    pub(crate) watch_health: Arc<crate::watch_health::WatchHealth>,
     /// The host's git-history sync ([`OpenOptions::history_sync`] or [`Hooks::history_sync`]).
     pub(crate) history_sync: Option<HistorySync>,
     /// Keeps the host process up while a git-history sync of this workspace runs detached. Set for a

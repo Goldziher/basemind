@@ -237,7 +237,10 @@ fn a_file_over_the_stack_graph_cap_reports_node_cap_in_the_scan_summary() {
 fn a_scoped_pass_reads_only_the_paths_it_touched() {
     crate::store::init_isolated_cache();
     let dir = tempfile::tempdir().expect("tempdir");
-    std::fs::write(dir.path().join("big.py"), over_cap_python()).expect("big.py");
+    // Resolution blobs are content-addressed in a process-wide namespace, and this test deletes
+    // one: a fixture no other test writes keeps that deletion private.
+    let unique = |tag: &str| format!("{}# {tag}: unique to the scoped-pass test\n", over_cap_python());
+    std::fs::write(dir.path().join("big.py"), unique("big")).expect("big.py");
     std::fs::write(dir.path().join("small.py"), "def small():\n    return 1\n").expect("small.py");
     let mut store = crate::store::Store::open(dir.path(), crate::store::VIEW_WORKING).expect("store");
     let report = crate::scanner::scan(
@@ -279,7 +282,7 @@ fn a_scoped_pass_reads_only_the_paths_it_touched() {
     assert_eq!(degraded.by_reason.get("node_cap"), Some(&1));
 
     // A touched path that starts degrading is recorded, and a removed one is dropped.
-    std::fs::write(dir.path().join("also.py"), over_cap_python()).expect("also.py");
+    std::fs::write(dir.path().join("also.py"), unique("also")).expect("also.py");
     crate::scanner::scan_named_paths_with_observer(
         dir.path(),
         &mut store,
@@ -309,6 +312,43 @@ fn a_scoped_pass_reads_only_the_paths_it_touched() {
     let after = crate::intel::degraded::from_store(&store).expect("one degraded file");
     assert_eq!(after.files, 1, "{after:?}");
     assert_eq!(after.examples[0].path, RelPath::from("also.py"));
+}
+
+/// A whole-tree pass over an unchanged tree skips the resolve and keeps the recorded reasons: it
+/// must not reopen every file's resolution blob to re-derive them.
+#[cfg(feature = "code-intel-stack")]
+#[test]
+fn an_unchanged_whole_tree_pass_keeps_the_recorded_reasons_without_reading_the_blobs() {
+    let (dir, mut store, first) = scan_over_cap_python();
+    assert_eq!(first.resolution_degraded.expect("node_cap recorded").files, 1);
+
+    // Only the recorded map can still name the file: a sweep that reopened the blob would find none.
+    let hash = store
+        .index
+        .files
+        .get(&RelPath::from("big.py"))
+        .expect("big.py indexed")
+        .hash_hex
+        .clone();
+    std::fs::remove_file(store.blob_path_rref_hex(&hash)).expect("drop the facts");
+
+    let again = crate::scanner::scan(
+        dir.path(),
+        &mut store,
+        &crate::config::Config::with_defaults(),
+        crate::scanner::ScanSource::WorkingTree,
+        crate::scanner::EmbedMode::Inline,
+        crate::scan_retrieval::Retrieval::none(),
+    )
+    .expect("second scan");
+    assert_eq!(
+        again.resolve_mode,
+        Some(crate::intel::resolve_state::ResolveMode::Skipped),
+        "nothing moved, so the resolve did not run"
+    );
+    let degraded = again.resolution_degraded.expect("the recorded reason is carried");
+    assert_eq!(degraded.files, 1);
+    assert_eq!(degraded.examples[0].path, RelPath::from("big.py"));
 }
 
 /// A forced named pass re-resolves a file whose content never changed — the refresh a component

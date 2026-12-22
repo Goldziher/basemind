@@ -43,6 +43,19 @@ fn open_store(dir: &Path) -> Store {
     Store::open(dir, VIEW_WORKING).expect("open store")
 }
 
+/// `store` serving its blobs from `blobs_dir` alone: its own namespace, filesystem store and presence
+/// cache. The process-wide blob namespace is shared by every test, and a test that plants a blob of
+/// the other layout there flips the namespace's cached "holds the other layout" answer for a minute,
+/// which doubles the probes of every absent-blob check, so a test that counts probes cannot use it.
+#[allow(deprecated)]
+fn with_private_blobs(mut store: Store, blobs_dir: &Path) -> Store {
+    std::fs::create_dir_all(blobs_dir).expect("create the private blob namespace");
+    store.blobs_dir = blobs_dir.to_path_buf();
+    store.blobs = std::sync::Arc::new(crate::store_blob_backend::FsBlobStore::new(blobs_dir.to_path_buf()));
+    store.blob_presence = crate::store_blob_presence::BlobPresence::shared(blobs_dir);
+    store
+}
+
 #[test]
 fn a_filemap_write_interrupted_at_any_byte_is_never_read_as_intact_and_is_repaired() {
     let tmp = tempfile::tempdir().unwrap();
@@ -285,7 +298,7 @@ fn a_chunk_peek_of_a_blob_in_place_makes_no_layout_probe() {
 fn a_cold_write_of_distinct_blobs_makes_at_most_two_probes_each() {
     const BLOBS: usize = 24;
     let tmp = tempfile::tempdir().unwrap();
-    let store = open_store(tmp.path());
+    let store = with_private_blobs(open_store(tmp.path()), &tmp.path().join("blobs"));
     let hashes: Vec<String> = (0..BLOBS).map(|n| hash_hex(&format!("f{n:03}"))).collect();
 
     let (_, calls) = crate::fs_call_stats::isolated::measure(|| {

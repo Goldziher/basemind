@@ -441,10 +441,28 @@ impl Workspace {
 /// that is neither on disk nor indexed has nothing to rescan and is left out, so naming only such
 /// paths yields an empty list, which a caller must treat as a no-op and never as "scan everything".
 /// Every other problem is collected into one message so the caller fixes them in a single pass.
+///
+/// The index is read as the workspace rooted at `root` is stored by default; a workspace opened under a
+/// host-supplied identity keeps its index elsewhere and must use [`resolve_rescan_paths_in`].
 pub fn resolve_rescan_paths(root: &Path, raw: &[String]) -> Result<Vec<PathBuf>, String> {
+    resolve_rescan_paths_in(root, &crate::workspace_id::StoreIdentity::from_root(root), raw)
+}
+
+/// [`resolve_rescan_paths`] for the workspace stored under `identity`: a path that is gone from disk is
+/// judged against that workspace's own index. Reading another identity's index (the default one derived
+/// from `root`) finds none, so every deleted path read as never indexed and was dropped from the rescan,
+/// leaving its removal to the watcher.
+///
+/// An index that cannot be read says nothing about a path, so a missing path is kept then: a rescan of
+/// a path that turns out not to be indexed is a no-op, while a dropped one is never pruned.
+pub fn resolve_rescan_paths_in(
+    root: &Path,
+    identity: &crate::workspace_id::StoreIdentity,
+    raw: &[String],
+) -> Result<Vec<PathBuf>, String> {
     let mut resolved = Vec::with_capacity(raw.len());
     let mut problems = Vec::new();
-    let mut indexed: Option<crate::store::Index> = None;
+    let mut indexed = IndexedPaths::new(root, identity);
     for spelling in raw {
         let Some(rel) = normalize_query_path(spelling, root) else {
             problems.push(format!(
@@ -458,7 +476,7 @@ pub fn resolve_rescan_paths(root: &Path, raw: &[String]) -> Result<Vec<PathBuf>,
         // ~keep An absolute path outside the repo is only ever a `scan.extra_roots` file, which lives
         // ~keep in the index under its absolute key; anything else outside the root is not a target.
         let external = is_external_key(rel.as_bytes());
-        if (external || !abs.exists()) && !is_indexed(root, &mut indexed, &rel) {
+        if (external || !abs.exists()) && !indexed.holds(&rel, external) {
             if external {
                 problems.push(format!(
                     "`{}` is outside the repository and not an indexed extra root",
@@ -486,25 +504,49 @@ pub fn resolve_rescan_paths(root: &Path, raw: &[String]) -> Result<Vec<PathBuf>,
     Err(format!("invalid rescan path(s):\n  {}", listed.join("\n  ")))
 }
 
-/// Whether the working-view index holds `rel` (a file) or anything beneath it (a directory).
-/// Loaded once per call, only when a path is missing from disk.
-fn is_indexed(root: &Path, cache: &mut Option<crate::store::Index>, rel: &str) -> bool {
-    if cache.is_none() {
-        *cache = Store::open_read_only_no_index(root, crate::store::VIEW_WORKING)
-            .ok()
-            .map(|store| store.index);
+/// The working-view index of one workspace, loaded once and only when a path is missing from disk.
+struct IndexedPaths<'a> {
+    root: &'a Path,
+    identity: &'a crate::workspace_id::StoreIdentity,
+    /// `None` until loaded; `Some(None)` when the index could not be read.
+    loaded: Option<Option<crate::store::Index>>,
+}
+
+impl<'a> IndexedPaths<'a> {
+    fn new(root: &'a Path, identity: &'a crate::workspace_id::StoreIdentity) -> Self {
+        Self {
+            root,
+            identity,
+            loaded: None,
+        }
     }
-    let Some(index) = cache else {
-        return false;
-    };
-    if index.files.contains_key(&RelPath::from(rel)) {
-        return true;
+
+    /// Whether the index holds `rel` (a file) or anything beneath it (a directory). An unreadable
+    /// index holds every internal path (the caller keeps one it cannot judge) but never an external
+    /// one: membership of an `extra_roots` key must be confirmed, or the path is refused.
+    fn holds(&mut self, rel: &str, external: bool) -> bool {
+        let (root, identity) = (self.root, self.identity);
+        let loaded = self.loaded.get_or_insert_with(|| {
+            match Store::open_read_only_no_index_with_identity(root, crate::store::VIEW_WORKING, identity.clone()) {
+                Ok(store) => Some(store.index),
+                Err(error) => {
+                    tracing::warn!(%error, "rescan: the index could not be read; keeping the missing paths named");
+                    None
+                }
+            }
+        });
+        let Some(index) = loaded else {
+            return !external;
+        };
+        if index.files.contains_key(&RelPath::from(rel)) {
+            return true;
+        }
+        let prefix = format!("{rel}/");
+        index
+            .files
+            .keys()
+            .any(|key| key.as_str().is_some_and(|key| key.starts_with(&prefix)))
     }
-    let prefix = format!("{rel}/");
-    index
-        .files
-        .keys()
-        .any(|key| key.as_str().is_some_and(|key| key.starts_with(&prefix)))
 }
 
 /// How many of the `owed` documents the store no longer lists in `still_owed`: the ones a batch
@@ -513,6 +555,10 @@ fn is_indexed(root: &Path, cache: &mut Option<crate::store::Index>, rel: &str) -
 fn settled_documents(owed: &[PathBuf], still_owed: &std::collections::HashSet<PathBuf>) -> usize {
     owed.iter().filter(|path| !still_owed.contains(*path)).count()
 }
+
+#[cfg(test)]
+#[path = "scan_resolve_paths_tests.rs"]
+mod resolve_paths_tests;
 
 #[cfg(all(test, feature = "documents"))]
 #[path = "scan_resume_tests.rs"]

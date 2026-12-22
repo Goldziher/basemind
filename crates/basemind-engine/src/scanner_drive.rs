@@ -523,7 +523,10 @@ where
     drive
         .filters
         .doc_phase
-        .begin(std::time::Duration::from_secs(drive.filters.doc_phase_budget_secs));
+        .begin_cancellable(
+            std::time::Duration::from_secs(drive.filters.doc_phase_budget_secs),
+            drive.cancel,
+        );
     // One pass, one failure record: a helper whose verify failed before its component was installed is
     // attempted again, where the alternative is reporting the miss for the store's life. ~keep
     if let Some(extractor) = store.document_extractor() {
@@ -631,7 +634,10 @@ where
         }
     }
     let deferred = stats.docs_deferred.saturating_sub(deferred_before);
-    if let Some(summary) = crate::scanner::deferral_summary(deferred, drive.filters.doc_phase_budget_secs) {
+    // A cancelled pass defers the documents it never started by design; the budget did not cause it. ~keep
+    if !drive.cancel.is_cancelled()
+        && let Some(summary) = crate::scanner::deferral_summary(deferred, drive.filters.doc_phase_budget_secs)
+    {
         tracing::warn!("{summary}");
     }
     Ok(out)

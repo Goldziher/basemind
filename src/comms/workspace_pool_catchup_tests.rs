@@ -8,7 +8,7 @@ use std::sync::atomic::Ordering;
 use super::*;
 
 /// `code_symbols {name}` against `shared`, as a client of the hosted stack reads it.
-async fn symbols(shared: &crate::mcp::ServedWorkspace, name: &str) -> serde_json::Value {
+pub(super) async fn symbols(shared: &crate::mcp::ServedWorkspace, name: &str) -> serde_json::Value {
     let server = crate::mcp::BasemindServer::from_shared(
         shared.clone(),
         std::sync::Arc::new(crate::mcp::admission::HeavyAdmission::default()),

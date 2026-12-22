@@ -8,15 +8,19 @@
 //! background pass to stop ([`Preemption::preempt`]); the pass commits what it has, releases the
 //! lock and runs again once no client is waiting ([`WorkspacePool::scan_workspace`]). A pass only
 //! ever stops a background pass: client-waited scans queue behind each other as before. A
-//! whole-tree client rescan does not preempt: it coalesces with the background pass's result, and
-//! when it cannot get the lock within [`PoolConfig::scan_wait`] its `Busy` names the background
-//! pass holding it and for how long.
+//! whole-tree client rescan does not preempt, and it does not queue a second walk of the tree
+//! behind a whole-tree background pass either: such a pass is outstanding from its first attempt
+//! until it ends on its own, preempted gaps included ([`Preemption::begin_whole_tree_pass`]). The
+//! client waits [`WHOLE_TREE_JOIN_GRACE`] for it, and answers `Busy` naming it when it is still
+//! running; a named-path scan that cannot get the lock within [`PoolConfig::scan_wait`] names the
+//! background pass holding it and for how long.
 //!
 //! [`PoolConfig::scan_wait`]: crate::pool_config::PoolConfig::scan_wait
 
+use std::cell::Cell;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError, TryLockError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
 use crate::blob_gc_gate::{WaitEnd, poll_acquire};
@@ -33,6 +37,12 @@ const BUSY_BACKOFF_START: Duration = Duration::from_millis(250);
 
 /// The longest wait between a background pass's attempts at a lock it timed out on.
 const BUSY_BACKOFF_MAX: Duration = Duration::from_secs(5);
+
+/// How long a whole-tree client rescan waits for a whole-tree background pass before it answers
+/// `Busy`. That pass is already walking the tree the client asked about, so a pass of the client's
+/// own queued behind it, or run in a gap between its attempts, would only repeat the work: the
+/// client joins it when it ends within this grace and is told otherwise, at once, when it does not.
+const WHOLE_TREE_JOIN_GRACE: Duration = Duration::from_secs(3);
 
 /// Whether anyone waits for a scan's answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,6 +100,8 @@ struct Holder {
     cancel: ScanCancel,
     /// When it took the lock.
     since: Instant,
+    /// It walks the whole tree, not a set of named paths.
+    whole_tree: bool,
 }
 
 /// The claims on one workspace's store lock, kept on its entry.
@@ -99,6 +111,9 @@ pub struct Preemption {
     holder: Mutex<Option<Holder>>,
     /// Client-waited scans that have not yet taken the store lock.
     clients: AtomicUsize,
+    /// Whole-tree background passes under way, from their first attempt to their end: unlike
+    /// [`holder`](Self::holder) they count while the pass waits its turn or sits out a retry.
+    whole_tree_passes: AtomicUsize,
 }
 
 /// A client-waited scan that has not yet taken the store lock; background passes yield while any
@@ -108,6 +123,16 @@ struct ClientWait<'a>(&'a Preemption);
 impl Drop for ClientWait<'_> {
     fn drop(&mut self) {
         self.0.clients.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// A whole-tree background pass that is under way, attempts and the gaps between them alike; ends
+/// when dropped.
+pub(super) struct WholeTreePass(Arc<Preemption>);
+
+impl Drop for WholeTreePass {
+    fn drop(&mut self) {
+        self.0.whole_tree_passes.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
@@ -137,16 +162,53 @@ impl Preemption {
         }
     }
 
+    /// [`preempt`](Self::preempt) for a whole-tree client: it stops the holder only when that is a
+    /// pass over named paths. A whole-tree holder is joined, not stopped (see
+    /// [`WHOLE_TREE_JOIN_GRACE`]).
+    fn preempt_named(&self) {
+        if let Some(holder) = self.holder.lock().unwrap_or_else(PoisonError::into_inner).as_ref()
+            && !holder.whole_tree
+        {
+            holder.cancel.cancel();
+        }
+    }
+
     /// What a scan that timed out on the store lock was waiting for: `behind` (the generic holder),
     /// and when a background pass holds it, that pass and how long it has.
     pub(super) fn waiting_on(&self, behind: &str) -> String {
         match self.holder.lock().unwrap_or_else(PoisonError::into_inner).as_ref() {
+            Some(holder) if holder.whole_tree => format!(
+                "{behind} (a whole-tree background pass that has held it for {:.1}s and is still indexing the tree; \
+                 a second whole-tree pass is not queued behind it)",
+                holder.since.elapsed().as_secs_f64()
+            ),
             Some(holder) => format!(
                 "{behind} (a background pass that has held it for {:.1}s)",
                 holder.since.elapsed().as_secs_f64()
             ),
+            None if self.whole_tree_passes.load(Ordering::Acquire) > 0 => format!(
+                "{behind} (a whole-tree background pass that is still indexing the tree; \
+                 a second whole-tree pass is not queued behind it)"
+            ),
             None => behind.to_owned(),
         }
+    }
+
+    /// Register a whole-tree background pass for as long as the guard lives.
+    pub(super) fn begin_whole_tree_pass(self: &Arc<Self>) -> WholeTreePass {
+        self.whole_tree_passes.fetch_add(1, Ordering::AcqRel);
+        WholeTreePass(Arc::clone(self))
+    }
+
+    /// Whether a whole-tree background pass is under way: holding the store lock or not.
+    fn whole_tree_outstanding(&self) -> bool {
+        self.whole_tree_passes.load(Ordering::Acquire) > 0
+            || self
+                .holder
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .as_ref()
+                .is_some_and(|holder| holder.whole_tree)
     }
 
     /// Wait until no client waits for the store lock, or `cancelled` says stop.
@@ -158,10 +220,16 @@ impl Preemption {
 
     /// Register `pass` as the holder a client may preempt, when `class` is background.
     pub fn hold(&self, class: ScanClass, pass: &ScanCancel) -> Option<BackgroundHold<'_>> {
+        self.hold_pass(class, pass, false)
+    }
+
+    /// [`hold`](Self::hold), saying whether the pass walks the whole tree (`whole_tree`).
+    pub(super) fn hold_pass(&self, class: ScanClass, pass: &ScanCancel, whole_tree: bool) -> Option<BackgroundHold<'_>> {
         (class == ScanClass::Background).then(|| {
             *self.holder.lock().unwrap_or_else(PoisonError::into_inner) = Some(Holder {
                 cancel: pass.clone(),
                 since: Instant::now(),
+                whole_tree,
             });
             BackgroundHold(self)
         })
@@ -175,19 +243,43 @@ impl WorkspaceEntry {
     /// the background pass holding the lock to stop, on every poll, so a holder that registered
     /// after the first ask is still reached. A background pass lets the clients ahead of it go
     /// first, here and again on every poll.
+    ///
+    /// A whole-tree client (`whole_tree_client`) does neither while a whole-tree background pass is
+    /// under way, holding the lock or waiting its turn: it is not counted (the pass does not yield to
+    /// it) and does not take a free lock either, since its own walk would repeat that pass's. It
+    /// waits [`WHOLE_TREE_JOIN_GRACE`] for the pass to end and then gives up as timed out, reporting
+    /// its whole wait, the time spent before that pass appeared included. The check runs on every poll, so a pass that starts after the client
+    /// arrived is seen too. Behind a background pass over named paths (a batch of the embedding
+    /// catch-up) it is an ordinary client: it asks that pass to stop, as a named client does.
     pub(super) fn lock_store(
         &self,
         class: ScanClass,
         preempts: bool,
+        whole_tree_client: bool,
         bound: Duration,
         cancelled: impl Fn() -> bool,
-    ) -> Result<MutexGuard<'_, Store>, WaitEnd> {
+    ) -> Result<MutexGuard<'_, Store>, (WaitEnd, Duration)> {
         let claims = &self.preemption;
-        let _waiting = (class == ScanClass::Client).then(|| claims.client_wait());
+        let client = class == ScanClass::Client;
+        let joins = client && whole_tree_client;
+        let mut waiting = (client && !joins).then(|| claims.client_wait());
         if class == ScanClass::Background {
             claims.yield_to_clients(&cancelled);
         }
-        poll_acquire(bound, &cancelled, || {
+        let entered = Instant::now();
+        let mut behind_pass_since: Option<Instant> = None;
+        let grace_spent = Cell::new(false);
+        let outcome = poll_acquire(bound, || cancelled() || grace_spent.get(), || {
+            if joins {
+                if claims.whole_tree_outstanding() {
+                    waiting = None;
+                    let since = *behind_pass_since.get_or_insert_with(Instant::now);
+                    grace_spent.set(since.elapsed() >= WHOLE_TREE_JOIN_GRACE);
+                    return None;
+                }
+                behind_pass_since = None;
+                waiting.get_or_insert_with(|| claims.client_wait());
+            }
             if class == ScanClass::Background && claims.clients_waiting() {
                 return None;
             }
@@ -197,10 +289,18 @@ impl WorkspaceEntry {
                 Err(TryLockError::WouldBlock) => {
                     if preempts {
                         claims.preempt();
+                    } else if joins {
+                        claims.preempt_named();
                     }
                     None
                 }
             }
+        });
+        outcome.map_err(|end| match end {
+            WaitEnd::Cancelled if grace_spent.get() && !cancelled() => {
+                (WaitEnd::TimedOut, entered.elapsed())
+            }
+            end => (end, bound),
         })
     }
 }
@@ -278,12 +378,30 @@ impl WorkspacePool {
                 .scan_workspace(target, paths, full, embed, verify, class, cancel)
                 .map(|end| (end.stats, end.cancelled));
         }
+        // A whole-tree pass is registered before its first attempt and until it ends for good, on the
+        // claims of its workspace key, so a whole-tree client sees it while it waits its turn or sits
+        // out a retry, not only while it holds the lock. The claims do not own the workspace entry:
+        // a forced eviction between attempts can still free the store lock for the reopen.
+        let claims = self.preemption_for(target.key());
+        let mut registered = is_whole_tree(full, paths.as_deref()).then(|| claims.begin_whole_tree_pass());
         resume_background(
             cancel,
-            |pass| self.scan_workspace(target, paths.clone(), full, embed, verify, class, pass),
+            |pass| {
+                let end = self.scan_workspace(target, paths.clone(), full, embed, verify, class, pass)?;
+                // A named pass that escalated walked the whole tree: it is one from here on.
+                if registered.is_none() && end.stats.escalated_to_full.is_some() {
+                    registered = Some(claims.begin_whole_tree_pass());
+                }
+                Ok(end)
+            },
             |wait| pause_unless(cancel, wait),
         )
     }
+}
+
+/// Whether a pass over `paths` walks the whole tree: a full pass, or one that names no path.
+pub(super) fn is_whole_tree(full: bool, paths: Option<&[PathBuf]>) -> bool {
+    full || paths.is_none_or(<[PathBuf]>::is_empty)
 }
 
 /// Run `attempt` until the background pass it stands for ends on its own or `cancel` (the drain)
@@ -374,3 +492,7 @@ fn accumulate(earlier: ScanStats, end: &PassEnd) -> ScanStats {
 #[cfg(test)]
 #[path = "scan_preempt_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "scan_preempt_pass_tests.rs"]
+mod pass_tests;

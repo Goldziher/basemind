@@ -35,6 +35,12 @@ pub(crate) fn preflight(store: &mut Store) -> Result<UnlistedRows, ScanError> {
 pub struct UnlistedRows(bool);
 
 impl UnlistedRows {
+    /// Whether this pass owes the purge, so a pass that ends before it ran must leave the record
+    /// of the open pass for the next one.
+    pub(crate) fn is_owed(&self) -> bool {
+        self.0
+    }
+
     /// Remove, after the drive and the stale purge, the rows of every path the file map does not
     /// list: the drive put every path it saw in the map, so what is left is what no pass will look
     /// at again.
@@ -52,7 +58,9 @@ impl UnlistedRows {
 /// the file map that lists them leaves rows that no scan ever revisits, since none looks at a path
 /// the map does not list; served by references, symbols and search for files that may no longer
 /// exist. Only the flush that ends a pass clears the record ([`flush_code_map`] with `ends_pass`,
-/// [`Store::flush_ending_rows_pass`]); a seal that wrote no rows leaves it.
+/// [`Store::flush_ending_rows_pass`]); a seal that wrote no rows leaves it. A pass cancelled
+/// after its purge ran ends too: its map lists every row it committed, and leaving the record
+/// open would make the next named pass enumerate the whole index.
 pub(crate) fn begin_rows(store: &mut Store) -> Result<(), ScanError> {
     let Some(db) = store.index_db.clone() else {
         return Ok(());
@@ -77,7 +85,9 @@ fn open_full_pass(store: &mut Store) -> Result<UnlistedRows, ScanError> {
 
 /// Remove the index rows of every path the file map does not list.
 fn purge_unlisted_rows(store: &Store, db: &IndexDb) -> Result<(), ScanError> {
+    let started = std::time::Instant::now();
     let mut unlisted: Vec<_> = db.indexed_paths().map_err(StoreError::from)?.into_iter().collect();
+    let indexed = unlisted.len();
     unlisted.retain(|rel| store.lookup(rel).is_none());
     if !unlisted.is_empty() {
         tracing::info!(
@@ -86,6 +96,12 @@ fn purge_unlisted_rows(store: &Store, db: &IndexDb) -> Result<(), ScanError> {
         );
     }
     db.purge_paths(&unlisted).map_err(StoreError::from)?;
+    tracing::info!(
+        elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        indexed_paths = indexed,
+        purged_paths = unlisted.len(),
+        "purged index rows of paths no file map lists"
+    );
     Ok(())
 }
 
@@ -242,7 +258,8 @@ pub(crate) fn finish_resolve(
 /// `health` is what the sidecar says about the scan at this barrier: [`ScanHealth::resolving`] for a
 /// finished walk whose resolve pass is still to come, [`ScanHealth::partial`] for a cancelled one.
 /// `ends_pass` when the map now lists every row the pass wrote (see [`begin_rows`]): never for a
-/// cancelled pass or one whose purge failed, which the next pass then checks.
+/// pass whose purge failed or is still owed, which the next pass then checks. A cancelled pass
+/// qualifies: the map it flushes lists every file whose rows it committed.
 ///
 /// A lane that mutates `store.index` must flush again after itself (only the doc-removal lane does).
 pub(crate) fn flush_code_map(
@@ -379,6 +396,10 @@ mod tests;
 #[cfg(test)]
 #[path = "scanner_integrity_blob_tests.rs"]
 mod blob_tests;
+
+#[cfg(test)]
+#[path = "scanner_rows_pass_tests.rs"]
+mod rows_pass_tests;
 
 #[cfg(test)]
 #[path = "scanner_integrity_io_tests.rs"]

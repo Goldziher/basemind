@@ -737,7 +737,7 @@ fn rows_a_killed_pass_left_of_a_file_no_map_lists_are_removed_by_the_next_pass()
 
 /// A file with rows of both kinds: content-keyed (its symbols) and keyed by its path (its trait
 /// implementation; a Rust `use` records no module, so it writes no import row).
-const GHOST: &[u8] = b"pub trait Spirit {}\npub struct Ghost;\nimpl Spirit for Ghost {}\npub fn ghost() -> u32 { 9 }\n";
+pub(super) const GHOST: &[u8] = b"pub trait Spirit {}\npub struct Ghost;\nimpl Spirit for Ghost {}\npub fn ghost() -> u32 { 9 }\n";
 
 /// The `symbols_by_name` rows stored for `name`, whether or not a view reads them.
 fn stored_symbol_rows(db: &crate::index::IndexDb, name: &str) -> usize {
@@ -747,7 +747,7 @@ fn stored_symbol_rows(db: &crate::index::IndexDb, name: &str) -> usize {
 }
 
 /// Whether the index holds rows keyed by the path `rel`: the rows the issue #62 purge removes.
-fn holds_path_rows(db: &crate::index::IndexDb, rel: &str) -> bool {
+pub(super) fn holds_path_rows(db: &crate::index::IndexDb, rel: &str) -> bool {
     db.indexed_paths()
         .expect("indexed paths")
         .contains(&crate::path::RelPath::from(rel))

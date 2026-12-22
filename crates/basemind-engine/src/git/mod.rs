@@ -591,6 +591,12 @@ impl Repo {
         self.status_cache.invalidate();
     }
 
+    /// Tells the status cache which watcher keeps it current: while that watcher reports edits, a
+    /// status is kept longer than without one. The serve watcher calls it when it starts.
+    pub fn watch_status(&self, health: std::sync::Arc<crate::watch_health::WatchHealth>) {
+        self.status_cache.watch(health);
+    }
+
     /// How many working-tree statuses were computed rather than served from the cache.
     pub fn status_computations(&self) -> u64 {
         self.status_cache.computations()
