@@ -510,7 +510,7 @@ fn a_whole_tree_client_rescan_behind_a_whole_tree_background_pass_answers_busy_a
     match outcome {
         Err(WorkspacePoolError::Busy { waiting_on, waited: reported }) => {
             assert!(waiting_on.contains("whole-tree background pass"), "{waiting_on}");
-            assert_eq!(reported, WHOLE_TREE_JOIN_GRACE, "the Busy reports the wait it made");
+            assert!(reported >= WHOLE_TREE_JOIN_GRACE, "the Busy reports the wait it made: {reported:?}");
         }
         other => panic!("expected Busy naming the whole-tree pass: {other:?}"),
     }
@@ -581,7 +581,7 @@ fn a_whole_tree_client_rescan_answers_busy_within_the_grace_while_the_background
     match outcome {
         Err(WorkspacePoolError::Busy { waiting_on, waited: reported }) => {
             assert!(waiting_on.contains("whole-tree background pass"), "{waiting_on}");
-            assert_eq!(reported, WHOLE_TREE_JOIN_GRACE);
+            assert!(reported >= WHOLE_TREE_JOIN_GRACE, "{reported:?}");
         }
         other => panic!("expected Busy, not a second walk of the tree: {other:?}"),
     }

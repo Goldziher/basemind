@@ -105,18 +105,10 @@ impl IndexDb {
     ///
     /// One fsync per call, so this belongs at the end of a scan's writes, never in the per-file loop.
     pub fn seal_scan(&self, file_map_generation: u64) -> Result<u64, IndexError> {
-        self.seal(file_map_generation, false)
+        self.seal(file_map_generation)
     }
 
-    /// [`Self::seal_scan`] for the flush that ends a pass which wrote rows: the same synced batch
-    /// records the pass ended, so the next pass need not look for rows no file map lists. No other
-    /// seal may: one that wrote no rows (the rewrite of an emptied file map, the claim of a store
-    /// opened read-only) would hide a pass that was killed before its file map was written.
-    pub(crate) fn seal_scan_ending_rows_pass(&self, file_map_generation: u64) -> Result<u64, IndexError> {
-        self.seal(file_map_generation, true)
-    }
-
-    fn seal(&self, file_map_generation: u64, ends_rows_pass: bool) -> Result<u64, IndexError> {
+    fn seal(&self, file_map_generation: u64) -> Result<u64, IndexError> {
         let stored = self.scan_generation()?;
         if file_map_generation > stored {
             return Err(IndexError::BehindFileMap {
@@ -131,10 +123,6 @@ impl IndexDb {
         let mut batch = self.db.batch().durability(Some(PersistMode::SyncAll));
         self.meta
             .stage_insert(&mut batch, META_SCAN_GENERATION, generation.to_be_bytes().into());
-        if ends_rows_pass {
-            self.meta
-                .stage_insert(&mut batch, META_ROWS_UNLISTED, ROWS_PASS_ENDED.into());
-        }
         let sealed = batch.commit().map_err(IndexError::from);
         if let Err(error) = &sealed {
             self.record_commit_error(error);
@@ -156,7 +144,7 @@ impl IndexDb {
 
     /// Record, before a pass commits its first row, that it is open. Its rows are listed by a file
     /// map only once the flush that ends it is written, which clears the record
-    /// ([`Self::seal_scan_ending_rows_pass`]). Written without a sync: the journal keeps it ahead of
+    /// ([`Self::end_empty_rows_pass`], called once the file map is durable). Written without a sync: the journal keeps it ahead of
     /// every row committed after it.
     pub(crate) fn open_rows_pass(&self) -> Result<(), IndexError> {
         if self.meta.get(META_ROWS_UNLISTED)?.as_deref() != Some(&ROWS_PASS_OPEN[..]) {
@@ -165,9 +153,9 @@ impl IndexDb {
         Ok(())
     }
 
-    /// Record that the open pass wrote no rows, so the next pass need not look for rows no file
-    /// map lists. Only a pass that knows it staged nothing may call this: a pass that wrote rows
-    /// ends with the flush that lists them ([`Self::seal_scan_ending_rows_pass`]).
+    /// Record that the open pass ended, so the next pass need not look for rows no file map lists.
+    /// Call it only when every row the pass wrote is listed by a durable file map, or the pass wrote
+    /// none: ended earlier, a crash before the map is written would hide the orphans.
     pub(crate) fn end_empty_rows_pass(&self) -> Result<(), IndexError> {
         self.meta.insert(META_ROWS_UNLISTED, ROWS_PASS_ENDED)?;
         Ok(())
@@ -305,12 +293,15 @@ impl IndexDb {
     /// memtables (and the sealed ones awaiting the flush worker) for the whole chunk phase.
     pub fn settle_write_buffer_above(&self, limit: u64) -> usize {
         use fjall::AbstractTree;
+        let deadline = std::time::Instant::now() + SETTLE_FLUSH_WAIT;
+        let mut flushed = Vec::new();
         if self.journal_over_ceiling() {
-            self.reclaim_journal();
+            flushed = self.queue_reclaim_rotations();
+            Self::wait_for_flushes(&flushed, deadline);
         }
         let mut unflushed = self.db.write_buffer_size();
         if unflushed <= limit {
-            return 0;
+            return flushed.len();
         }
         let mut sized: Vec<(&Keyspace, u64)> = Part::ALL
             .into_iter()
@@ -319,14 +310,15 @@ impl IndexDb {
             .map(|keyspace| (keyspace, keyspace.tree.active_memtable().size()))
             .collect();
         sized.sort_by_key(|(_, size)| std::cmp::Reverse(*size));
-        let mut flushed = Vec::new();
         for (keyspace, size) in sized {
             if unflushed <= limit / 2 || size == 0 {
                 break;
             }
             match keyspace.rotate_memtable() {
                 Ok(true) => {
-                    flushed.push(keyspace);
+                    if !flushed.iter().any(|queued| std::ptr::eq(*queued, keyspace)) {
+                        flushed.push(keyspace);
+                    }
                     unflushed = unflushed.saturating_sub(size);
                 }
                 Ok(false) => {}
@@ -338,12 +330,8 @@ impl IndexDb {
         }
         // Wait for these flushes only, not every flush queued on the shared group database, and not
         // past a failing flush: the compaction then waits for the next pass.
-        let deadline = std::time::Instant::now() + SETTLE_FLUSH_WAIT;
-        while flushed.iter().any(|keyspace| keyspace.sealed_memtable_count() > 0) {
-            if std::time::Instant::now() >= deadline {
-                return flushed.len();
-            }
-            std::thread::sleep(std::time::Duration::from_millis(5));
+        if !Self::wait_for_flushes(&flushed, deadline) {
+            return flushed.len();
         }
         for keyspace in &flushed {
             if keyspace.table_count() > 1
@@ -354,6 +342,36 @@ impl IndexDb {
             }
         }
         flushed.len()
+    }
+
+    /// Queue a memtable rotation on every keyspace holding rows, without waiting for any flush.
+    /// Returns the keyspaces whose rotation was queued; a failed rotation only logs, since the rows
+    /// stay in the journal.
+    fn queue_reclaim_rotations(&self) -> Vec<&Keyspace> {
+        Part::ALL
+            .into_iter()
+            .map(|part| self.keyspace(part).raw())
+            .chain(std::iter::once(&self.embeddings))
+            .filter(|keyspace| match keyspace.rotate_memtable() {
+                Ok(queued) => queued,
+                Err(error) => {
+                    tracing::warn!(%error, "index journal reclaim failed; the journal stays on disk");
+                    false
+                }
+            })
+            .collect()
+    }
+
+    /// Wait until none of `keyspaces` has a sealed memtable left, or `deadline` passes. Returns
+    /// whether every flush finished; an unfinished one stays queued and its rows stay journaled.
+    fn wait_for_flushes(keyspaces: &[&Keyspace], deadline: std::time::Instant) -> bool {
+        while keyspaces.iter().any(|keyspace| keyspace.sealed_memtable_count() > 0) {
+            if std::time::Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        true
     }
 
     /// Whether no other clone of this handle is alive, so dropping it releases fjall's lock.

@@ -156,3 +156,25 @@ fn a_cancelled_full_pass_ends_its_record_unless_it_owed_the_purge() {
         "a cancelled full pass skips the purge it owed, so the record stays for the next pass"
     );
 }
+
+/// The record of a pass ends only after the file map that lists its rows is written: a flush whose
+/// map write fails leaves the record open, so the next pass looks for the rows no map lists.
+#[test]
+fn a_flush_whose_file_map_write_fails_leaves_the_rows_pass_open() {
+    init_isolated_cache();
+    let dir = super::tests::one_file_repo();
+    let root = dir.path();
+    let mut store = scanned_store(root);
+    assert!(!rows_may_be_unlisted(&store), "the scan ended its record");
+
+    store.index_db.as_ref().expect("index").open_rows_pass().expect("an open pass");
+    let map = store.view_dir.join(crate::store::INDEX_FILE);
+    std::fs::remove_file(&map).expect("remove the file map");
+    std::fs::create_dir(&map).expect("a directory where the file map goes, so its write fails");
+
+    store.flush_ending_rows_pass().expect_err("the file map cannot be written");
+    assert!(
+        rows_may_be_unlisted(&store),
+        "the record must stay open when the map that lists the rows is not durable"
+    );
+}

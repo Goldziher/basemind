@@ -226,11 +226,22 @@ fn read_files(store: &Store) -> Option<BTreeMap<RelPath, String>> {
     rmp_serde::from_slice(&bytes).ok()
 }
 
+/// Replace the recorded map with `files`. The old map goes first: a write that then fails leaves no
+/// map, so the next scoped or skipped pass falls back to a full [`sweep`] instead of reusing reasons
+/// of files that have stopped degrading.
 fn write_files(store: &Store, files: &BTreeMap<RelPath, String>) {
+    let path = files_path(store);
+    if let Err(error) = std::fs::remove_file(&path)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(%error, "degraded resolution map: could not drop the previous map");
+    }
     let Ok(bytes) = rmp_serde::to_vec(files) else {
         return;
     };
-    let _ = crate::store_blob::write_bytes_atomic(files_path(store), &bytes);
+    if let Err(error) = crate::store_blob::write_bytes_atomic(path, &bytes) {
+        tracing::warn!(%error, "degraded resolution map: could not record it; the next pass recomputes");
+    }
 }
 
 /// Read every indexed file's resolution facts and summarise the files a precise engine gave up on.

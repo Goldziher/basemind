@@ -476,7 +476,7 @@ pub fn resolve_rescan_paths_in(
         // ~keep An absolute path outside the repo is only ever a `scan.extra_roots` file, which lives
         // ~keep in the index under its absolute key; anything else outside the root is not a target.
         let external = is_external_key(rel.as_bytes());
-        if (external || !abs.exists()) && !indexed.holds(&rel) {
+        if (external || !abs.exists()) && !indexed.holds(&rel, external) {
             if external {
                 problems.push(format!(
                     "`{}` is outside the repository and not an indexed extra root",
@@ -522,8 +522,9 @@ impl<'a> IndexedPaths<'a> {
     }
 
     /// Whether the index holds `rel` (a file) or anything beneath it (a directory). An unreadable
-    /// index holds everything: the caller keeps the path rather than drop one it cannot judge.
-    fn holds(&mut self, rel: &str) -> bool {
+    /// index holds every internal path (the caller keeps one it cannot judge) but never an external
+    /// one: membership of an `extra_roots` key must be confirmed, or the path is refused.
+    fn holds(&mut self, rel: &str, external: bool) -> bool {
         let (root, identity) = (self.root, self.identity);
         let loaded = self.loaded.get_or_insert_with(|| {
             match Store::open_read_only_no_index_with_identity(root, crate::store::VIEW_WORKING, identity.clone()) {
@@ -535,7 +536,7 @@ impl<'a> IndexedPaths<'a> {
             }
         });
         let Some(index) = loaded else {
-            return true;
+            return !external;
         };
         if index.files.contains_key(&RelPath::from(rel)) {
             return true;

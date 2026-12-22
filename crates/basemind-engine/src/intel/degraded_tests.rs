@@ -237,7 +237,10 @@ fn a_file_over_the_stack_graph_cap_reports_node_cap_in_the_scan_summary() {
 fn a_scoped_pass_reads_only_the_paths_it_touched() {
     crate::store::init_isolated_cache();
     let dir = tempfile::tempdir().expect("tempdir");
-    std::fs::write(dir.path().join("big.py"), over_cap_python()).expect("big.py");
+    // Resolution blobs are content-addressed in a process-wide namespace, and this test deletes
+    // one: a fixture no other test writes keeps that deletion private.
+    let unique = |tag: &str| format!("{}# {tag}: unique to the scoped-pass test\n", over_cap_python());
+    std::fs::write(dir.path().join("big.py"), unique("big")).expect("big.py");
     std::fs::write(dir.path().join("small.py"), "def small():\n    return 1\n").expect("small.py");
     let mut store = crate::store::Store::open(dir.path(), crate::store::VIEW_WORKING).expect("store");
     let report = crate::scanner::scan(
@@ -279,7 +282,7 @@ fn a_scoped_pass_reads_only_the_paths_it_touched() {
     assert_eq!(degraded.by_reason.get("node_cap"), Some(&1));
 
     // A touched path that starts degrading is recorded, and a removed one is dropped.
-    std::fs::write(dir.path().join("also.py"), over_cap_python()).expect("also.py");
+    std::fs::write(dir.path().join("also.py"), unique("also")).expect("also.py");
     crate::scanner::scan_named_paths_with_observer(
         dir.path(),
         &mut store,

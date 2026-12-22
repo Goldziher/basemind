@@ -158,19 +158,23 @@ fn run_guarded(
 }
 
 /// The time left for the text/plain retry of a failed extraction: what the first attempt left of
-/// `timeout`, so the pair is bounded like one extraction. `None` when it left nothing, or when the
-/// document phase's budget is spent, in which case the original error stands.
+/// `timeout`, so the pair is bounded like one extraction. `Ok(None)` when it left nothing, in which
+/// case the original error stands. A document phase that refuses the retry (its budget is spent or
+/// the scan was cancelled) is [`ExtractError::DocDeferred`]: the document is owed to the next scan,
+/// never recorded as a failure.
 fn retry_budget(
     path: &Path,
     timeout: std::time::Duration,
     elapsed: std::time::Duration,
     config: &DocConfig,
-) -> Option<std::time::Duration> {
-    let left = timeout.checked_sub(elapsed).filter(|left| !left.is_zero())?;
-    match &config.phase {
-        Some(phase) => admit_to_phase(path, phase).ok().map(|()| left),
-        None => Some(left),
+) -> Result<Option<std::time::Duration>, ExtractError> {
+    let Some(left) = timeout.checked_sub(elapsed).filter(|left| !left.is_zero()) else {
+        return Ok(None);
+    };
+    if let Some(phase) = &config.phase {
+        admit_to_phase(path, phase)?;
     }
+    Ok(Some(left))
 }
 
 /// Run xberg against `path` and translate the result into a `FileMapDoc`.
@@ -253,7 +257,7 @@ pub(crate) fn extract_unembedded(
     let mut text_fallback = false;
     if let Err(error) = &outcome
         && super::doc_fallback::should_retry_as_text(mime_type, error)
-        && let Some(retry_budget) = retry_budget(path, timeout, started.elapsed(), config)
+        && let Some(retry_budget) = retry_budget(path, timeout, started.elapsed(), config)?
     {
         tracing::warn!(
             path = %path.display(),
@@ -438,9 +442,9 @@ mod tests {
         let path = Path::new("a.yaml");
         let config = DocConfig::default();
         let secs = Duration::from_secs;
-        assert_eq!(retry_budget(path, secs(60), secs(45), &config), Some(secs(15)));
-        assert_eq!(retry_budget(path, secs(60), secs(60), &config), None);
-        assert_eq!(retry_budget(path, secs(60), secs(90), &config), None);
+        assert!(matches!(retry_budget(path, secs(60), secs(45), &config), Ok(Some(left)) if left == secs(15)));
+        assert!(matches!(retry_budget(path, secs(60), secs(60), &config), Ok(None)));
+        assert!(matches!(retry_budget(path, secs(60), secs(90), &config), Ok(None)));
     }
 
     #[test]
@@ -451,14 +455,35 @@ mod tests {
             phase: Some(phase),
             ..DocConfig::default()
         };
-        assert_eq!(
-            retry_budget(
-                Path::new("a.yaml"),
-                Duration::from_secs(60),
-                Duration::from_secs(1),
-                &config
-            ),
-            None
+        let refused = retry_budget(
+            Path::new("a.yaml"),
+            Duration::from_secs(60),
+            Duration::from_secs(1),
+            &config,
+        );
+        assert!(matches!(refused, Err(ExtractError::DocDeferred(_))), "{refused:?}");
+    }
+
+    #[test]
+    fn the_text_retry_is_deferred_when_the_scan_is_cancelled() {
+        use std::time::Duration;
+        let cancel = crate::scanner::ScanCancel::new();
+        let phase = Arc::new(DocPhase::default());
+        phase.begin_cancellable(Duration::from_secs(600), &cancel);
+        cancel.cancel();
+        let config = DocConfig {
+            phase: Some(phase),
+            ..DocConfig::default()
+        };
+        let refused = retry_budget(
+            Path::new("a.yaml"),
+            Duration::from_secs(60),
+            Duration::from_secs(1),
+            &config,
+        );
+        assert!(
+            matches!(&refused, Err(ExtractError::DocDeferred(reason)) if reason.contains("cancelled")),
+            "{refused:?}"
         );
     }
 

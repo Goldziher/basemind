@@ -297,7 +297,7 @@ class Workload:
                 self.sink.write({"kind": "skip", "tool": tool, "reason": res.text[:200]})
             return None
         ok = not res.is_error
-        if not ok and self.catching_up and tool == "index_rescan" and not args.get("paths"):
+        if is_busy(res) and self.catching_up and tool == "index_rescan" and not args.get("paths"):
             expect_ok = False
         rec: dict[str, Any] = {
             "kind": "call",

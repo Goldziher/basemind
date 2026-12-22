@@ -843,8 +843,8 @@ impl Store {
         self.flush_sealing(false, true)
     }
 
-    /// [`Self::flush`] for the flush that ends a pass which wrote rows and was not cancelled: its
-    /// seal records the pass ended ([`IndexDb::seal_scan_ending_rows_pass`]).
+    /// [`Self::flush`] for the flush that ends a pass which wrote rows: it
+    /// records the pass ended once the file map that lists its rows is written.
     pub(crate) fn flush_ending_rows_pass(&mut self) -> Result<(), StoreError> {
         self.flush_sealing(true, false)
     }
@@ -857,13 +857,15 @@ impl Store {
     fn flush_sealing(&mut self, ends_rows_pass: bool, delta: bool) -> Result<(), StoreError> {
         self.pending_vectors.persist(&self.view_dir)?;
         if let Some(db) = self.index_db.as_ref() {
-            self.index.generation = if ends_rows_pass {
-                db.seal_scan_ending_rows_pass(self.index.generation)?
-            } else {
-                db.seal_scan(self.index.generation)?
-            };
+            self.index.generation = db.seal_scan(self.index.generation)?;
         }
         self.file_map.write(&self.view_dir, &self.index, delta)?;
+        // The record ends only once the map that lists the pass's rows is written: a stop between the
+        // seal and the map write must leave it open, so the next pass looks for the unlisted rows. A
+        // failed map write returns above with the record still open.
+        if ends_rows_pass && let Some(db) = self.index_db.as_ref() {
+            db.end_empty_rows_pass()?;
+        }
         crate::cache_activity::note_write();
         self.publish_live_keys();
         Ok(())

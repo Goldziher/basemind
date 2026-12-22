@@ -110,3 +110,20 @@ fn a_missing_path_is_kept_when_the_index_cannot_be_read() {
     let resolved = resolve_rescan_paths_in(&workspace.root, &workspace.identity, &[gone(repo.path())]).expect("resolve");
     assert_eq!(resolved, vec![workspace.root.join("gone.rs")]);
 }
+
+/// An unreadable index cannot confirm an absolute path outside the repository as an indexed extra
+/// root, so the path is refused rather than accepted as a target.
+#[test]
+fn an_external_path_is_refused_when_the_index_cannot_be_read() {
+    let repo = fixture_repo();
+    let outside = tempfile::tempdir().expect("outside dir");
+    let external = outside.path().join("extra.rs");
+    std::fs::write(&external, "pub fn extra() {}\n").expect("write extra.rs");
+    let workspace = hosted_workspace(repo.path());
+    let view_dir = workspace.store_read().view_dir.clone();
+    std::fs::write(view_dir.join(crate::store::INDEX_FILE), b"not a file map").expect("damage the file map");
+
+    let named = [external.to_string_lossy().into_owned()];
+    let error = resolve_rescan_paths_in(&workspace.root, &workspace.identity, &named).expect_err("refused");
+    assert!(error.contains("outside the repository"), "{error}");
+}
