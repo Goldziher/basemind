@@ -1,9 +1,9 @@
 {
   "schema_version": "v1",
-  "source_hash": "blake3:4ce3ba684d320c5b9077e31ca86dbf94fce10029fb5ea8f7af3a98cfc81c0b68",
+  "source_hash": "blake3:02730a48ff01ffae8e799150c6dc72e8091566924591517de051256eee0c4453",
   "outputs": {
     ".claude-plugin/plugin.json": {
-      "content_hash": "blake3:c3a399ef631457780b90b608409c13b43cf2bc5830df08671ae0a918f248d838",
+      "content_hash": "blake3:659a31cdc716656726d6b24821adac8d06adad5495463097b66428ef801bfc3a",
       "mode": "0644"
     },
     ".codex-plugin/plugin.json": {
@@ -39,7 +39,7 @@
       "mode": "0644"
     },
     ".cursor-plugin/plugin.json": {
-      "content_hash": "blake3:eb18dcd9963dde687246a5a2c2471f5de966de39fb59a54b78d7076c0006e513",
+      "content_hash": "blake3:cbc5c07beca95368dba41d2eb47ff653bf3466bc4437ab7211249fa3a8ccf7a5",
       "mode": "0644"
     },
     ".cursor-plugin/skills/basemind-cli/SKILL.md": {
