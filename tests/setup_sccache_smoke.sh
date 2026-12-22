@@ -8,7 +8,10 @@ SETUP="$SCRIPT_DIR/../scripts/setup-sccache.sh"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/bin"
-printf '#!/bin/sh\nexit 0\n' >"$TMP/bin/sccache"
+cat >"$TMP/bin/sccache" <<'EOF'
+#!/bin/sh
+[ "$1" != --show-stats ] || seq 1 100000
+EOF
 printf '#!/bin/sh\nexit 0\n' >"$TMP/bin/cargo"
 chmod +x "$TMP/bin/sccache" "$TMP/bin/cargo"
 
@@ -72,6 +75,7 @@ done
 # No config at all, and a config without [build], get a fresh [build] table.
 run_case fresh -
 [[ "$(wrapper_count fresh)" == 1 ]] || fail "fresh: expected one rustc-wrapper"
+[[ "$(tail -n +2 "$TMP/fresh/out")" == $'1\n2\n3\n4' ]] || fail "fresh: expected four stats lines"
 run_case no-build $'[alias]\nb = "build"'
 [[ "$(wrapper_count no-build)" == 1 ]] || fail "no-build: expected one rustc-wrapper"
 grep -q '^b = "build"$' "$TMP/no-build/config.toml" || fail "no-build: existing table lost"

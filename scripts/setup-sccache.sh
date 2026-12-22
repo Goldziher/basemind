@@ -46,4 +46,5 @@ else
   echo "cargo now builds through $bin ($cfg)"
 fi
 "$bin" --start-server >/dev/null 2>&1 || true
-"$bin" --show-stats | head -4
+# Drain stdout so sccache can finish printing without a broken pipe. ~keep
+"$bin" --show-stats | sed -n '1,4p'
