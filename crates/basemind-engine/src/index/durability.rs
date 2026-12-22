@@ -52,6 +52,11 @@ const SMALL_KEYSPACE_BYTES: u64 = 16 * 1_024 * 1_024;
 /// memtables (four times the 64 MiB journal ceiling, the bound rule R8b holds the set to).
 const JOURNAL_RECLAIM_BYTES: u64 = 256 * 1_024 * 1_024;
 
+/// Whether `bytes` of journals on disk are past [`JOURNAL_RECLAIM_BYTES`].
+fn past_journal_ceiling(bytes: u64) -> bool {
+    bytes > JOURNAL_RECLAIM_BYTES
+}
+
 /// How long [`IndexDb::settle_write_buffer`] waits for its flushes before it leaves them running.
 const SETTLE_FLUSH_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
@@ -274,7 +279,7 @@ impl IndexDb {
     /// every keyspace it covers has flushed, so a keyspace the pass never fills pins them all: a
     /// resolve pass that flushed only its largest memtables was seen holding a 2.8 GiB journal set.
     pub(crate) fn journal_over_ceiling(&self) -> bool {
-        self.db.journal_disk_space().is_ok_and(|bytes| bytes > JOURNAL_RECLAIM_BYTES)
+        self.db.journal_disk_space().is_ok_and(past_journal_ceiling)
     }
 
     /// Once more than `SETTLED_WRITE_BUFFER_BYTES` sit unflushed, flush the largest memtables
@@ -769,6 +774,37 @@ mod tests {
             "the second flush was compacted into the first table"
         );
         assert_eq!(rows.iter().count(), 6 * 16, "the rewrite kept every row");
+    }
+
+    #[test]
+    fn the_journal_ceiling_is_256_mib_exclusive() {
+        const MIB: u64 = 1_024 * 1_024;
+        let cases = [
+            ("no journal", 0, false),
+            ("one sealed journal", 64 * MIB, false),
+            ("exactly the ceiling", 256 * MIB, false),
+            ("one byte past it", 256 * MIB + 1, true),
+            ("the set seen behind a resolve pass", 2_867 * MIB, true),
+        ];
+        for (name, bytes, past) in cases {
+            assert_eq!(past_journal_ceiling(bytes), past, "{name}");
+        }
+    }
+
+    /// Under the ceiling a settle with room in its budget flushes nothing, even with a sealed journal
+    /// a straggler pins: the ceiling, not the journal count, is what makes it flush every keyspace.
+    #[test]
+    fn a_settle_under_the_journal_ceiling_leaves_a_pinned_journal_alone() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db = IndexDb::open(dir.path()).expect("open");
+        seal_a_journal_with_a_straggler(&db);
+        assert!(
+            !db.journal_over_ceiling(),
+            "two journals are under the ceiling"
+        );
+
+        assert_eq!(db.settle_write_buffer_above(u64::MAX), 0, "nothing was flushed");
+        assert_eq!(db.db.journal_count(), 2, "the pinned journal stays");
     }
 
     #[test]
