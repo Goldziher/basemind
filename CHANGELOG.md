@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Component helpers and the release tooling now use alef 1.0.0 (runtime and ABI crates, the pinned CLI and its checksums).
+
 ### Fixed
 
 - **The daemon's hourly cache sweep no longer lands in the minutes after a scan.** The sweep reads every workspace's index and walks the blob store, which on a ~76k-file private monorepo cost about 4 s of CPU, and a hardening soak's idle window caught it a minute after the load ended (1.6% of a core against a 1% limit). A due sweep now waits until no index flush has happened for 10 minutes, and runs anyway after 3 hours of waiting, so a busy daemon still reclaims. A long wait no longer leaves a burst of back-to-back sweeps behind it.

@@ -58,7 +58,7 @@ permissions:
 
 env:
   # Must speak the lock schema the embedded alef runtime reads; bump with the crate pins.
-  ALEF_VERSION: "0.135.12"
+  ALEF_VERSION: "1.0.0"
 
 jobs:
   # ~keep alef refuses a plan made on another host for Apple and MSVC targets, so each host family
