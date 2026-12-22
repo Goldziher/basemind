@@ -8,15 +8,15 @@ task.run_auto_install = false
 
 [tools]
 "github:Goldziher/poly" = "0.38.0"
-python = "3.15.2"
-uv = "0.13.10"
-node = "26.13.1"
-pnpm = "12.23.0"
+python = "3.15.3"
+uv = "0.14.0"
+node = "26.15.1"
+pnpm = "12.30.1"
 "github:taiki-e/cargo-hack" = "0.6.47"
-"github:nextest-rs/nextest" = { version = "0.9.152", version_prefix = "cargo-nextest-" }
+"github:nextest-rs/nextest" = { version = "0.9.154", version_prefix = "cargo-nextest-" }
 "github:EmbarkStudios/cargo-about" = "0.9.3"
 ripgrep = "16.0.0"
-sccache = "0.20.1"
+sccache = "0.22.0"
 
 [tasks.setup]
 description = "Install all dependencies and initialize project. Idempotent."
@@ -108,7 +108,7 @@ run = [
 
 [tasks."plugin:verify"]
 description = "Verify native plugin and public export freshness"
-tools = { node = "26.13.1" }
+tools = { node = "26.15.1" }
 run = [
   "python3 scripts/sync_plugin_version.py --check",
   "npx -y ai-rulez@latest verify --plugin",
