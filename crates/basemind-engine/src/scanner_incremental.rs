@@ -365,10 +365,12 @@ fn scan_paths_inner(
     let bm25_pass = crate::scanner_flush::begin_bm25_pass_if_any(store, config, false);
     crate::scanner_integrity::begin_rows(store)?;
     // Owed from here until the pass below completes, unless a pass the scan owed earlier is
-    // still outstanding: that one this batch does not settle.
+    // still outstanding: that one this batch does not settle. The mark names this batch's paths,
+    // so a batch a client rescan stops leaves the next whole-tree scan a scoped pass over them
+    // rather than the wholesale one.
     let resolve_was_owed = store.index_db.as_ref().is_none_or(|db| db.resolve_dirty());
-    if let Some(db) = store.index_db.as_ref().filter(|_| !resolve_was_owed)
-        && let Err(error) = db.set_resolve_dirty(true)
+    if let Some(db) = store.index_db.as_ref()
+        && let Err(error) = db.owe_resolve_paths(rels.iter().chain(&removed).chain(&other).map(String::as_str))
     {
         tracing::warn!(%error, "resolve pass: could not mark the pass owed");
     }
@@ -619,3 +621,7 @@ fn apply_component_tag(filter: &mut IndexFilter, store: &Store, config: &Config)
 #[cfg(test)]
 #[path = "scanner_file_map_tests.rs"]
 mod file_map_tests;
+
+#[cfg(test)]
+#[path = "scanner_owed_resolve_tests.rs"]
+mod owed_resolve_tests;

@@ -390,6 +390,14 @@ pub(crate) fn resolve_with_probe_view(
     let mut modules: Vec<String> = Vec::new();
     let changed = snapshot_of(store, delta.changed.iter());
     let affected = xfile_incremental::affected_importers(probe_view, store, delta);
+    // Staging an affected importer drops its probe rows until the stitch writes them again, so a
+    // pass stopped in between could no longer find it from the paths the dirty mark names: the mark
+    // names it too.
+    if !affected.is_empty()
+        && let Err(error) = index_db.extend_owed_resolve_paths(affected.iter().map(String::as_str))
+    {
+        tracing::warn!(%error, "resolve pass: could not mark the affected importers owed");
+    }
     let affected_snapshot = snapshot_of(store, affected.iter());
     let changed_complete = resolve_in_chunks(
         root,

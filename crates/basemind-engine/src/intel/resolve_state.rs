@@ -8,7 +8,9 @@
 //! 1. **The probe rows cover every importer** (the `import_probe_ver` stamp), so the reverse-import
 //!    lookup finds every importer a changed path can affect.
 //! 2. **The previous pass ran to completion and nothing was indexed since** (the dirty mark of
-//!    `index::resolve_stamp` is clear): no file's entry moved without its facts following.
+//!    `index::resolve_stamp` is clear): no file's entry moved without its facts following. A mark
+//!    that names the paths an unfinished pass owed (a watcher batch a client rescan preempted) does
+//!    not force the wholesale pass: those paths join the scan's own change set instead.
 //! 3. **The pass ran under the same resolver**: the same `RESOLVE_EPOCH`, build features and
 //!    `precise_resolution` setting, for the same view and root. A different one means every file's
 //!    facts are stale.
@@ -49,6 +51,7 @@ use ahash::{AHashMap, AHashSet};
 
 use crate::config::list_only::ListedEntry;
 use crate::config::{CodeIntelConfig, MaxFootprint};
+use crate::index::resolve_stamp::ResolveOwed;
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 use crate::index::view::IndexView;
 use crate::intel::model::RESOLVE_EPOCH;
@@ -291,10 +294,10 @@ pub(crate) fn origin(view: &str, root: &Path) -> Hash {
 /// reads of the entry (content hash and language).
 pub(crate) struct IndexedSnapshot {
     files: AHashMap<RelPath, [u8; 16]>,
-    /// Whether a pass was already owed when the snapshot was taken. The scan marks its own change
+    /// What an earlier pass still owed when the snapshot was taken. The scan marks its own change
     /// owed before it decides the mode, so only the mark as it stood before the scan moved anything
     /// says an earlier scan was interrupted.
-    owed: bool,
+    owed: ResolveOwed,
 }
 
 /// What a scan did to the indexed set, repo-relative.
@@ -326,7 +329,10 @@ impl IndexedSnapshot {
                 .iter()
                 .map(|(rel, entry)| (rel.clone(), entry_digest(entry)))
                 .collect(),
-            owed: store.index_db.as_ref().is_some_and(|db| db.resolve_dirty()),
+            owed: store
+                .index_db
+                .as_ref()
+                .map_or(ResolveOwed::Nothing, |db| db.resolve_owed()),
         }
     }
 
@@ -354,6 +360,31 @@ impl IndexedSnapshot {
         removed.sort_unstable();
         IndexDelta { changed, removed }
     }
+
+    /// [`delta`](Self::delta) with the paths an earlier, unfinished pass owed folded in: an owed
+    /// path still indexed counts as changed, one no longer indexed as removed. The flag says an
+    /// owed change of unknown extent remains, which only the wholesale pass covers.
+    pub(crate) fn owed_delta(&self, store: &Store) -> (IndexDelta, bool) {
+        let mut delta = self.delta(store);
+        let paths = match &self.owed {
+            ResolveOwed::Nothing => return (delta, false),
+            ResolveOwed::Unknown => return (delta, true),
+            ResolveOwed::Paths(paths) => paths,
+        };
+        for rel in paths {
+            let side = if store.lookup(rel).is_some() {
+                &mut delta.changed
+            } else {
+                &mut delta.removed
+            };
+            side.push(rel.clone());
+        }
+        for side in [&mut delta.changed, &mut delta.removed] {
+            side.sort_unstable();
+            side.dedup();
+        }
+        (delta, false)
+    }
 }
 
 /// Why a scan ran the wholesale pass.
@@ -361,7 +392,7 @@ impl IndexedSnapshot {
 pub enum WholesaleReason {
     /// The probe rows do not cover every importer.
     ProbesIncomplete,
-    /// A change to the indexed set was never followed by a completed pass.
+    /// A change to the indexed set of unknown extent was never followed by a completed pass.
     Interrupted,
     /// No completed pass recorded what it ran under, or its record is for another view or root.
     NoState,
@@ -563,7 +594,7 @@ pub(crate) fn resolve_for_scan(
     let Some(index_db) = store.index_db.as_ref() else {
         return (true, ResolveMode::Skipped);
     };
-    let delta = before.delta(store);
+    let (delta, dirty) = before.owed_delta(store);
     let current = ResolveState::current(precise, origin(&store.view, root));
     let stored = index_db.resolve_state().ok().flatten();
     let recorded = load(index_db);
@@ -573,7 +604,7 @@ pub(crate) fn resolve_for_scan(
     let probes_complete = true;
     let mode = decide(&ModeInputs {
         probes_complete,
-        dirty: before.owed,
+        dirty,
         stored: stored.as_deref(),
         current: &current,
         inputs: &|| verdict(root, recorded.as_ref().map(|(_, inputs)| inputs), &named),
@@ -720,8 +751,9 @@ pub fn mark_inputs_unbounded(index_db: &crate::index::IndexDb) {
     }
 }
 
-/// Mark the resolve pass owed when the scan has moved the indexed set from `before`. Called before
-/// the file map is made durable, so a scan that dies afterwards is noticed by the next one.
+/// Mark the resolve pass owed for the paths the scan has moved from `before`. Called before the file
+/// map is made durable, so a scan that dies afterwards is noticed by the next one, which re-resolves
+/// those paths.
 pub(crate) fn mark_owed_if_changed(store: &Store, before: &IndexedSnapshot) {
     let Some(index_db) = store.index_db.as_ref() else {
         return;
@@ -730,7 +762,8 @@ pub(crate) fn mark_owed_if_changed(store: &Store, before: &IndexedSnapshot) {
     if delta.changed.is_empty() && delta.removed.is_empty() {
         return;
     }
-    if let Err(error) = index_db.set_resolve_dirty(true) {
+    let moved = delta.changed.iter().chain(&delta.removed).map(String::as_str);
+    if let Err(error) = index_db.owe_resolve_paths(moved) {
         tracing::warn!(%error, "resolve pass: could not mark the pass owed");
     }
 }
