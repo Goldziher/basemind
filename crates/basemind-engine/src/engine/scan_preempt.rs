@@ -224,7 +224,12 @@ impl Preemption {
     }
 
     /// [`hold`](Self::hold), saying whether the pass walks the whole tree (`whole_tree`).
-    pub(super) fn hold_pass(&self, class: ScanClass, pass: &ScanCancel, whole_tree: bool) -> Option<BackgroundHold<'_>> {
+    pub(super) fn hold_pass(
+        &self,
+        class: ScanClass,
+        pass: &ScanCancel,
+        whole_tree: bool,
+    ) -> Option<BackgroundHold<'_>> {
         (class == ScanClass::Background).then(|| {
             *self.holder.lock().unwrap_or_else(PoisonError::into_inner) = Some(Holder {
                 cancel: pass.clone(),
@@ -269,37 +274,39 @@ impl WorkspaceEntry {
         let entered = Instant::now();
         let mut behind_pass_since: Option<Instant> = None;
         let grace_spent = Cell::new(false);
-        let outcome = poll_acquire(bound, || cancelled() || grace_spent.get(), || {
-            if joins {
-                if claims.whole_tree_outstanding() {
-                    waiting = None;
-                    let since = *behind_pass_since.get_or_insert_with(Instant::now);
-                    grace_spent.set(since.elapsed() >= WHOLE_TREE_JOIN_GRACE);
+        let outcome = poll_acquire(
+            bound,
+            || cancelled() || grace_spent.get(),
+            || {
+                if joins {
+                    if claims.whole_tree_outstanding() {
+                        waiting = None;
+                        let since = *behind_pass_since.get_or_insert_with(Instant::now);
+                        grace_spent.set(since.elapsed() >= WHOLE_TREE_JOIN_GRACE);
+                        return None;
+                    }
+                    behind_pass_since = None;
+                    waiting.get_or_insert_with(|| claims.client_wait());
+                }
+                if class == ScanClass::Background && claims.clients_waiting() {
                     return None;
                 }
-                behind_pass_since = None;
-                waiting.get_or_insert_with(|| claims.client_wait());
-            }
-            if class == ScanClass::Background && claims.clients_waiting() {
-                return None;
-            }
-            match self.store.try_lock() {
-                Ok(guard) => Some(guard),
-                Err(TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
-                Err(TryLockError::WouldBlock) => {
-                    if preempts {
-                        claims.preempt();
-                    } else if joins {
-                        claims.preempt_named();
+                match self.store.try_lock() {
+                    Ok(guard) => Some(guard),
+                    Err(TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
+                    Err(TryLockError::WouldBlock) => {
+                        if preempts {
+                            claims.preempt();
+                        } else if joins {
+                            claims.preempt_named();
+                        }
+                        None
                     }
-                    None
                 }
-            }
-        });
+            },
+        );
         outcome.map_err(|end| match end {
-            WaitEnd::Cancelled if grace_spent.get() && !cancelled() => {
-                (WaitEnd::TimedOut, entered.elapsed())
-            }
+            WaitEnd::Cancelled if grace_spent.get() && !cancelled() => (WaitEnd::TimedOut, entered.elapsed()),
             end => (end, bound),
         })
     }

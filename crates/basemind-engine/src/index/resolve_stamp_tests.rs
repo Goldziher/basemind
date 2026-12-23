@@ -41,7 +41,8 @@ fn a_mark_of_unknown_extent_is_never_narrowed() {
 #[test]
 fn extending_leaves_a_clear_mark_clear_and_grows_a_named_one() {
     let (_dir, db) = fresh_db();
-    db.extend_owed_resolve_paths(["src/importer.ts"]).expect("extend a clear mark");
+    db.extend_owed_resolve_paths(["src/importer.ts"])
+        .expect("extend a clear mark");
     assert_eq!(db.resolve_owed(), ResolveOwed::Nothing);
 
     db.owe_resolve_paths(["src/changed.ts"]).expect("owe");

@@ -737,7 +737,8 @@ fn rows_a_killed_pass_left_of_a_file_no_map_lists_are_removed_by_the_next_pass()
 
 /// A file with rows of both kinds: content-keyed (its symbols) and keyed by its path (its trait
 /// implementation; a Rust `use` records no module, so it writes no import row).
-pub(super) const GHOST: &[u8] = b"pub trait Spirit {}\npub struct Ghost;\nimpl Spirit for Ghost {}\npub fn ghost() -> u32 { 9 }\n";
+pub(super) const GHOST: &[u8] =
+    b"pub trait Spirit {}\npub struct Ghost;\nimpl Spirit for Ghost {}\npub fn ghost() -> u32 { 9 }\n";
 
 /// The `symbols_by_name` rows stored for `name`, whether or not a view reads them.
 fn stored_symbol_rows(db: &crate::index::IndexDb, name: &str) -> usize {

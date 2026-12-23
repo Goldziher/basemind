@@ -534,7 +534,10 @@ impl DocPhase {
 
     fn admit_at(&self, now: Instant) -> Result<(), PhaseSpent> {
         let mut state = self.lock();
-        let cancelled = state.cancel.as_ref().is_some_and(crate::scanner::ScanCancel::is_cancelled);
+        let cancelled = state
+            .cancel
+            .as_ref()
+            .is_some_and(crate::scanner::ScanCancel::is_cancelled);
         let Some(budget) = state.budget else {
             return Ok(());
         };
@@ -887,7 +890,10 @@ mod tests {
         let phase = DocPhase::default();
         phase.begin_cancellable(Duration::from_secs(10), &cancel);
         let t0 = Instant::now();
-        assert!(phase.admit_at(t0).is_ok(), "an untripped token leaves the budget in charge");
+        assert!(
+            phase.admit_at(t0).is_ok(),
+            "an untripped token leaves the budget in charge"
+        );
         cancel.cancel();
         let refused = phase.admit_at(t0).unwrap_err();
         assert!(refused.cancelled, "the refusal names the token, not the budget");

@@ -112,6 +112,8 @@ fn a_workspace_with_no_repository_refuses_to_index_a_revision() {
     let engine = engine();
     let repo = tempfile::tempdir().expect("fixture directory");
     fixture_repo(repo.path());
+    // A directory that is no git repository is a workspace root only with a basemind config in it.
+    std::fs::write(repo.path().join("basemind.toml"), "").expect("write the config marker");
     let workspace = scanned_workspace(engine, repo.path(), Config::with_defaults());
 
     let error = workspace

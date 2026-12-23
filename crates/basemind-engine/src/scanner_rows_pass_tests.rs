@@ -149,7 +149,12 @@ fn a_cancelled_full_pass_ends_its_record_unless_it_owed_the_purge() {
         "a cancelled full pass that owed no purge leaves the record ended"
     );
 
-    store.index_db.as_ref().expect("index").open_rows_pass().expect("a killed pass");
+    store
+        .index_db
+        .as_ref()
+        .expect("index")
+        .open_rows_pass()
+        .expect("a killed pass");
     cancelled_full(&mut store);
     assert!(
         rows_may_be_unlisted(&store),
@@ -167,12 +172,19 @@ fn a_flush_whose_file_map_write_fails_leaves_the_rows_pass_open() {
     let mut store = scanned_store(root);
     assert!(!rows_may_be_unlisted(&store), "the scan ended its record");
 
-    store.index_db.as_ref().expect("index").open_rows_pass().expect("an open pass");
+    store
+        .index_db
+        .as_ref()
+        .expect("index")
+        .open_rows_pass()
+        .expect("an open pass");
     let map = store.view_dir.join(crate::store::INDEX_FILE);
     std::fs::remove_file(&map).expect("remove the file map");
     std::fs::create_dir(&map).expect("a directory where the file map goes, so its write fails");
 
-    store.flush_ending_rows_pass().expect_err("the file map cannot be written");
+    store
+        .flush_ending_rows_pass()
+        .expect_err("the file map cannot be written");
     assert!(
         rows_may_be_unlisted(&store),
         "the record must stay open when the map that lists the rows is not durable"

@@ -599,6 +599,38 @@ async fn spawn_hosted_server(root: &Path) -> rmcp::service::RunningService<rmcp:
     ().serve(transport).await.expect("rmcp handshake over the relay")
 }
 
+/// How long [`rescan_whole_tree`] keeps retrying a rescan answered busy.
+#[cfg(all(feature = "comms", any(unix, windows)))]
+const BUSY_RESCAN_DEADLINE: Duration = Duration::from_secs(180);
+
+/// A whole-tree `index_rescan` through a hosted serve, retried while it answers busy.
+///
+/// A freshly hosted workspace starts a whole-tree catch-up pass in the daemon, and a whole-tree
+/// client rescan is not queued behind it: when that pass outlasts the join grace the rescan answers
+/// `busy` (retryable) at once. Only the first catch-up is waited out here; any other failure is the
+/// answer, so the caller's assertions see it.
+#[cfg(all(feature = "comms", any(unix, windows)))]
+async fn rescan_whole_tree(peer: &rmcp::Peer<rmcp::RoleClient>) -> CallToolResult {
+    let deadline = std::time::Instant::now() + BUSY_RESCAN_DEADLINE;
+    loop {
+        let result = peer
+            .call_tool(call_params("index_rescan", json!({})))
+            .await
+            .expect("rescan forwarded to daemon");
+        let busy = result.is_error == Some(true)
+            && result
+                .structured_content
+                .as_ref()
+                .and_then(|content| content.get("error"))
+                .and_then(Value::as_str)
+                == Some("busy");
+        if !busy || std::time::Instant::now() >= deadline {
+            return result;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
 /// A comms-build `serve` is hosted by the machine daemon (the sole fjall writer). From an EMPTY
 /// index, `index_rescan` makes the daemon scan and the session's map is rebuilt from what it wrote,
 /// so `code_symbols` returns fresh symbols. A second serve on the same repo answers queries AND rescans too — N
@@ -612,10 +644,7 @@ async fn hosted_serve_rescans_through_the_daemon_and_sees_fresh_symbols() {
     let serve_a = spawn_hosted_server(root).await;
     let peer_a = serve_a.peer().clone();
 
-    let rescan = peer_a
-        .call_tool(call_params("index_rescan", json!({})))
-        .await
-        .expect("rescan A forwarded to daemon");
+    let rescan = rescan_whole_tree(&peer_a).await;
     let scanned = decode_text(&rescan)
         .get("scanned")
         .and_then(Value::as_u64)
@@ -649,10 +678,7 @@ async fn hosted_serve_rescans_through_the_daemon_and_sees_fresh_symbols() {
             .is_some_and(|(_, signature)| signature.contains("Beta"))),
         "serve B reads 'Beta' from the shared index: {names_b:?}"
     );
-    let rescan_b = peer_b
-        .call_tool(call_params("index_rescan", json!({})))
-        .await
-        .expect("rescan B also forwards + succeeds");
+    let rescan_b = rescan_whole_tree(&peer_b).await;
     let scanned_b = decode_text(&rescan_b)
         .get("scanned")
         .and_then(Value::as_u64)
@@ -699,10 +725,7 @@ async fn hosted_serve_resolves_cross_file_callers_through_the_daemon() {
     let serve = spawn_hosted_server(root).await;
     let peer = serve.peer().clone();
 
-    let rescan = peer
-        .call_tool(call_params("index_rescan", json!({})))
-        .await
-        .expect("rescan forwarded to daemon");
+    let rescan = rescan_whole_tree(&peer).await;
     let scanned = decode_text(&rescan).get("scanned").and_then(Value::as_u64).unwrap_or(0);
     assert!(scanned >= 2, "daemon scanned both TS files, got {scanned}");
 
@@ -753,10 +776,7 @@ async fn hosted_serve_resolves_cross_file_python_callers_through_the_daemon() {
     let serve = spawn_hosted_server(root).await;
     let peer = serve.peer().clone();
 
-    let rescan = peer
-        .call_tool(call_params("index_rescan", json!({})))
-        .await
-        .expect("rescan forwarded to daemon");
+    let rescan = rescan_whole_tree(&peer).await;
     let scanned = decode_text(&rescan).get("scanned").and_then(Value::as_u64).unwrap_or(0);
     assert!(scanned >= 2, "daemon scanned both Python files, got {scanned}");
 
