@@ -269,11 +269,17 @@ mod tests {
         let local = init_repo(dir.path());
         let cache = StatusCache::default();
         let compute = || Ok(WorkingTreeStatus::default());
-        cache.get_or_compute(&local, Listing::Porcelain, compute).expect("first");
-        cache.get_or_compute(&local, Listing::Porcelain, compute).expect("second");
+        cache
+            .get_or_compute(&local, Listing::Porcelain, compute)
+            .expect("first");
+        cache
+            .get_or_compute(&local, Listing::Porcelain, compute)
+            .expect("second");
         assert_eq!(cache.computations(), 1);
         cache.invalidate();
-        cache.get_or_compute(&local, Listing::Porcelain, compute).expect("third");
+        cache
+            .get_or_compute(&local, Listing::Porcelain, compute)
+            .expect("third");
         assert_eq!(cache.computations(), 2);
     }
 }

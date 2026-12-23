@@ -56,6 +56,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("blob_gc_gate", Core),
     ("gc_scheduler", Core),
     ("boot_identity", Core),
+    ("cache_activity", Core),
     ("call_control", Core),
     ("chunk", Core),
     ("chunk_drive", Core),

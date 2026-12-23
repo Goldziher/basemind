@@ -520,13 +520,10 @@ where
     S: Fn() -> Option<u64>,
 {
     let pool_threads = pool.current_num_threads();
-    drive
-        .filters
-        .doc_phase
-        .begin_cancellable(
-            std::time::Duration::from_secs(drive.filters.doc_phase_budget_secs),
-            drive.cancel,
-        );
+    drive.filters.doc_phase.begin_cancellable(
+        std::time::Duration::from_secs(drive.filters.doc_phase_budget_secs),
+        drive.cancel,
+    );
     // One pass, one failure record: a helper whose verify failed before its component was installed is
     // attempted again, where the alternative is reporting the miss for the store's life. ~keep
     if let Some(extractor) = store.document_extractor() {

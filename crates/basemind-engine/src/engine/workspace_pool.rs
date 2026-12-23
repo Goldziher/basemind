@@ -30,9 +30,9 @@ use crate::store::{self, LockHolder, Store, VIEW_WORKING};
 pub use crate::pool_config::DEFAULT_HOT_CAP;
 #[path = "workspace_pool_seams.rs"]
 mod seams;
+use crate::pool_config::PoolConfig;
 pub use seams::{CleanupSignal, HostedStacks, WorkspacePoolError};
 use seams::{WAIT_SCAN, WAIT_SWEEP};
-use crate::pool_config::PoolConfig;
 
 /// One hot workspace: an open read-write store plus the resolved config and LRU bookkeeping.
 pub struct WorkspaceEntry {

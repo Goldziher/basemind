@@ -118,7 +118,8 @@ fn an_escalated_named_background_pass_is_registered_as_a_whole_tree_holder() {
     let ws = workspace(300);
     {
         let pool = WorkspacePool::with_config(PoolConfig::default().with_hot_cap(4));
-        pool.rescan(ws.path(), None, false, false, &ScanCancel::new()).expect("initial scan");
+        pool.rescan(ws.path(), None, false, false, &ScanCancel::new())
+            .expect("initial scan");
     }
     let dir = crate::store_layout::group_index_path_in(&crate::store_layout::group_index_dir(ws.path()));
     std::fs::remove_dir_all(dir).expect("wipe the index");
@@ -136,7 +137,13 @@ fn an_escalated_named_background_pass_is_registered_as_a_whole_tree_holder() {
             outcome
         });
         while !done.load(Ordering::SeqCst) {
-            if let Some(holder) = entry.preemption.holder.lock().unwrap_or_else(PoisonError::into_inner).as_ref() {
+            if let Some(holder) = entry
+                .preemption
+                .holder
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .as_ref()
+            {
                 if holder.whole_tree {
                     saw_whole_tree = true;
                 } else {
@@ -148,6 +155,9 @@ fn an_escalated_named_background_pass_is_registered_as_a_whole_tree_holder() {
         let (stats, _) = background.join().expect("background thread").expect("the pass ran");
         assert!(stats.escalated_to_full.is_some(), "the named pass escalated");
     });
-    assert!(saw_whole_tree, "the escalated pass was never registered as a whole-tree holder");
+    assert!(
+        saw_whole_tree,
+        "the escalated pass was never registered as a whole-tree holder"
+    );
     assert!(!saw_named, "the escalated pass was registered as a named holder");
 }

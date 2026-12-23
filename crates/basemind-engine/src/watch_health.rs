@@ -170,7 +170,10 @@ mod tests {
         let health = WatchHealth::default();
         assert!(!health.reports_edits(), "no watcher at all");
         health.begin();
-        assert!(!health.reports_edits(), "started but its watches are not registered yet");
+        assert!(
+            !health.reports_edits(),
+            "started but its watches are not registered yet"
+        );
         health.arm();
         assert!(health.reports_edits());
         health.record(10, 3);

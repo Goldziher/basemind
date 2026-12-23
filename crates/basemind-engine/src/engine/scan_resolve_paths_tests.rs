@@ -37,7 +37,9 @@ fn fixture_repo() -> tempfile::TempDir {
 fn hosted_workspace(root: &Path) -> Workspace {
     let spec = WorkspaceSpec::path(root)
         .config(ConfigSource::Explicit(Arc::new(Config::with_defaults())))
-        .workspace_id(WorkspaceId::new(&format!("host-ws-{}", NEXT_ID.fetch_add(1, Ordering::Relaxed))).expect("workspace id"))
+        .workspace_id(
+            WorkspaceId::new(&format!("host-ws-{}", NEXT_ID.fetch_add(1, Ordering::Relaxed))).expect("workspace id"),
+        )
         .group_id(GroupId::new("host-group").expect("group id"));
     let workspace = Workspace::open(&engine(), spec).expect("open");
     workspace
@@ -107,7 +109,8 @@ fn a_missing_path_is_kept_when_the_index_cannot_be_read() {
     std::fs::write(view_dir.join(crate::store::INDEX_FILE), b"not a file map").expect("damage the file map");
     std::fs::remove_file(repo.path().join("gone.rs")).expect("delete gone.rs");
 
-    let resolved = resolve_rescan_paths_in(&workspace.root, &workspace.identity, &[gone(repo.path())]).expect("resolve");
+    let resolved =
+        resolve_rescan_paths_in(&workspace.root, &workspace.identity, &[gone(repo.path())]).expect("resolve");
     assert_eq!(resolved, vec![workspace.root.join("gone.rs")]);
 }
 

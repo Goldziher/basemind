@@ -798,10 +798,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let db = IndexDb::open(dir.path()).expect("open");
         seal_a_journal_with_a_straggler(&db);
-        assert!(
-            !db.journal_over_ceiling(),
-            "two journals are under the ceiling"
-        );
+        assert!(!db.journal_over_ceiling(), "two journals are under the ceiling");
 
         assert_eq!(db.settle_write_buffer_above(u64::MAX), 0, "nothing was flushed");
         assert_eq!(db.db.journal_count(), 2, "the pinned journal stays");

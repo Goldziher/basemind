@@ -62,7 +62,10 @@ impl ResolveOwed {
             let Some((len, tail)) = rest.split_first_chunk::<4>() else {
                 return Self::Unknown;
             };
-            let Some(len) = usize::try_from(u32::from_be_bytes(*len)).ok().filter(|len| *len <= tail.len()) else {
+            let Some(len) = usize::try_from(u32::from_be_bytes(*len))
+                .ok()
+                .filter(|len| *len <= tail.len())
+            else {
                 return Self::Unknown;
             };
             let (path, tail) = tail.split_at(len);
@@ -159,6 +162,7 @@ impl IndexDb {
     /// Add `paths` to a dirty mark that names its paths; a clear mark, or one of unknown extent, is
     /// left alone. For a pass that is about to clear facts the mark's paths do not cover (the
     /// importers a scoped pass re-stitches), so that stopping it before the stitch leaves them owed.
+    #[cfg(any(test, feature = "code-intel-js", feature = "code-intel-stack"))]
     pub(crate) fn extend_owed_resolve_paths<'a>(
         &self,
         paths: impl IntoIterator<Item = &'a str>,
@@ -171,7 +175,11 @@ impl IndexDb {
 
     /// Write the mark naming `owed` and `paths`. A set too large to name, or an empty one (a change
     /// the caller could not attribute to a path), is recorded as of unknown extent.
-    fn store_owed<'a>(&self, mut owed: Vec<String>, paths: impl IntoIterator<Item = &'a str>) -> Result<(), IndexError> {
+    fn store_owed<'a>(
+        &self,
+        mut owed: Vec<String>,
+        paths: impl IntoIterator<Item = &'a str>,
+    ) -> Result<(), IndexError> {
         owed.extend(paths.into_iter().map(str::to_owned));
         owed.sort_unstable();
         owed.dedup();
