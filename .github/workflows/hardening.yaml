@@ -124,7 +124,7 @@ jobs:
           key: hardening-${{ matrix.os }}-${{ env.FEATURES }}
           cache-directories: ${{ runner.os == 'Windows' && '~/AppData/Local/ort.pyke.io' || runner.os == 'macOS' && '~/Library/Caches/ort.pyke.io' || '~/.cache/ort.pyke.io' }}
 
-      - uses: xberg-io/actions/setup-mise@35a76a9cabf702f20e81d4f8e8a2095bdcb801d2 # v1.54.7
+      - uses: xberg-io/actions/setup-mise@fa11b417c5af7b9a6bdb9279a97dab17a02cd36f # v1.54.8
         with:
           install-args: python
 
@@ -321,7 +321,7 @@ jobs:
           key: hardening-ubuntu-latest-${{ env.FEATURES }}
           cache-directories: ~/.cache/ort.pyke.io
 
-      - uses: xberg-io/actions/setup-mise@35a76a9cabf702f20e81d4f8e8a2095bdcb801d2 # v1.54.7
+      - uses: xberg-io/actions/setup-mise@fa11b417c5af7b9a6bdb9279a97dab17a02cd36f # v1.54.8
         with:
           install-args: python
 
