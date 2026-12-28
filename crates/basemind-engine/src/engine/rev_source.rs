@@ -24,7 +24,7 @@ pub(crate) enum RevReadError {
     Cancelled,
 }
 
-/// A commit whose blobs stand behind a revision view's index.
+/// A Git object whose tree stands behind a revision view's index.
 pub(crate) struct RevSource {
     repo: Arc<crate::git::Repo>,
     sha: String,
@@ -34,33 +34,56 @@ pub(crate) struct RevSource {
 impl RevSource {
     /// The revision behind `ws`'s view, or `None` for the working and staged views.
     pub(crate) fn of(ws: &Workspace, tool: &str) -> Result<Option<Self>, EngineError> {
-        let view = ws.store_read().view.clone();
-        let Some(short) = view.strip_prefix("rev-") else {
+        let store = ws.store_read();
+        let view = &store.view;
+        if !view.starts_with("rev-") {
             return Ok(None);
-        };
+        }
         let repo = ws.repo.clone().ok_or_else(|| {
             EngineError::invalid_argument(format!(
                 "`{tool}`: view `{view}` is a git revision but this workspace is not inside a git repository, so \
                  its files cannot be read."
             ))
         })?;
-        let sha = repo.resolve_rev(short).map_err(|error| {
-            EngineError::invalid_argument(format!(
-                "`{tool}`: revision `{short}` of view `{view}` cannot be resolved ({error}); rescan the view \
-                 with `basemind scan --view {view}` or use the working view."
+        let unavailable = || {
+            EngineError::IndexUnavailable(format!(
+                "`{tool}`: view `{view}` has no verified completed revision; scan the revision before reading it."
             ))
-        })?;
-        Ok(Some(Self::new(repo, sha, ws.config.scan.max_file_bytes)))
+        };
+        let sha = crate::scanner_source::certified_view_revision(&store)
+            .map_err(EngineError::from)?
+            .ok_or_else(unavailable)?;
+        let tree = store
+            .index
+            .provenance
+            .as_ref()
+            .and_then(|stamp| stamp.revision.as_ref())
+            .and_then(|revision| revision.tree.as_deref());
+        let verified = match tree {
+            Some(tree) => {
+                repo.resolve_rev(sha).as_deref().ok() == Some(sha)
+                    && repo.resolve_rev(&format!("{sha}^{{tree}}")).as_deref().ok() == Some(tree)
+            }
+            None => repo.resolve_rev(&format!("{sha}^{{commit}}")).as_deref().ok() == Some(sha),
+        };
+        if !verified {
+            return Err(unavailable());
+        }
+        Ok(Some(Self::new(repo, sha.to_owned(), ws.config.scan.max_file_bytes)))
     }
 
-    /// The commit `sha` of `repo`, whose blobs are read up to `max_bytes` each.
+    /// The revision object `sha` of `repo`, whose blobs are read up to `max_bytes` each.
     pub(crate) fn new(repo: Arc<crate::git::Repo>, sha: String, max_bytes: u64) -> Self {
         Self { repo, sha, max_bytes }
     }
 
-    /// The abbreviated commit id, as the view is named.
+    /// The abbreviated object ID, as the view is named.
     pub(crate) fn short(&self) -> &str {
         &self.sha[..7.min(self.sha.len())]
+    }
+
+    pub(crate) fn revision(&self) -> &str {
+        &self.sha
     }
 
     /// The content of `path` at the revision, refused past `scan.max_file_bytes`. The blob's size is

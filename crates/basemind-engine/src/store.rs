@@ -114,6 +114,18 @@ pub enum StoreError {
         crate::store_layout::scan_command_for_view(view)
     )]
     ViewNotScanned { view: String },
+    #[error("view {view} requires a revision scan with its full revision ID")]
+    RevisionViewRequiresRevision { view: String },
+    #[error("revision {revision} cannot write view {view} owned by revision {owner}")]
+    RevisionViewConflict {
+        view: String,
+        revision: String,
+        owner: String,
+    },
+    #[error(
+        "view {view} has cached data of unknown revision; inspect it or run `basemind cache clear --component views:{view}` before rescanning"
+    )]
+    RevisionViewUnowned { view: String },
 }
 
 impl StoreError {
@@ -386,42 +398,18 @@ impl Store {
         }
     );
 
-    /// Open the store for a specific view. View names are flat strings: `"working"`,
-    /// `"staged"`, `"rev-<sha7>"`. Each view has its own `index.msgpack` under
-    /// `.basemind/views/<view>/`; blobs are shared in `.basemind/blobs/`.
-    pub fn open(root: &Path, view: &str) -> Result<Self, StoreError> {
-        Self::open_with_holder(root, view, LockHolder::Maintenance)
-    }
-
-    /// Like [`Store::open`] but records which command (`serve` / `watch` / `scan` / `rescan`)
-    /// is taking the lock, so a concurrent acquirer's contention error names the live holder.
-    pub fn open_with_holder(root: &Path, view: &str, holder: LockHolder) -> Result<Self, StoreError> {
-        Self::open_with_identity(root, view, holder, StoreIdentity::from_root(root))
-    }
-
-    /// [`Store::open_with_holder`] under a host-supplied `identity`: the cache directory, the lock,
-    /// `status.json`, the group index and the memory store are named by it, not by `root`. The same
-    /// identity opened at two paths reuses one index; two identities at one path never share rows.
-    pub fn open_with_identity(
-        root: &Path,
-        view: &str,
-        holder: LockHolder,
-        identity: StoreIdentity,
-    ) -> Result<Self, StoreError> {
-        Self::open_with_lock(root, view, holder, identity, SharedLock::default())
-    }
-
-    /// [`Store::open_with_identity`] taking the workspace lock through `lock`: acquired once at open,
-    /// again only when a read-only store is upgraded for a scan, and released when the store drops. A
-    /// lock that refuses fails the open with the store-busy error ([`StoreError::Locked`]).
     #[allow(deprecated)] // the deprecated field is still the storage; the accessor reads it
-    pub fn open_with_lock(
+    fn open_with_expected_revision(
         root: &Path,
         view: &str,
         holder: LockHolder,
         identity: StoreIdentity,
         lock: SharedLock,
+        expected_revision: Option<&str>,
     ) -> Result<Self, StoreError> {
+        if expected_revision.is_none() && view.starts_with("rev-") {
+            return Self::load_read_only(root, view, None, identity, false, Some(lock));
+        }
         let data_root = crate::data_root::DataRoot::current();
         let basemind_dir = data_root.workspace_cache_dir_of(&identity.workspace);
         ensure_dir(&basemind_dir)?;
@@ -432,17 +420,28 @@ impl Store {
         // but still unlocked, delete them, and leave `flush()` writing into a directory that no
         // longer exists. ~keep
         let held = lock.acquire(&basemind_dir, holder)?;
+        let view_dir = basemind_dir.join(VIEWS_DIR).join(view);
+        let scoped = expected_revision
+            .map(|revision| {
+                let on_open = file_map::view_on_open(&view_dir);
+                let unowned = crate::scanner_source::check_revision_open(view, &view_dir, revision, &on_open)?;
+                Ok::<_, StoreError>((on_open, unowned))
+            })
+            .transpose()?;
         let namespace = data_root.global_blobs_dir();
         ensure_dir(&namespace)?;
         let blobs_shared = true;
         ensure_dir(&basemind_dir.join(VIEWS_DIR))?;
         migrate_legacy_index_into_views(&basemind_dir)?;
 
-        let view_dir = basemind_dir.join(VIEWS_DIR).join(view);
         ensure_dir(&view_dir)?;
         ensure_workspace_marker_for(&basemind_dir, root, &identity.group);
         let mut reset_stale_schema = false;
-        let mut index = match file_map::view_on_open(&view_dir) {
+        let (on_open, unowned_revision) = scoped.unwrap_or_else(|| (file_map::view_on_open(&view_dir), false));
+        if expected_revision.is_some() && !unowned_revision && !matches!(&on_open, ViewOnOpen::Refuse(_)) {
+            crate::scanner_source::mark_revision_in_progress(&view_dir)?;
+        }
+        let mut index = match on_open {
             ViewOnOpen::Keep(idx) => *idx,
             ViewOnOpen::Absent => Index::empty(),
             ViewOnOpen::OlderSchema { found } => {
@@ -465,7 +464,7 @@ impl Store {
             ViewOnOpen::Refuse(e) => return Err(e),
         };
         let (index_db, index_rebuild_needed, legacy_index_adopted) =
-            open_index_for_writer(root, &identity, view, &view_dir, &mut index, holder)?;
+            open_index_for_writer(root, &identity, view, &view_dir, &mut index, holder, unowned_revision)?;
         let pending_vectors = crate::store_pending::PendingVectors::load(&view_dir);
         let mut store = Self {
             root: root.to_path_buf(),
@@ -482,6 +481,8 @@ impl Store {
             hash_refs: HashRefs::of(&index.files),
             key_order: KeyOrder::of(&index),
             index,
+            revision_snapshot: None,
+            revision_writer: false,
             index_db: Some(index_db),
             module_resolver: crate::intel::module_seam::host_resolver(root),
             document_extractor: crate::extract::doc_seam::host_extractor(root),
@@ -503,6 +504,9 @@ impl Store {
             _lock: Some(held),
             lock,
         };
+        if let Some(revision) = expected_revision {
+            crate::scanner_source::claim_revision_owner(&mut store, revision)?;
+        }
         store.persist_file_map_emptied_on_open()?;
         store.publish_live_keys();
         Ok(store)
@@ -591,7 +595,6 @@ impl Store {
     /// `None` for never (see [`Store::open_read_only`] vs [`Store::open_read_only_no_index`]).
     /// `held_view` allows the index of another view to open while this process holds the workspace
     /// write lock, for [`Store::open_held_view`] alone.
-    #[allow(deprecated)] // the deprecated field is still the storage; the accessor reads it
     pub(crate) fn open_read_only_inner(
         root: &Path,
         view: &str,
@@ -599,18 +602,35 @@ impl Store {
         identity: StoreIdentity,
         held_view: bool,
     ) -> Result<Self, StoreError> {
+        Self::load_read_only(root, view, index_access, identity, held_view, None)
+    }
+
+    #[allow(deprecated)] // the deprecated field is still the storage; the accessor reads it
+    fn load_read_only(
+        root: &Path,
+        view: &str,
+        index_access: Option<group::ReadAccess>,
+        identity: StoreIdentity,
+        held_view: bool,
+        deferred_revision_lock: Option<SharedLock>,
+    ) -> Result<Self, StoreError> {
         let data_root = crate::data_root::DataRoot::current();
         let basemind_dir = data_root.workspace_cache_dir_of(&identity.workspace);
-        if basemind_dir.exists() {
+        if !view.starts_with("rev-") && basemind_dir.exists() {
             let _ = migrate_legacy_index_into_views(&basemind_dir);
             ensure_workspace_marker_for(&basemind_dir, root, &identity.group);
         }
         let namespace = data_root.global_blobs_dir();
         let blobs_shared = true;
         let view_dir = basemind_dir.join(VIEWS_DIR).join(view);
-        if view != VIEW_WORKING && !view_dir.join(INDEX_FILE).exists() {
+        if deferred_revision_lock.is_none() && view != VIEW_WORKING && !view_dir.join(INDEX_FILE).exists() {
             return Err(StoreError::ViewNotScanned { view: view.to_string() });
         }
+        let revision_snapshot = if view.starts_with("rev-") {
+            crate::scanner_source::revision_snapshot(&view_dir)?
+        } else {
+            None
+        };
         let mut stale_layout = false;
         let (index, schema_ok) = match read_index(&view_dir) {
             Ok(Some(idx)) => (idx, true),
@@ -629,6 +649,10 @@ impl Store {
                 (Index::empty(), false)
             }
             Err(e) => return Err(e),
+        };
+        let revision_snapshot = match revision_snapshot {
+            Some(snapshot) if Some(snapshot) == crate::scanner_source::revision_snapshot(&view_dir)? => Some(snapshot),
+            _ => None,
         };
         // A stale layout leaves an index of the current schema over a map that is gone: the scan
         // that takes the lock replaces both ([`Store::open_index_owed_to_scan`]). ~keep
@@ -670,6 +694,8 @@ impl Store {
             hash_refs: HashRefs::of(&index.files),
             key_order: KeyOrder::of(&index),
             index,
+            revision_snapshot,
+            revision_writer: false,
             index_db,
             module_resolver: None,
             document_extractor: None,
@@ -689,7 +715,7 @@ impl Store {
             #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
             namespace_cache: crate::intel::module_namespaces::NamespaceCache::default(),
             _lock: None,
-            lock: crate::store_lock_backend::SharedLock::default(),
+            lock: deferred_revision_lock.unwrap_or_default(),
         };
         store.publish_live_keys_if_unset();
         Ok(store)
@@ -852,21 +878,6 @@ impl Store {
     /// [`Self::flush_ending_rows_pass`] writing only the changed entries, as [`Self::flush_delta`].
     pub(crate) fn flush_ending_rows_pass_delta(&mut self) -> Result<(), StoreError> {
         self.flush_sealing(true, true)
-    }
-
-    fn flush_sealing(&mut self, ends_rows_pass: bool, delta: bool) -> Result<(), StoreError> {
-        self.pending_vectors.persist(&self.view_dir)?;
-        if let Some(db) = self.index_db.as_ref() {
-            self.index.generation = if ends_rows_pass {
-                db.seal_scan_ending_rows_pass(self.index.generation)?
-            } else {
-                db.seal_scan(self.index.generation)?
-            };
-        }
-        self.file_map.write(&self.view_dir, &self.index, delta)?;
-        crate::cache_activity::note_write();
-        self.publish_live_keys();
-        Ok(())
     }
 
     /// Bytes this store's flushes wrote to the file map so far (the base file and its delta log).

@@ -52,6 +52,8 @@ pub struct Store {
     pub view_dir: PathBuf,
     pub view: String,
     pub index: Index,
+    pub(crate) revision_snapshot: Option<crate::scanner_source::RevisionSnapshot>,
+    pub(crate) revision_writer: bool,
     /// Which content hashes `index.files` holds, kept in step by [`Store::upsert`] / [`Store::remove`]
     /// so "does any file still hold this content" is a lookup, not a pass over the manifest. Mutate
     /// `index.files` through those two methods only.
@@ -168,6 +170,8 @@ pub struct Store {
     pub(crate) view_dir: PathBuf,
     pub(crate) view: String,
     pub(crate) index: Index,
+    pub(crate) revision_snapshot: Option<crate::scanner_source::RevisionSnapshot>,
+    pub(crate) revision_writer: bool,
     /// Which content hashes `index.files` holds, kept in step by [`Store::upsert`] / [`Store::remove`]
     /// so "does any file still hold this content" is a lookup, not a pass over the manifest. Mutate
     /// `index.files` through those two methods only.

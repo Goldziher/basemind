@@ -316,8 +316,13 @@ impl BasemindServer {
         config: Arc<crate::config::Config>,
         repo: Option<Arc<crate::git::Repo>>,
         git_cache: Arc<crate::git_cache::GitCache>,
-        options: ServerOptions,
+        mut options: ServerOptions,
     ) -> Self {
+        if store.view().starts_with("rev-") {
+            options.read_only = true;
+            options.background = false;
+            options.watch = false;
+        }
         let history_dir = crate::git_history::shared_history_basemind_dir(&root);
         let git_history =
             crate::dispatch::open_git_history(&history_dir, repo.is_some(), options.background, options.read_only);

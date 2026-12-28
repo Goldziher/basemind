@@ -363,6 +363,19 @@ impl GroupDb {
             .and_then(read_u32))
     }
 
+    /// An ownerless revision cannot adopt rows left by a writer that lost its file map.
+    pub(crate) fn view_has_rows(&self, view_id: u32) -> bool {
+        Part::ALL
+            .into_iter()
+            .filter(|part| !SHARED_PARTS.contains(part))
+            .any(|part| {
+                self.keyspace(part)
+                    .prefix(super::scoped::view_prefix(view_id))
+                    .next()
+                    .is_some()
+            })
+    }
+
     /// The id of `(workspace_key, view)`, allocating one when it has none, unclaimed: for tests. An
     /// open takes [`Self::claim_view`].
     #[cfg(test)]

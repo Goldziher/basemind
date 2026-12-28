@@ -223,11 +223,12 @@ fn ensure_dirs_lets_a_read_only_opened_store_flush_on_first_scan() {
 }
 
 #[test]
-fn open_writer_creates_named_view_for_first_scan() {
+fn open_writer_defers_creating_unqualified_revision_view() {
     init_isolated_cache();
     let tmp = tempfile::tempdir().expect("tempdir");
-    let store = Store::open(tmp.path(), "rev-cafe000").expect("writer creates a named view on first scan");
-    assert!(store.view_dir.exists(), "named view dir created by writer");
+    let store = Store::open(tmp.path(), "rev-cafe000").expect("defer opening the revision writer");
+    assert!(!store.view_dir.exists());
+    assert!(!store.holds_writer_lock());
 }
 
 #[test]

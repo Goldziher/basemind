@@ -409,6 +409,21 @@ impl Workspace {
         }
     }
 
+    pub(crate) fn store_write_with_cancel(
+        &self,
+        cancel: &crate::scanner::ScanCancel,
+    ) -> Result<Option<RwLockWriteGuard<'_, Store>>, crate::engine::error::EngineError> {
+        let StoreSlot::Local(lock) = &self.store else {
+            return Ok(None);
+        };
+        while !cancel.is_cancelled() {
+            if let Some(guard) = lock.try_write_for(std::time::Duration::from_millis(10)) {
+                return Ok(Some(guard));
+            }
+        }
+        Err(crate::engine::error::EngineError::Cancelled)
+    }
+
     internal_method!(
         /// Read the store if no writer holds it right now. A hosted workspace has no writer here.
         fn try_store_read(&self) -> Result<StoreRead<'_>, StoreBusy> {

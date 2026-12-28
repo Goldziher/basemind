@@ -159,8 +159,29 @@ pub(super) fn open_index_for_writer(
     view_dir: &Path,
     index: &mut Index,
     holder: LockHolder,
+    unowned_revision: bool,
 ) -> Result<(IndexDb, bool, bool), StoreError> {
-    let group = open_group_for_writer(root, identity, holder)?;
+    let group = if unowned_revision {
+        let dir = DataRoot::current().group_index_dir_of(&identity.group);
+        let group = open_with_retry(&dir, holder)?;
+        if view_dir
+            .join(crate::index::INDEX_DIR)
+            .try_exists()
+            .map_err(|source| StoreError::Io {
+                path: view_dir.to_owned(),
+                source,
+            })?
+            || group
+                .view_id(identity.workspace.as_str(), view)?
+                .is_some_and(|id| group.view_has_rows(id))
+        {
+            return Err(StoreError::RevisionViewUnowned { view: view.to_owned() });
+        }
+        write_group_marker(&dir, root);
+        group
+    } else {
+        open_group_for_writer(root, identity, holder)?
+    };
     let claim = group.claim_view(identity.workspace.as_str(), view)?;
     let view_id = claim.id();
     let db = group.open_claimed(claim, &memory_store_dir_of(identity), false)?;

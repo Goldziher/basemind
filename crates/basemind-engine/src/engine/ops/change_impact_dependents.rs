@@ -193,6 +193,11 @@ fn resolve_index<'a>(ws: &'a Workspace, sha: &str) -> Option<SideIndex<'a>> {
 
 /// The commit an index holds and whether the work tree differed from it at scan time.
 fn provenance_revision(store: &Store) -> Option<(String, bool)> {
+    if store.view.starts_with("rev-") {
+        return crate::scanner_source::certified_view_revision(store)
+            .ok()?
+            .map(|revision| (revision.to_owned(), false));
+    }
     let revision = store.index.provenance.as_ref()?.revision.as_ref()?;
     Some((revision.commit.clone()?, revision.dirty))
 }

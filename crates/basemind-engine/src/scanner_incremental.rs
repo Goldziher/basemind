@@ -266,7 +266,7 @@ fn scan_paths_inner(
     let source = ScanSource::WorkingTree;
     #[cfg(any(unix, windows))] // Blobs written without an fsync; free inside a hosting process. ~keep
     let _hosting = crate::scan_evidence::HostingMarker::begin();
-    crate::scanner_integrity::claim_writer(store)?;
+    crate::scanner_integrity::claim_writer(store, &source)?;
     // A changed manifest or lockfile re-resolves the dependency documentation, which a full pass does.
     if crate::scanner_integrity::needs_full_rebuild(store)? || crate::deps_docs::manifest_touched(root, config, paths) {
         return scan_with_observer_with_sink(events, root, store, config, source, embed, cancel, observer, retrieval);

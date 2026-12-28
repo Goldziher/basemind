@@ -16,6 +16,7 @@ use crate::engine::changed::admits;
 use crate::engine::cursor::Cursor;
 use crate::engine::error::EngineError;
 use crate::engine::filters::{Filters, Tally, grep_selects_no_file, language_of_doc, parse_path, selects_no_file};
+use crate::engine::rev_source::RevSource;
 use crate::engine::scope::ChangeScope;
 use crate::engine::types::files::{
     FileHit, FileList, FilesResponse, FindFilesParams, FindFilesToolParams, IndexedFilter, ListFilesParams, ListedFile,
@@ -47,6 +48,7 @@ impl Workspace {
                 "`find_files`: `min_lines` must be at least 1; omit it to list files of any size.",
             ));
         }
+        let _ = RevSource::of(self, "find_files")?;
         let scope = crate::engine::changed::resolve(self, "find_files", p.changed.as_deref())?;
         let mut response = self.find_files_in(p, scope.as_ref())?;
         response.scope_importers_unknown = scope
@@ -135,9 +137,10 @@ fn unindexed_tracked(ws: &Workspace, cache: &MapCache, generation: u32) -> (Arc<
     if !repo.origin_is_workdir() {
         return (Arc::default(), 0);
     }
-    let view = ws.store_read().view.clone();
-    if let Some(short) = view.strip_prefix("rev-") {
-        return unindexed_in_revision(cache, repo, short);
+    match RevSource::of(ws, "find_files") {
+        Ok(Some(revision)) => return unindexed_in_revision(cache, repo, revision.revision()),
+        Err(_) => return (Arc::default(), 0),
+        Ok(None) => {}
     }
     let mut held = ws.tracked.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let fresh = repo.tracked_files_since(held.tracked.checksum.as_ref());
@@ -161,11 +164,8 @@ fn unindexed_tracked(ws: &Workspace, cache: &MapCache, generation: u32) -> (Arc<
 
 /// [`unindexed_tracked`] for a revision view: the files of the revision's own tree, not of today's git
 /// index, that the view holds nowhere. The stamp is the start of the commit id.
-fn unindexed_in_revision(cache: &MapCache, repo: &crate::git::Repo, short: &str) -> (Arc<Vec<RelPath>>, u32) {
-    let Ok(sha) = repo.resolve_rev(short) else {
-        return (Arc::default(), 0);
-    };
-    let Ok(paths) = repo.list_paths_rev(&sha) else {
+fn unindexed_in_revision(cache: &MapCache, repo: &crate::git::Repo, sha: &str) -> (Arc<Vec<RelPath>>, u32) {
+    let Ok(paths) = repo.list_paths_rev(sha) else {
         return (Arc::default(), 0);
     };
     let mut unindexed: Vec<RelPath> = paths
