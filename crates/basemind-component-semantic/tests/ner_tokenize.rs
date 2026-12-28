@@ -148,7 +148,7 @@ fn ner_matches_xbergs_in_core_pipeline() {
         .block_on(xberg::extract(input, &extraction))
         .expect("xberg extracts");
     let document = result.results.pop().expect("a document");
-    let core = document.entities.unwrap_or_default();
+    let core = document.entities;
 
     assert_eq!(helper.len(), core.len(), "helper {helper:?} vs core {core:?}");
     for (helper, core) in helper.iter().zip(&core) {
@@ -169,6 +169,7 @@ fn ner_matches_xbergs_in_core_pipeline() {
             Phone => "phone",
             Url => "url",
             Custom(name) => name.as_str(),
+            _ => "unknown",
         };
         assert_eq!(helper.category, category);
     }

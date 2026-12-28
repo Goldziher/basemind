@@ -265,12 +265,13 @@ fn resolve(selection: &Selection) -> Result<Vec<ModelEntry>, ModelError> {
 fn fetch_kind(entry: &ModelEntry) -> Result<(), String> {
     match entry.kind {
         #[cfg(feature = "intelligence")]
-        ModelKind::Embedding => xberg::embeddings::warm_model(
-            &xberg::EmbeddingModelType::Preset {
+        ModelKind::Embedding => xberg::embeddings::warm_embedding_config(&xberg::EmbeddingConfig {
+            model: xberg::EmbeddingModelType::Preset {
                 name: entry.name.clone(),
             },
-            crate::config::engine::model_cache_dir(),
-        )
+            cache_dir: crate::config::engine::model_cache_dir(),
+            ..Default::default()
+        })
         .map_err(|error| error.to_string()),
         #[cfg(feature = "intelligence")]
         ModelKind::Reranker => {
@@ -282,7 +283,7 @@ fn fetch_kind(entry: &ModelEntry) -> Result<(), String> {
                 cache_dir: crate::config::engine::model_cache_dir(),
                 ..Default::default()
             };
-            xberg::rerank("warm".to_string(), vec!["warm".to_string()], &config)
+            xberg::rerank("warm".to_string(), &["warm".to_string()], &config)
                 .map(|_| ())
                 .map_err(|error| error.to_string())
         }

@@ -1379,7 +1379,7 @@ impl std::ops::AddAssign for Degree {
 }
 
 /// Per-source-node debug info for each of its outgoing edges, keyed by the edge's sink.
-pub(crate) type EdgeDebugInfos = SmallVec<[(Handle<Node>, DebugInfo); 4]>;
+pub(crate) type EdgeDebugInfos = SmallVec<(Handle<Node>, DebugInfo), 4>;
 
 /// Contains all of the nodes and edges that make up a stack graph.
 pub struct StackGraph {
@@ -1393,7 +1393,7 @@ pub struct StackGraph {
     pub(crate) nodes: Arena<Node>,
     pub(crate) source_info: SupplementalArena<Node, SourceInfo>,
     node_id_handles: NodeIDHandles,
-    outgoing_edges: SupplementalArena<Node, SmallVec<[OutgoingEdge; 4]>>,
+    outgoing_edges: SupplementalArena<Node, SmallVec<OutgoingEdge, 4>>,
     incoming_edges: SupplementalArena<Node, Degree>,
     pub(crate) node_debug_info: SupplementalArena<Node, DebugInfo>,
     pub(crate) edge_debug_info: SupplementalArena<Node, EdgeDebugInfos>,

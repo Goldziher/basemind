@@ -42,3 +42,15 @@ void loops(List<int> items) {
   shapes.draw(total);
 //^ defined: 1
 }
+
+class ScopeExample {
+  int first(int value) => value;
+//                        ^ defined: 47
+  int second(int value) => value;
+//                         ^ defined: 49
+}
+
+extension ScopeExampleExtension on int {
+  int extra(int value) => value;
+//                        ^ defined: 54
+}

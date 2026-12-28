@@ -175,7 +175,7 @@ impl<'tree> Serialize for Graph<'tree> {
 
 /// A node in a graph
 pub struct GraphNode {
-    outgoing_edges: SmallVec<[(GraphNodeID, Edge); 8]>,
+    outgoing_edges: SmallVec<(GraphNodeID, Edge), 8>,
     /// The set of attributes associated with this graph node
     pub attributes: Attributes,
 }
@@ -243,7 +243,7 @@ impl<'a> Serialize for SerializeGraphNode<'a> {
     }
 }
 
-struct SerializeGraphNodeEdges<'a>(&'a SmallVec<[(GraphNodeID, Edge); 8]>);
+struct SerializeGraphNodeEdges<'a>(&'a [(GraphNodeID, Edge)]);
 
 impl<'a> Serialize for SerializeGraphNodeEdges<'a> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {

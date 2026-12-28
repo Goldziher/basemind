@@ -1073,7 +1073,7 @@ impl DisplayWithPartialPaths for PartialScopeStack {
 }
 
 pub struct PartialSymbolStackBindings {
-    bindings: SmallVec<[Option<PartialSymbolStack>; 4]>,
+    bindings: SmallVec<Option<PartialSymbolStack>, 4>,
 }
 
 impl Default for PartialSymbolStackBindings {
@@ -1157,7 +1157,7 @@ impl DisplayWithPartialPaths for &mut PartialSymbolStackBindings {
 }
 
 pub struct PartialScopeStackBindings {
-    bindings: SmallVec<[Option<PartialScopeStack>; 4]>,
+    bindings: SmallVec<Option<PartialScopeStack>, 4>,
 }
 
 impl Default for PartialScopeStackBindings {

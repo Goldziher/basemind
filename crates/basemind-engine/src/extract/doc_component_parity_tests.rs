@@ -321,9 +321,19 @@ fn the_helper_path_stores_the_same_enrichment_as_the_built_in_path() {
             component.detected_languages, core.detected_languages,
             "{name}: the detected languages differ"
         );
-        assert_eq!(
-            component.language_confidences, core.language_confidences,
-            "{name}: the language confidences differ"
+        // The helper protocol carries the language and confidence but omits the script and proportion.
+        assert!(
+            component
+                .language_confidences
+                .iter()
+                .map(|language| (&language.language, language.confidence))
+                .eq(core
+                    .language_confidences
+                    .iter()
+                    .map(|language| (&language.language, language.confidence))),
+            "{name}: the language confidences differ: {:?} vs {:?}",
+            component.language_confidences,
+            core.language_confidences,
         );
     }
 }

@@ -38,7 +38,7 @@ Terraform, Go, Rust, Starlark and Protocol Buffers.
   basemind. A `;;`-comment attribution header (source, commit, license, target grammar version) is
   prepended to each file.
 - The rules were written against `tree-sitter-python =0.23.5` / `tree-sitter-java =0.23.4`; basemind
-  parses via `tree-sitter-language-pack` 2.2.0. Grammar-drift adaptations for node types that do not
+  parses via `tree-sitter-language-pack` 2.3.0. Grammar-drift adaptations for node types that do not
   exist in the current grammar (e.g. Python's `except_group_clause`) are stripped at engine-build
   time in `src/intel/stackgraph.rs`.
 - Rule bug fixes for valid modern constructs are applied **directly to the rule files**. Each of the
@@ -98,7 +98,7 @@ crate that we own and modernize (not a throwaway vendored copy).
 
 ### Modifications
 
-- Ported from `tree-sitter ^0.24` to `tree-sitter 0.26` (the version basemind uses via
+- Ported from `tree-sitter ^0.24` to `tree-sitter 0.26` (the version basemind then used via
   tree-sitter-language-pack): streaming `QueryCursor` iteration via the `streaming-iterator` crate,
   `&Language` API signatures, and related 0.25/0.26 binding changes.
 - CLI / `clap` entry points and the `tree-sitter-loader` / `tree-sitter-config` optional integrations
@@ -396,18 +396,19 @@ belongs to its native user interface; none of it is in the files this crate deri
 
 basemind ships no tree-sitter grammar library and no model weights: it downloads them on first use.
 This section records where each comes from, what is checked before it is used, and the grammars'
-licences. The line numbers below are in the crates.io sources of the versions named.
+licences. Pack source paths are relative to the published crate. xberg paths are relative to
+`crates/xberg` in the locked upstream revision.
 
 ### Tree-sitter grammars
 
 - **Source**: <https://github.com/xberg-io/tree-sitter-language-pack> (crates.io
-  `tree-sitter-language-pack` 2.2.0, MIT). It downloads prebuilt grammar shared libraries and loads
+  `tree-sitter-language-pack` 2.3.0, MIT). It downloads prebuilt grammar shared libraries and loads
   them into the basemind process with `dlopen`.
 - **When**: `ensure_grammars` (`crates/basemind-engine/src/lang_grammars.rs`) fetches the grammars basemind ships queries
   for (`OVERRIDE_LANGUAGES` in `crates/basemind-engine/src/lang.rs`) the first time a process needs them; any other grammar
   is fetched the first time a file of its language is parsed. `basemind lang install` fetches them
   ahead of time.
-- **Cache**: `<data home>/grammars/tree-sitter-language-pack/v2.2.0/libs`, or the same suffix under
+- **Cache**: `<data home>/grammars/tree-sitter-language-pack/v2.3.0/libs`, or the same suffix under
   `TREE_SITTER_LANGUAGE_PACK_CACHE_DIR` (`DataRoot::grammars_dir` in `crates/basemind-engine/src/data_root.rs`,
   `cache_dir_from_base` in the pack's `src/download.rs`). `BASEMIND_OFFLINE` and
   `BASEMIND_GRAMMAR_OFFLINE` make `ensure_grammars`, `ensure_extra_grammars` and
@@ -417,7 +418,7 @@ licences. The line numbers below are in the crates.io sources of the versions na
 
 | Step | What is checked | Pack source |
 |---|---|---|
-| Manifest | `parsers.json` is fetched over HTTPS from the pack's `v2.2.0` GitHub release, trusting the OS certificate store (`TREE_SITTER_LANGUAGE_PACK_TLS_ROOTS=webpki` selects the WebPKI roots), and cached as `manifest.json` beside the bundles. It is not signed and basemind pins the platform bundle's hash per release (the Pin row) when `grammar_pins.json` lists the platform. `TREE_SITTER_LANGUAGE_PACK_MANIFEST_URL` replaces the URL, `http://` and `file://` included. | `src/download.rs:28`, `:505`; `src/download/transport.rs:14` (`resolve_manifest_url`), `:52`, `:71` (`build_agent`); `src/pack_config.rs:36` |
+| Manifest | `parsers.json` is fetched over HTTPS from the pack's `v2.3.0` GitHub release, trusting the OS certificate store (`TREE_SITTER_LANGUAGE_PACK_TLS_ROOTS=webpki` selects the WebPKI roots), and cached as `manifest.json` beside the bundles. It is not signed and basemind pins the platform bundle's hash per release (the Pin row) when `grammar_pins.json` lists the platform. `TREE_SITTER_LANGUAGE_PACK_MANIFEST_URL` replaces the URL, `http://` and `file://` included. | `src/download.rs:28`, `:505`; `src/download/transport.rs:14` (`resolve_manifest_url`), `:52`, `:71` (`build_agent`); `src/pack_config.rs:36` |
 | Bundle | The platform's `.tar.zst` is read up to the size the manifest gives (at most 2 GiB), and its SHA-256 must equal the manifest's and, for a default manifest URL, the digest compiled into the crate (`bundle-hashes.json`) before it is cached or unpacked. A cached bundle is hashed again before reuse and deleted on a mismatch. | `src/download.rs:41`, `:45`, `:608`, `:630`; `src/download/integrity.rs:19`; `src/download/bundle_hashes.rs:68`, `:103` |
 | Pin | Before the pack downloads a bundle, basemind reads the manifest the pack would use and refuses when its SHA-256 for the platform differs from the one in `crates/basemind-engine/src/grammar_pins.json` (`grammar_pins::enforce_bundle_pin`), naming both hashes. No pin for the platform, or a non-default `TREE_SITTER_LANGUAGE_PACK_MANIFEST_URL`, skips it. | basemind |
 | Unpack | Only the library file of each requested language is written, each atomically, with a SHA-256 sidecar and a ledger entry recording its digest. | `src/download.rs:700`, `:839`; `src/download/cache.rs:502`, `:526` |
@@ -431,34 +432,42 @@ set or the crate's embedded table is stale for the version; a library changed in
 was unpacked is detected before it is loaded, against the digest recorded at unpack.
 
 Each grammar keeps the licence of its upstream repository. The pack's `language_definitions.json`
-pins each grammar's repository and commit (`repo`, `rev`). The grammars basemind pre-fetches, as pinned by the pack 2.2.0:
+pins each grammar's repository and commit and `grammars.lock.json` records its licence. The grammars
+basemind pre-fetches, as pinned by the pack 2.3.0:
 
 | Grammar | Upstream | Commit | License |
 |---|---|---|---|
-| `rust` | [grammar-orchard/tree-sitter-rust-orchard](https://github.com/grammar-orchard/tree-sitter-rust-orchard) | `7d8120b8fd67c88f7fe0a3d45acf70f3d8080a53` | MIT |
-| `python` | [grammar-orchard/tree-sitter-python-orchard](https://github.com/grammar-orchard/tree-sitter-python-orchard) | `6873541d9c4a3a5139fed868e07fab7b7fcf0901` | MIT |
-| `java` | [grammar-orchard/tree-sitter-java-orchard](https://github.com/grammar-orchard/tree-sitter-java-orchard) | `9f1bf03ceb63be6dc1da6f5b594852932f1b46da` | MIT |
-| `typescript`, `tsx` | [tree-sitter/tree-sitter-typescript](https://github.com/tree-sitter/tree-sitter-typescript) | `75b3874edb2dc714fb1fd77a32013d0f8699989f` | MIT |
-| `javascript` | [grammar-orchard/tree-sitter-javascript-orchard](https://github.com/grammar-orchard/tree-sitter-javascript-orchard) | `c1cb25379be133c2ed7b34bf88680ee13136d09c` | MIT |
-| `go` | [tree-sitter/tree-sitter-go](https://github.com/tree-sitter/tree-sitter-go) | `2346a3ab1bb3857b48b29d779a1ef9799a248cd7` | MIT |
+| `rust` | [grammar-grove/tree-sitter-rust](https://github.com/grammar-grove/tree-sitter-rust) | `881e864e501ace3249607b4dd81b85312f3bb9bc` | MIT |
+| `python` | [grammar-grove/tree-sitter-python](https://github.com/grammar-grove/tree-sitter-python) | `09a09388be98d0e149bdfd068652d9deafc19635` | MIT |
+| `java` | [grammar-grove/tree-sitter-java](https://github.com/grammar-grove/tree-sitter-java) | `f1660d43a6e9ebb7a0e361450a07ca81f326edab` | MIT |
+| `typescript`, `tsx` | [grammar-grove/tree-sitter-typescript](https://github.com/grammar-grove/tree-sitter-typescript) | `e32cd90a4ff1d9d734be0102679480123452e1a5` | MIT |
+| `javascript` | [grammar-grove/tree-sitter-javascript](https://github.com/grammar-grove/tree-sitter-javascript) | `9b480c3e7d6d6ce8f00a5841e9d58d0f0d1cc74e` | MIT |
+| `go` | [stefanvanburen/tree-sitter-go](https://github.com/stefanvanburen/tree-sitter-go) | `fde9a653e31cc9d2f35d41aeaec1599a4720efcb` | MIT |
 | `markdown` | [tree-sitter-grammars/tree-sitter-markdown](https://github.com/tree-sitter-grammars/tree-sitter-markdown) | `41ff24a6c775492c543b09228aeb98d1cd2b3a0f` | MIT |
+| `hcl`, `terraform` | [grammar-grove/tree-sitter-hcl](https://github.com/grammar-grove/tree-sitter-hcl) | `818b49f7f0cf8a28aed63f640a682a688eae3947` | Apache-2.0 AND MIT |
+| `sql` | [grammar-grove/tree-sitter-sql](https://github.com/grammar-grove/tree-sitter-sql) | `f0384a27255c26649cd55cea7217751a60b77cb3` | MIT |
+| `bash` | [grammar-grove/tree-sitter-bash](https://github.com/grammar-grove/tree-sitter-bash) | `812287fc9fa923ac0335ed3c8d8c4e7967d521ea` | MIT |
+| `scss` | [grammar-grove/tree-sitter-scss](https://github.com/grammar-grove/tree-sitter-scss) | `cf25d7ab21795f696cc49e3c95f401f2694453fd` | MIT |
+| `proto` | [coder3101/tree-sitter-proto](https://github.com/coder3101/tree-sitter-proto) | `d3bef82b0049d92d7f2f2b05870ff9b13c7f9eae` | MIT |
+| `starlark` | [grammar-grove/tree-sitter-starlark](https://github.com/grammar-grove/tree-sitter-starlark) | `c24398383845c3059db865515463d862108f0fbf` | MIT |
+| `c` | [grammar-grove/tree-sitter-c](https://github.com/grammar-grove/tree-sitter-c) | `5158eb0df7685415aba1eee4e36c1400d5b6b3c3` | MIT |
+| `cpp` | [grammar-grove/tree-sitter-cpp](https://github.com/grammar-grove/tree-sitter-cpp) | `62eb57c94aecfd08b5709a7197b9dc2eb91a6ac3` | MIT |
 
 Each grammar carries the licence of the repository the pack pins for it. A grammar fetched on demand
 is not one basemind has reviewed.
 
 ### Models
 
-xberg 1.4.0 downloads the models from Hugging Face over HTTPS. `verify_sha256`
-(`src/model_download.rs:1915`) hashes a file, and `hf_resolve_file_with_progress` (`:1164`) checks a
-cached file against the expected hash before reusing it. `HF_HUB_OFFLINE` stops the downloads
-(`hf_offline_mode`, `:361`).
+`xberg` 2.0.0-rc.1 downloads the models from Hugging Face over HTTPS. `verify_sha256` hashes a file,
+and `hf_resolve_file_with_progress` checks a cached file against its expected hash before reuse.
+`HF_HUB_OFFLINE` or `XBERG_OFFLINE` stops the downloads (`src/models/download.rs`, `src/cache_dir.rs`).
 
 | Artefact | Revision | What is checked | xberg source |
 |---|---|---|---|
-| Embedding presets, `xberg-io/embedding-models` | `4b127809f88a5aa1569d1238032b5ff40e5879bc` | SHA-256 of every file against `src/embeddings/presets.sha256sum`, compiled into xberg; a file the list does not name is refused | `src/embeddings/mod.rs:283`, `:515`; `src/onnx/mod.rs:268`, `:283` |
-| Reranker presets, `xberg-io/reranker-models` | `3d655b40f2e1e087460434a143b11afac4947318` | The same, against `src/reranking/presets.sha256sum` | `src/reranking/mod.rs:223`, `:472`; `src/onnx/mod.rs:283` |
-| GLiNER NER models, `xberg-io/gliner-models` | `afb0faaa3c8e7d0de7796bd37e625026ff635fe0` | SHA-256 of the model and its tokenizer against `src/text/ner/gliner-models.sha256` | `src/text/ner/gline.rs:28`, `:145`, `:153` |
-| o200k tokenizer, `Xenova/gpt-4o` (`tokenizer` builds) | `7956d98f2a83b2751a98ea7136fdf7fe6cf54e69` | None beyond the pinned revision | `src/chunking/tokenizer_cache.rs:34`, `:104` |
+| Embedding presets, `xberg-io/embedding-models` | `4b127809f88a5aa1569d1238032b5ff40e5879bc` | Each file must match its SHA-256 in `src/embeddings/presets.sha256sum`, compiled into xberg. | `src/embeddings/mod.rs`, `src/models/download.rs` |
+| Reranker presets, `xberg-io/reranker-models` | `3d655b40f2e1e087460434a143b11afac4947318` | The same, against `src/reranking/presets.sha256sum` | `src/reranking/mod.rs`, `src/models/download.rs` |
+| GLiNER NER models, `xberg-io/gliner-models` | `afb0faaa3c8e7d0de7796bd37e625026ff635fe0` | SHA-256 of the model and its tokenizer against `src/text/ner/gliner-models.sha256` | `src/text/ner/gline.rs` |
+| o200k tokenizer, `Xenova/gpt-4o` (`tokenizer` builds) | `7956d98f2a83b2751a98ea7136fdf7fe6cf54e69` | None beyond the pinned revision | `src/chunking/tokenizer_cache.rs` |
 | Tesseract `eng.traineddata`, `tesseract-ocr/tessdata_fast` on GitHub (`documents-ocr` builds) | `87416418657359cb625c412a48b6e1d6d41c29bd` | SHA-256 `7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2` (4,113,088 bytes) after download and before the file is published; the download is capped at 64 MiB | `src/ocr/tessdata_download.rs`, `src/ocr/tessdata_download/pins.rs` |
 
 ---
@@ -471,9 +480,9 @@ The `GlobalAlloc` implementation that installs mimalloc as basemind's global all
 - **Upstream path**: `src/lib.rs` (`impl GlobalAlloc for MiMalloc`)
 - **Upstream commit**: `abcd2be6171e89190f8087fcaccf001d8bd5bc96`
 - **License**: MIT (Copyright 2019 Octavian Oncescu); notice reproduced below
-- **Location**: `src/allocator.rs`
+- **Location**: `crates/basemind-engine/src/allocator.rs`
 - **Purpose**: Forward `alloc`, `alloc_zeroed`, `dealloc` and `realloc` to mimalloc's aligned
-  entry points through `libmimalloc-sys`, which basemind already depends on, so the leak-check
+  entry points through `libmimalloc-sys` 3.7.3, which basemind already depends on, so the leak-check
   build (`system-allocator`) leaves no dependency unused.
 
 ### Modifications
@@ -481,8 +490,7 @@ The `GlobalAlloc` implementation that installs mimalloc as basemind's global all
 - Calls `libmimalloc-sys` by path, with `cast()` instead of `as` pointer casts and per-call
   `SAFETY` comments; the four methods keep upstream's behaviour (always the `_aligned` entry
   points, `dealloc` ignoring the layout).
-- Adds `owned_by_mimalloc` (`mi_is_in_heap_region`) and the tests that use it; leaves out
-  upstream's `extended` helpers module.
+- Adds `owned_by_mimalloc` (`mi_any_heap_contains`) and the tests that use it.
 
 ### License
 
@@ -620,17 +628,17 @@ PyPI carries.
 ## Tesseract (linked into every release binary)
 
 The OCR engine for images and PDF pages without a text layer. `xberg-tesseract` downloads
-Tesseract 5.5.5 (commit `4292f6890aa86ef64eba32090358f40f69dd6d28`) and compiles it into a static
+Tesseract 5.5.6 (commit `fd17c671c51d6f752f5497345b8cd789297042a6`) and compiles it into a static
 library, without its optional image, archive, network and ICU dependencies.
 
 - **Source**: <https://github.com/tesseract-ocr/tesseract>
-- **Checked against**: `xberg-tesseract` 2.0.0
+- **Checked against**: `xberg-tesseract` 2.0.0-rc.1
 - **License**: Apache-2.0
 - **Copyright**: Hewlett-Packard Ltd., Google Inc. and the Tesseract contributors
 - **Licence text**: `licenses/tesseract.txt` (the repository's `LICENSE` at that commit), shipped in
   every archive
-- **Modifications**: `xberg-tesseract` applies its `patches/tesseract.diff` (`CMakeLists.txt` and a
-  few sources under `src/`) and edits `CMakeLists.txt` from its build script
+- **Modifications**: `xberg-tesseract` applies `patches/layout-regressions.diff`, edits
+  `CMakeLists.txt`, and skips legacy ambiguity tables for LSTM-only initialization.
 
 ---
 
@@ -641,7 +649,7 @@ The image-processing library Tesseract is built on. `xberg-tesseract` downloads 
 zlib, PNG, JPEG, TIFF, WebP, OpenJPEG and GIF support all disabled.
 
 - **Source**: <https://github.com/DanBloomberg/leptonica>
-- **Checked against**: `xberg-tesseract` 2.0.0
+- **Checked against**: `xberg-tesseract` 2.0.0-rc.1
 - **License**: BSD-2-Clause
 - **Copyright**: Leptonica
 - **Licence text**: `licenses/leptonica.txt` (the repository's `leptonica-license.txt` at that
@@ -676,7 +684,7 @@ other trained data on purpose). A repository's own `basemind.toml` cannot set it
 ## Model weights downloaded at runtime
 
 basemind ships no model weights. A build with the `documents`, `documents-ner`, `documents-ocr` or
-`tokenizer` feature downloads them on first use through xberg 1.4.0. The embedding, reranker and NER
+`tokenizer` feature downloads them on first use through xberg 2.0.0-rc.1. The embedding, reranker and NER
 models come from the Hugging Face mirrors at the pinned revisions below, and xberg checks each file
 against a SHA-256 manifest in its source. Tesseract's `eng.traineddata` comes from
 `tesseract-ocr/tessdata_fast` at the pinned commit below and is checked against its SHA-256. One file

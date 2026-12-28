@@ -200,8 +200,8 @@ pub fn committed_bytes() -> usize {
 
 /// Whether `ptr` points into mimalloc's heap: how a test proves which allocator a binary installed.
 pub fn owned_by_mimalloc(ptr: *const u8) -> bool {
-    // SAFETY: only compares the address against mimalloc's segment map; never dereferences it.
-    unsafe { libmimalloc_sys::mi_is_in_heap_region(ptr.cast::<c_void>()) }
+    // SAFETY: looks up the address in mimalloc's page map without dereferencing it.
+    unsafe { libmimalloc_sys::mi_any_heap_contains(ptr.cast::<c_void>()) }
 }
 
 #[cfg(test)]

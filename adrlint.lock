@@ -229,9 +229,14 @@ blake3 = "ac0a64c9c8e7b400eb1487816c82b0362b56af5a4335ddbc6e77f2d25295029f"
 [adrs."docs/adr/0063-components-are-alef-helpers.md"]
 number = 63
 status = "accepted"
-blake3 = "5d6fe9dcf0b20ea5fe724b917bf2fed5eee310e27a23e923e165e021ee4c6afc"
+blake3 = "5bbde9e378511aaa96a7b3fd5332e98206a053ee9c77ceafa608c5d93ea2f53d"
 
 [adrs."docs/adr/0065-the-semantic-helper-owns-the-vector-store.md"]
 number = 65
 status = "accepted"
 blake3 = "0a89aa3ac600d9c536d07508efd48ee57eb7d35638409174551e64cbc8bf4c62"
+
+[adrs."docs/adr/0066-client-waited-rescans-preempt-background-passes.md"]
+number = 66
+status = "accepted"
+blake3 = "d27ed67a5f0408a5f82661cbc799711899af3736b38750ea3fc0b45c63911cbd"

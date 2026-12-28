@@ -5,19 +5,17 @@
 ;; `@local.definition[.*]` a binding, `@local.reference` a use. A definition captured as `...outer`
 ;; binds in the scope around the node it is captured in (a function's name lies inside its own
 ;; scope). `@local.scope.start` with `@local.scope.end` is one scope from the first node to the
-;; second: the grammar makes a function's signature and its body siblings. `@local.ignore` marks an
+;; second, for sibling nodes such as a catch clause and its block. `@local.ignore` marks an
 ;; identifier that is no lexical reference. Consumed by `crate::extract::locals`.
 ;;
-;; Written for basemind against the grammar pinned in grammar_pins.json; every node type and field
-;; was checked against that grammar's node-types.json. The binding layout follows nvim-treesitter's
-;; `queries/dart/locals.scm` (Apache-2.0; see ATTRIBUTIONS.md).
+;; The binding layout follows nvim-treesitter's `queries/dart/locals.scm`
+;; (Apache-2.0; see ATTRIBUTIONS.md).
 ;;
 ;; Limits of nearest-enclosing binding: a name is visible in the whole of its scope, overloads and
 ;; named constructors are not distinguished, and a bodiless signature inside a `class` binds its
 ;; parameters in a scope of its own.
 
-;; scopes: a block, a closure, a loop, a `switch` case, the signature with the body that
-;; follows it and the `catch` clause with its block
+;; scopes: blocks, function and method declarations, closures, loops, switch cases, and catch clauses
 (block) @local.scope
 (function_expression) @local.scope
 (lambda_expression) @local.scope
@@ -29,9 +27,8 @@
 (mixin_declaration) @local.scope
 (extension_declaration) @local.scope
 (try_statement (catch_clause) @local.scope.start . (block) @local.scope.end)
-(program (function_signature) @local.scope.start . (function_body) @local.scope.end)
-(class_body (method_signature) @local.scope.start . (function_body) @local.scope.end)
-(extension_body (method_signature) @local.scope.start . (function_body) @local.scope.end)
+(function_declaration) @local.scope
+(method_declaration) @local.scope
 (declaration (function_signature) @local.scope)
 (declaration (constructor_signature) @local.scope .)
 (declaration (constructor_signature) @local.scope.start . (initializers) @local.scope.end)
@@ -65,6 +62,6 @@
 ;; references
 (identifier) @local.reference
 (type_identifier) @local.reference
-(unconditional_assignable_selector (identifier) @local.ignore)
-(conditional_assignable_selector (identifier) @local.ignore)
+(unconditional_assignable_selector (assignable_operator) . (identifier) @local.ignore)
+(conditional_assignable_selector (assignable_operator) . (identifier) @local.ignore)
 (label (identifier) @local.ignore)

@@ -49,8 +49,8 @@ use crate::stitching::ToAppendable;
 
 /// Helps detect similar paths in the path-finding algorithm.
 pub struct SimilarPathDetector<P> {
-    paths: FxHashMap<PathKey, SmallVec<[P; 4]>>,
-    counts: Option<FxHashMap<PathKey, SmallVec<[usize; 4]>>>,
+    paths: FxHashMap<PathKey, SmallVec<P, 4>>,
+    counts: Option<FxHashMap<PathKey, SmallVec<usize, 4>>>,
 }
 
 #[doc(hidden)]

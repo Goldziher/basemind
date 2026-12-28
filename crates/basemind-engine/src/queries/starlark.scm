@@ -47,11 +47,8 @@
 ;; `load("//tools:defs.bzl", "my_rule", helper = "helper_fn")`; the module is the label.
 
 (module
-  (expression_statement
-    (call
-      function: (identifier) @_fn
-      arguments: (argument_list . (string (string_content) @import.module))) @import.range
-    (#eq? @_fn "load")))
+  (load_statement
+    module: (string (string_content) @import.module)) @import.range)
 
 ;; section: calls
 ;;

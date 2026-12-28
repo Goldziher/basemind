@@ -14,8 +14,14 @@ fn captures(query: &Query, tree: &Tree) -> Vec<(String, usize, usize)> {
     let mut out = Vec::new();
     super::query_walk::for_each_match(query, tree.root_node(), FIXTURE.as_bytes(), |m| {
         for cap in m.captures() {
-            let name = super::capture_name(query, cap.index).to_string();
-            out.push((name, cap.node.start_byte(), cap.node.end_byte()));
+            let capture = super::capture_name(query, cap.index);
+            // TSLP groups these declarations as classes; the override keeps their precise kinds.
+            let kind = match (capture, cap.node.kind()) {
+                ("symbol.class", "struct_declaration") => "symbol.struct",
+                ("symbol.class", "enum_declaration") => "symbol.enum",
+                _ => capture,
+            };
+            out.push((kind.to_string(), cap.node.start_byte(), cap.node.end_byte()));
         }
     })
     .expect("query walk");

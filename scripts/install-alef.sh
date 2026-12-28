@@ -13,24 +13,24 @@ set -euo pipefail
 
 triple="${1:?target triple}"
 dest="${2:?destination directory}"
-version="${ALEF_VERSION:-1.0.0}"
+version="${ALEF_VERSION:-1.3.1}"
 
 case "$triple" in
 aarch64-apple-darwin)
   asset="alef-aarch64-apple-darwin.tar.gz"
-  sha256="f8107804908881949c9b3e8ed14cbd3ff65e7defa06aa2501085fc9bd443e9b0"
+  sha256="31ec12eb24a2881bd8f3c32671cfc0bb17029175b81379cdeb2cee37c5301e97"
   ;;
 x86_64-unknown-linux-gnu)
   asset="alef-x86_64-unknown-linux-gnu.tar.gz"
-  sha256="a34c2881907d87c7cdb2662de8f3329a0778813851bc0db6d1d7888b2952a5aa"
+  sha256="2acafeb7a457e5dfa577d2c6510b98b79838ddfcde93479a914044dd04c3b939"
   ;;
 aarch64-unknown-linux-gnu)
   asset="alef-aarch64-unknown-linux-gnu.tar.gz"
-  sha256="d89a1592c20bf290ba1c5d4491aa57ae3630b5284347cda1868a5ea47eec8e0e"
+  sha256="18facea5d289efef9bc96aaca1ec28dd40c6c16b52c648d2b11affa073c59107"
   ;;
 x86_64-pc-windows-msvc)
   asset="alef-x86_64-pc-windows-msvc.zip"
-  sha256="ce0acbeec81a6e2f92c770f864a8a29ff3e2498e4f13f39a00ee0568404d18a2"
+  sha256="4639e7f5490cc089d2114e7b3389740958425c257df8d806de93ae91f20ecad4"
   ;;
 *)
   echo "install-alef: no pinned alef release for $triple" >&2

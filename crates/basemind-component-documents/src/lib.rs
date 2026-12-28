@@ -220,23 +220,20 @@ fn extract_with_xberg(
         .block_on(xberg::extract(input, &config(!linear, policy)))
         .map_err(|error| format!("{path}: {error}"))?;
     let mut results = result.results;
-    let mut document = results.pop().ok_or_else(|| match result.errors.into_iter().next() {
+    let document = results.pop().ok_or_else(|| match result.errors.into_iter().next() {
         Some(error) => format!("{path}: {}", error.message),
         None => format!("{path}: the extractor returned no document"),
     })?;
     // The file's own text, when the core reads it as the chunking source: the lines a chunk covers
     // are looked up there even when the renderer rewrote the text it stores.
     let source = text_source(mime_type, bytes);
-    let extracted = document.extracted_keywords.take().unwrap_or_default();
-    let entities = document.entities.take().unwrap_or_default();
-    let summary = document.summary.take();
-    let languages = document.detected_language_confidences.take().unwrap_or_default();
-    let content_chunks = document.chunks.take().unwrap_or_default();
+    let content_chunks = document.chunks;
     let mut answer = ExtractedDocument {
         text: document.content,
         chunks: Vec::new(),
-        keywords: extracted.into_iter().map(keyword).collect(),
-        entities: entities
+        keywords: document.extracted_keywords.into_iter().map(keyword).collect(),
+        entities: document
+            .entities
             .into_iter()
             .map(|entity| ExtractedEntity {
                 text: entity.text,
@@ -244,9 +241,10 @@ fn extract_with_xberg(
                 count: 1,
             })
             .collect(),
-        summary: summary.map(|summary| summary.text),
-        detected_languages: document.detected_languages.take().unwrap_or_default(),
-        languages: languages
+        summary: document.summary.map(|summary| summary.text),
+        detected_languages: document.detected_languages,
+        languages: document
+            .detected_language_confidences
             .into_iter()
             .map(|language| ExtractedLanguage {
                 language: language.language,
@@ -294,23 +292,15 @@ fn enriched(path: &str, bytes: &[u8], policy: &Policy) -> Result<ExtractedDocume
         .block_on(xberg::extract(input, &config(false, policy)))
         .map_err(|error| format!("{path}: {error}"))?;
     let mut results = result.results;
-    let Some(mut document) = results.pop() else {
+    let Some(document) = results.pop() else {
         return Err(format!("{path}: the extractor returned no document"));
     };
     Ok(ExtractedDocument {
         text: document.content,
         chunks: Vec::new(),
-        keywords: document
-            .extracted_keywords
-            .take()
-            .unwrap_or_default()
-            .into_iter()
-            .map(keyword)
-            .collect(),
+        keywords: document.extracted_keywords.into_iter().map(keyword).collect(),
         entities: document
             .entities
-            .take()
-            .unwrap_or_default()
             .into_iter()
             .map(|entity| ExtractedEntity {
                 text: entity.text,
@@ -318,12 +308,10 @@ fn enriched(path: &str, bytes: &[u8], policy: &Policy) -> Result<ExtractedDocume
                 count: 1,
             })
             .collect(),
-        summary: document.summary.take().map(|summary| summary.text),
-        detected_languages: document.detected_languages.take().unwrap_or_default(),
+        summary: document.summary.map(|summary| summary.text),
+        detected_languages: document.detected_languages,
         languages: document
             .detected_language_confidences
-            .take()
-            .unwrap_or_default()
             .into_iter()
             .map(|language| ExtractedLanguage {
                 language: language.language,
@@ -366,6 +354,7 @@ fn entity_category(category: xberg::types::entity::EntityCategory) -> String {
         Phone => Cow::Borrowed("phone"),
         Url => Cow::Borrowed("url"),
         Custom(name) => Cow::Owned(name),
+        _ => Cow::Borrowed("unknown"),
     };
     category.into_owned()
 }

@@ -63,8 +63,7 @@ pub(super) fn keyword_algorithm_str(alg: &xberg::KeywordAlgorithm) -> &'static s
     }
 }
 
-/// Flatten xberg's `EntityCategory` (a closed enum with a `Custom(String)`
-/// tail variant) to a lowercase string. Standard variants return a `'static`
+/// Flatten xberg's `EntityCategory` to a lowercase string. Standard variants return a `'static`
 /// borrow — zero allocation. `Custom(s)` moves `s` into a `Cow::Owned` so
 /// callers can call `.into_owned()` without an extra clone for the common case.
 pub(super) fn entity_category_str(category: xberg::types::entity::EntityCategory) -> Cow<'static, str> {
@@ -81,6 +80,7 @@ pub(super) fn entity_category_str(category: xberg::types::entity::EntityCategory
         Phone => Cow::Borrowed("phone"),
         Url => Cow::Borrowed("url"),
         Custom(s) => Cow::Owned(s),
+        _ => Cow::Borrowed("unknown"),
     }
 }
 

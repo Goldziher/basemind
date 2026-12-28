@@ -49,5 +49,6 @@ fn a_query_prefix_comes_from_the_preset_table() {
     for prefix in &prefixes {
         assert!(!prefix.is_empty(), "an empty prefix is never returned");
     }
+    assert_eq!(query_prefix("multilingual").as_deref(), Some("query: "));
     assert_eq!(query_prefix("not-a-preset"), None);
 }

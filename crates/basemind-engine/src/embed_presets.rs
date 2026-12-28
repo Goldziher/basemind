@@ -9,7 +9,6 @@
 use std::borrow::Cow;
 
 use xberg::embeddings::EMBEDDING_PRESETS;
-use xberg::{EmbeddingConfig, EmbeddingModelType};
 
 use crate::scan_retrieval::RetrievalError;
 
@@ -95,18 +94,12 @@ pub fn with_query_prefix(prefix: Option<&str>, query: &str) -> String {
 /// The prefix a query takes before it is embedded under `preset`, when the preset declares one.
 #[must_use]
 pub fn query_prefix(preset: &str) -> Option<String> {
-    xberg::embeddings::embedding_query_prefix(&config(preset)).filter(|prefix| !prefix.is_empty())
-}
-
-/// The xberg config that names `preset`: enough to resolve its metadata, with nothing that would load
-/// the model.
-fn config(preset: &str) -> EmbeddingConfig {
-    EmbeddingConfig {
-        model: EmbeddingModelType::Preset {
-            name: preset.to_string(),
-        },
-        ..EmbeddingConfig::default()
-    }
+    EMBEDDING_PRESETS
+        .iter()
+        .find(|entry| entry.name == preset)
+        .and_then(|entry| entry.query_prefix.as_ref())
+        .filter(|prefix| !prefix.is_empty())
+        .cloned()
 }
 
 #[cfg(test)]

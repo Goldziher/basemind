@@ -6,6 +6,13 @@ basemind keeps its index in a machine-global cache (`BASEMIND_DATA_HOME`, defaul
 by every workspace. An upgrade never asks you to wipe it. This page says what happens to the old shape and what
 is cleaned up.
 
+## Updated document and code parsers
+
+The next scan re-extracts documents once with xberg 2 and code once with
+tree-sitter-language-pack 2.3.0. The updated queries cover Go calls, C enumerators, Dart locals
+and Starlark loads. The same scan recomputes cached resolution facts once with the updated oxc,
+Mago and Slang parsers.
+
 ## A Python resolver mode
 
 `[code_intel] python_resolver` (`stackgraph`, `hybrid`, `ty` or `ruff`; default `stackgraph`) picks the engines that

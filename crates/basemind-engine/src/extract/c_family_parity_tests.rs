@@ -1,5 +1,5 @@
 //! C and C++ override queries (`src/queries/c.scm`, `src/queries/cpp.scm`) replace the adapted TSLP
-//! `tags.scm` fallback for every section, so they must keep every definition the fallback extracted
+//! `tags.scm` fallback for every section, so they must keep the fallback's declaration coverage
 //! and add what it lacks: macros, `#include` imports, call sites and (C++) base classes.
 
 use tree_sitter::{Query, Tree};
@@ -70,12 +70,29 @@ int run(geo::Circle* c) {
 "#;
 
 /// Every `(capture name, start byte, end byte)` the query yields on `source`, sorted.
-fn captures(query: &Query, tree: &Tree, source: &str) -> Vec<(String, usize, usize)> {
+fn captures(lang: &str, query: &Query, tree: &Tree, source: &str) -> Vec<(String, usize, usize)> {
     let mut out = Vec::new();
     super::query_walk::for_each_match(query, tree.root_node(), source.as_bytes(), |m| {
         for cap in m.captures() {
-            let name = super::capture_name(query, cap.index).to_string();
-            out.push((name, cap.node.start_byte(), cap.node.end_byte()));
+            let capture = super::capture_name(query, cap.index);
+            let mut node = cap.node;
+            // The C override keeps the existing enum type tag and labels its members precisely.
+            let kind = match (lang, capture, node.kind()) {
+                ("c", "symbol.enum", "enum_specifier") => "symbol.type",
+                ("c", "symbol.constant", "enumerator") => "symbol.enum_variant",
+                _ => capture,
+            };
+            // TSLP tags C function definitions, while our query tags their declarators. Compare
+            // their name spans so the choice of tag node does not mask a missing function.
+            if lang == "c" && kind == "symbol.function" {
+                node = m
+                    .captures()
+                    .iter()
+                    .find(|c| super::capture_name(query, c.index) == "symbol.name")
+                    .expect("a function tag has a name")
+                    .node;
+            }
+            out.push((kind.to_string(), node.start_byte(), node.end_byte()));
         }
     })
     .expect("query walk");
@@ -111,7 +128,7 @@ fn assert_symbols_keep_the_fallback(lang: &'static str, source: &str) {
         .expect("override compiles")
         .expect("override section");
     let definitions = |q: &Query| -> Vec<_> {
-        captures(q, &tree, source)
+        captures(lang, q, &tree, source)
             .into_iter()
             .filter(|(name, ..)| name.starts_with("symbol."))
             .collect()
@@ -167,6 +184,9 @@ fn c_extraction_yields_macros_includes_and_calls() {
         ("main", super::SymbolKind::Function),
         ("point", super::SymbolKind::Class),
         ("value", super::SymbolKind::Class),
+        ("color", super::SymbolKind::Type),
+        ("RED", super::SymbolKind::EnumVariant),
+        ("GREEN", super::SymbolKind::EnumVariant),
     ] {
         assert!(symbols.contains(&(name.to_string(), kind)), "{name}: {symbols:?}");
     }

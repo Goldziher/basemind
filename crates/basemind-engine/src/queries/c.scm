@@ -1,5 +1,5 @@
 ;; C. An override replaces the TSLP `tags.scm` fallback for every section. The symbols section keeps
-;; the fallback's definition patterns and adds `#define` macros and union definitions; the calls and
+;; the fallback's definitions and adds `#define` macros; the calls and
 ;; imports sections are new, as the fallback has no references. The parity test in
 ;; `src/extract/c_family_parity_tests.rs` holds the override to everything the fallback extracted.
 
@@ -17,6 +17,8 @@
 (type_definition declarator: (type_identifier) @symbol.name) @symbol.type
 
 (enum_specifier name: (type_identifier) @symbol.name) @symbol.type
+
+(enumerator name: (identifier) @symbol.name) @symbol.enum_variant
 
 ;; Object-like and function-like macros: `#define MAX 3`, `#define SQ(x) ((x) * (x))`.
 (preproc_def name: (identifier) @symbol.name) @symbol.macro

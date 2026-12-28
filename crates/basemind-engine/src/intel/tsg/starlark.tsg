@@ -3,10 +3,9 @@
 ;; within one file.
 ;;
 ;; Written for basemind against the grammar pinned in grammar_pins.json (tree-sitter-language-pack
-;; 1.29.0, starlark grammar rev 5654e4512e83f3a3f7dfab3de80715c1e2eea4a4); every node type and
-;; field name below was checked against that grammar's node-types.json. The grammar has the shape
-;; of the Python grammar without classes, imports, `global` and generator expressions, so the
-;; Python rules do not compile against it and these rules are a smaller set of their own.
+;; 1.29.0, starlark grammar rev 5654e4512e83f3a3f7dfab3de80715c1e2eea4a4), with load statements
+;; adapted for the grammar in 2.3.0. Starlark shares much of Python's syntax and has its own `load`
+;; statements. These rules cover the declarations and references that Starlark supports.
 ;;
 ;; The global declarations and the attribute shorthand block follow the stack-graphs conventions
 ;; (github.com/github/stack-graphs, MIT OR Apache-2.0), as adapted in tsg_indexer
@@ -67,7 +66,6 @@ inherit .scope
   (lambda)
   (list_comprehension)
   (dictionary_comprehension)
-  (set_comprehension)
 ] @holder {
   node @holder.scope
 }
@@ -79,7 +77,6 @@ inherit .scope
     (lambda)
     (list_comprehension)
     (dictionary_comprehension)
-    (set_comprehension)
   ] @inner) @parent {
   edge @inner.scope -> @parent.scope
 }
@@ -113,7 +110,7 @@ inherit .scope
 }
 
 ; Assignment, loop and comprehension targets: `x = 1`, `x += 1`, `a, *b = ...`, `[a, b] = ...`,
-; `for x in ...`, `[... for x in ...]`, `(y := 1)`.
+; `for x in ...`, `[... for x in ...]`.
 [
   (assignment left: (identifier) @name)
   (assignment left: (list_splat_pattern (identifier) @name))
@@ -128,7 +125,6 @@ inherit .scope
   (tuple_pattern (list_splat_pattern (identifier) @name))
   (list_pattern (identifier) @name)
   (list_pattern (list_splat_pattern (identifier) @name))
-  (named_expression name: (identifier) @name)
 ] {
   node @name.def
   attr (@name.def) node_definition = @name
@@ -137,20 +133,10 @@ inherit .scope
 }
 
 ; `load("//pkg:file.bzl", "symbol")` binds the string; `load(..., alias = "symbol")` binds the alias.
-(call
-  function: (identifier) @_fn
-  arguments: (argument_list . (string) (string (string_content) @name))
-  (#eq? @_fn "load")) {
-  node @name.def
-  attr (@name.def) node_definition = @name
-  edge @name.scope -> @name.def
-  attr (@name.scope -> @name.def) precedence = 1
-}
-
-(call
-  function: (identifier) @_fn
-  arguments: (argument_list (keyword_argument name: (identifier) @name))
-  (#eq? @_fn "load")) {
+[
+  (load_statement module: (string) (string (string_content) @name))
+  (load_statement (aliased_load alias: (identifier) @name))
+] {
   node @name.def
   attr (@name.def) node_definition = @name
   edge @name.scope -> @name.def
@@ -201,7 +187,6 @@ inherit .scope
   (conditional_expression (identifier) @name)
   (parenthesized_expression (identifier) @name)
   (list (identifier) @name)
-  (set (identifier) @name)
   (tuple (identifier) @name)
   (expression_list (identifier) @name)
   (pair key: (identifier) @name)
@@ -209,9 +194,7 @@ inherit .scope
   (assignment right: (identifier) @name)
   (augmented_assignment left: (identifier) @name)
   (augmented_assignment right: (identifier) @name)
-  (named_expression value: (identifier) @name)
   (return_statement (identifier) @name)
-  (assert_statement (identifier) @name)
   (expression_statement (identifier) @name)
   (if_statement condition: (identifier) @name)
   (elif_clause condition: (identifier) @name)
@@ -220,7 +203,6 @@ inherit .scope
   (for_in_clause right: (identifier) @name)
   (lambda body: (identifier) @name)
   (list_comprehension body: (identifier) @name)
-  (set_comprehension body: (identifier) @name)
 ] {
   node @name.ref
   attr (@name.ref) node_reference = @name

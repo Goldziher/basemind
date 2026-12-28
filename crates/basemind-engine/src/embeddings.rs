@@ -7,6 +7,8 @@ mod failure;
 mod load_failure;
 #[cfg(test)]
 mod offline_tests;
+#[cfg(test)]
+mod ort_tests;
 mod pool;
 #[cfg(any(feature = "documents", feature = "code-search"))]
 mod reranker;
@@ -30,7 +32,7 @@ pub use failure::embed_failure;
 use residency::Use;
 
 use anyhow::{Context, Result, anyhow};
-use xberg::{EmbeddingConfig, EmbeddingModelType};
+use xberg::{EmbedRole, EmbeddingConfig, EmbeddingModelType};
 
 use crate::config::OnnxProvider;
 use crate::scan_retrieval::RetrievalError;
@@ -268,8 +270,9 @@ impl SharedEmbedder {
             show_download_progress: false,
             cache_dir: crate::config::engine::model_cache_dir(),
             acceleration: acceleration(provider),
-            max_embed_duration_secs: Some(60),
+            embed_timeout_secs: 60,
             max_sequence_length: None,
+            dimensions: None,
         };
         let embedder = Self {
             config,
@@ -370,7 +373,7 @@ impl SharedEmbedder {
         load_failure::remember(
             &self.model_name,
             self.run_tracked(Use::Request, move || {
-                let mut results = xberg::embeddings::embed_texts(&[text.as_str()], &config)
+                let mut results = xberg::embeddings::embed_texts(&[text], &config, EmbedRole::Raw)
                     .with_context(|| format!("embed_texts(preset={model})"))?;
                 results
                     .pop()
@@ -397,7 +400,10 @@ impl SharedEmbedder {
         if self.static_backend.is_some() {
             return None;
         }
-        xberg::embeddings::embedding_query_prefix(&self.config).filter(|prefix| !prefix.is_empty())
+        match &self.config.model {
+            EmbeddingModelType::Preset { name } => crate::embed_presets::query_prefix(name),
+            _ => None,
+        }
     }
 
     /// Embed a batch of texts in one call. Returns one `Vec<f32>` of length `self.dim()` per
@@ -445,10 +451,9 @@ impl SharedEmbedder {
             let (config, model) = (self.config.clone(), self.model_name.clone());
             let owned: Vec<String> = window.iter().map(|t| (*t).to_string()).collect();
             let outcome = self.run_tracked(Use::Pass, move || {
-                let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
                 let started = std::time::Instant::now();
-                let embedded = xberg::embeddings::embed_texts(&refs, &config)
-                    .with_context(|| format!("embed_texts(preset={model}, batch={})", refs.len()));
+                let embedded = xberg::embeddings::embed_texts(&owned, &config, EmbedRole::Raw)
+                    .with_context(|| format!("embed_texts(preset={model}, batch={})", owned.len()));
                 crate::embed_observer::observe_batch(started.elapsed());
                 embedded
             })?;
@@ -595,7 +600,7 @@ pub fn rerank(
     preset: &str,
 ) -> Result<Vec<xberg::RerankedDocument>, RetrievalError> {
     rerank_tracked(preset, || {
-        xberg::rerank(query, documents, config).map_err(anyhow::Error::from)
+        xberg::rerank(query, &documents, config).map_err(anyhow::Error::from)
     })
     .map_err(|error| embed_failure(&error))
 }
@@ -733,69 +738,6 @@ mod tests {
         let embedder = SharedEmbedder::load("fast", 2, 8).expect("fast preset");
         let result = embedder.run_on_embed_pool(|| -> u8 { panic!("boom") });
         assert!(result.is_err());
-    }
-
-    #[test]
-    fn provider_setting_maps_onto_xberg_acceleration() {
-        use xberg::core::config::ExecutionProviderType as Provider;
-        assert!(
-            acceleration(OnnxProvider::Auto).is_none(),
-            "auto defers to xberg's platform default"
-        );
-        for (setting, expected) in [
-            (OnnxProvider::Cpu, Provider::Cpu),
-            (OnnxProvider::CoreMl, Provider::CoreMl),
-            (OnnxProvider::Cuda, Provider::Cuda),
-            (OnnxProvider::TensorRt, Provider::TensorRt),
-        ] {
-            assert_eq!(acceleration(setting).expect("pinned provider").provider, expected);
-        }
-        assert_eq!(
-            OnnxProvider::default(),
-            OnnxProvider::Cpu,
-            "the bounded-memory provider is the default"
-        );
-    }
-
-    #[test]
-    fn bound_ort_memory_is_first_call_wins() {
-        bound_ort_memory(2);
-        // A second call with another value is a no-op (it must not clear live engine caches).
-        bound_ort_memory(7);
-    }
-
-    #[test]
-    fn a_one_shot_scan_gives_ort_the_cores_the_embed_pool_leaves() {
-        use EmbedProcess::OneShotScan;
-        // W = max(2, cores / 4) callers plus n - 1 spawned ORT threads add up to the core count.
-        assert_eq!(ort_intra_threads(OneShotScan, 0, 4), 3);
-        assert_eq!(ort_intra_threads(OneShotScan, 0, 10), 9);
-        assert_eq!(ort_intra_threads(OneShotScan, 0, 16), 13);
-        assert_eq!(ort_intra_threads(OneShotScan, 0, 2), 1);
-        assert_eq!(ort_intra_threads(OneShotScan, 0, 1), 1);
-        assert_eq!(ort_intra_threads(OneShotScan, 0, 0), 1);
-    }
-
-    #[test]
-    fn the_daemon_keeps_its_fixed_ort_budget_whatever_is_configured() {
-        assert_eq!(ort_intra_threads(EmbedProcess::Daemon, 0, 16), DAEMON_ORT_THREADS);
-        assert_eq!(ort_intra_threads(EmbedProcess::Daemon, 12, 16), DAEMON_ORT_THREADS);
-    }
-
-    #[test]
-    fn an_interactive_process_keeps_the_embed_pool_width() {
-        assert_eq!(ort_intra_threads(EmbedProcess::Interactive, 0, 16), 4);
-        assert_eq!(ort_intra_threads(EmbedProcess::Interactive, 0, 4), 2);
-        assert_eq!(
-            ort_intra_threads(EmbedProcess::Interactive, 0, rayon::current_num_threads()),
-            resolve_embed_threads(0)
-        );
-    }
-
-    #[test]
-    fn an_explicit_embed_thread_setting_wins_outside_the_daemon() {
-        assert_eq!(ort_intra_threads(EmbedProcess::OneShotScan, 3, 16), 3);
-        assert_eq!(ort_intra_threads(EmbedProcess::Interactive, 6, 4), 6);
     }
 
     fn embed_in_windows<F>(

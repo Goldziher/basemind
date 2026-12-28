@@ -40,7 +40,7 @@
     "./tui": "./tui.js"
   },
   "dependencies": {
-    "@opencode/plugin": "^2.4.4"
+    "@opencode/plugin": "^2.6.7"
   },
   "engines": {
     "node": ">=22"

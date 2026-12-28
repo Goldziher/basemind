@@ -145,7 +145,8 @@ pub fn embed(model: &str, texts: &[&str]) -> Result<Embedded, String> {
             vectors: Vec::new(),
         });
     }
-    let vectors = xberg::embeddings::embed_texts(texts, &config(model))
+    // The host applies any query prefix before sending the batch.
+    let (vectors, _) = xberg::embeddings::embed_texts_with_usage(texts, &config(model), xberg::EmbedRole::Raw)
         .map_err(|error| format!("embedding `{model}`: {error}"))?;
     if vectors.len() != texts.len() {
         return Err(format!(
@@ -192,8 +193,9 @@ fn config(model: &str) -> EmbeddingConfig {
             provider: xberg::core::config::ExecutionProviderType::Cpu,
             device_id: 0,
         }),
-        max_embed_duration_secs: Some(60),
+        embed_timeout_secs: 60,
         max_sequence_length: None,
+        dimensions: None,
     }
 }
 
@@ -226,6 +228,7 @@ fn category_str(category: EntityCategory) -> String {
         Phone => "phone".to_string(),
         Url => "url".to_string(),
         Custom(name) => name,
+        _ => "unknown".to_string(),
     }
 }
 
@@ -250,7 +253,7 @@ pub fn ner(
     let categories: Vec<EntityCategory> = categories.iter().cloned().map(EntityCategory::from).collect();
     let runtime = runtime()?;
     let backend = runtime
-        .block_on(xberg::text::ner::gline::get_or_init_backend(model))
+        .block_on(xberg::text::ner::gline::get_or_init_backend(model, None, None))
         .map_err(|error| match model {
             Some(model) => format!("loading the NER model `{model}`: {error}"),
             None => format!("loading the default NER model: {error}"),
@@ -332,7 +335,7 @@ impl SemanticComponent {
             cache_dir: model_cache_dir(),
             ..Default::default()
         };
-        let scored = xberg::rerank(batch.query.clone(), batch.documents.clone(), &config)
+        let scored = xberg::rerank(batch.query.clone(), &batch.documents, &config)
             .map_err(|error| format!("reranking with `{}`: {error}", batch.model))?;
         let hits = scored
             .into_iter()

@@ -37,7 +37,7 @@ use crate::intel::model::{DegradedReason, ExportEdge, FileResolvedRefs, ImportEd
 use crate::intel::php_mago_members;
 
 /// The mago release the facts are computed with; part of the cache stamp so a bump recomputes them.
-const MAGO_VERSION: &str = "1.65.1";
+const MAGO_VERSION: &str = "1.73.0";
 
 static MAGO_ENABLED: AtomicBool = AtomicBool::new(true);
 static TYPED_ENABLED: AtomicBool = AtomicBool::new(false);

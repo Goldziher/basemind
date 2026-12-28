@@ -50,7 +50,7 @@ fn config(chunked: bool) -> ExtractionConfig {
         use_cache: false,
         ocr_mode: xberg::core::config::OcrMode::Disabled,
         chunking,
-        extraction_timeout_secs: Some(TIMEOUT_SECS),
+        extraction_timeout_secs: TIMEOUT_SECS,
         security_limits: Some(SecurityLimits {
             max_pages: Some(MAX_PAGES),
             max_archive_size: MAX_ARCHIVE_BYTES,

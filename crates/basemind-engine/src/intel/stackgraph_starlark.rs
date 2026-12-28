@@ -17,15 +17,13 @@ use tree_sitter::{Node, Query, QueryCursor};
 
 use crate::intel::model::{ExportEdge, FileResolvedRefs, ImportEdge};
 
-/// `load(label, "symbol")` and `load(label, alias = "symbol")`. The label is the first argument and
-/// a symbol any string after it, as in the rules.
-const IMPORT_QUERY: &str = "(call function: (identifier) @_fn\n\
-        arguments: (argument_list . (string (string_content) @module) (string (string_content) @local @imported))\n\
-        (#eq? @_fn \"load\"))\n\
-     (call function: (identifier) @_fn\n\
-        arguments: (argument_list . (string (string_content) @module)\n\
-            (keyword_argument name: (identifier) @local value: (string (string_content) @imported)))\n\
-        (#eq? @_fn \"load\"))";
+/// `load(label, "symbol")` and `load(label, alias = "symbol")` bind names from the module label.
+const IMPORT_QUERY: &str = "(load_statement\n\
+        module: (string (string_content) @module)\n\
+        (string (string_content) @local @imported))\n\
+     (load_statement\n\
+        module: (string (string_content) @module)\n\
+        (aliased_load alias: (identifier) @local name: (string (string_content) @imported)))";
 
 const EXPORT_QUERY: &str = "(module (function_definition name: (identifier) @export))\n\
      (module (expression_statement (assignment left: (identifier) @export)))";

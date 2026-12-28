@@ -14,7 +14,7 @@ use std::path::Path;
 use oxc_allocator::Allocator;
 use oxc_ast::AstKind;
 use oxc_ast::ast::{Argument, Expression};
-use oxc_parser::Parser;
+use oxc_parser::{ParseOptions, Parser};
 use oxc_semantic::SemanticBuilder;
 use oxc_span::{GetSpan, SourceType};
 use oxc_syntax::module_record::{ExportExportName, ExportImportName, ImportImportName, ModuleRecord};
@@ -97,7 +97,13 @@ pub fn source_type_for_path(path: &Path) -> Option<SourceType> {
 /// out into owned, span-keyed records that the scanner can persist.
 pub fn analyze(source: &str, source_type: SourceType) -> JsAnalysis {
     let allocator = Allocator::default();
-    let parsed = Parser::new(&allocator, source, source_type).parse();
+    let parsed = Parser::new(&allocator, source, source_type)
+        .with_options(ParseOptions {
+            build_module_record: true,
+            ..ParseOptions::default()
+        })
+        .parse();
+    let module_record = parsed.module_record.unwrap_or_else(|| ModuleRecord::new(&allocator));
     let semantic_ret = SemanticBuilder::new().with_build_nodes(true).build(&parsed.program);
     let semantic = semantic_ret.semantic;
     let scoping = semantic.scoping();
@@ -117,8 +123,7 @@ pub fn analyze(source: &str, source_type: SourceType) -> JsAnalysis {
         }
     }
 
-    let mut imports: Vec<JsImport> = parsed
-        .module_record
+    let mut imports: Vec<JsImport> = module_record
         .import_entries
         .iter()
         .filter_map(|entry| {
@@ -138,12 +143,11 @@ pub fn analyze(source: &str, source_type: SourceType) -> JsAnalysis {
             })
         })
         .collect();
-    imports.extend(module_only_imports(&parsed.module_record, &imports));
+    imports.extend(module_only_imports(&module_record, &imports));
     let required = require_imports(source, &semantic, &imports);
     imports.extend(required);
 
-    let exports = parsed
-        .module_record
+    let exports = module_record
         .local_export_entries
         .iter()
         .filter_map(|entry| match &entry.export_name {
@@ -159,7 +163,7 @@ pub fn analyze(source: &str, source_type: SourceType) -> JsAnalysis {
         resolved,
         imports,
         exports,
-        reexports: reexports(&parsed.module_record),
+        reexports: reexports(&module_record),
         had_errors: parsed.fatal_error || !parsed.diagnostics.is_empty(),
     }
 }

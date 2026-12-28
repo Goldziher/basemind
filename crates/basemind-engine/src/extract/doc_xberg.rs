@@ -2,7 +2,7 @@
 
 use xberg::LanguageDetectionConfig;
 use xberg::core::config::processing::{ChunkerType, ChunkingConfig};
-use xberg::core::config::{ConcurrencyConfig, ExtractionConfig, OcrMode};
+use xberg::core::config::{ExtractionConfig, OcrMode};
 use xberg::extractors::security::SecurityLimits;
 
 use super::doc::DocConfig;
@@ -41,12 +41,6 @@ impl DocConfig {
         } else {
             self.xberg_summarization()
         };
-        let bounded = crate::embeddings::resolve_embed_threads(self.embed_max_threads);
-        let concurrency = Some(ConcurrencyConfig {
-            max_threads: Some(bounded),
-            // Defer to `max_threads` for the OCR session count. ~keep
-            max_concurrent_ocr: None,
-        });
         let security_limits = SecurityLimits {
             max_pages: Some(self.max_pages),
             max_archive_size: self.max_archive_bytes,
@@ -74,8 +68,7 @@ impl DocConfig {
             summarization,
             ocr_mode: if disable_ocr { OcrMode::Disabled } else { OcrMode::Auto },
             acceleration: crate::embeddings::acceleration(self.onnx_provider),
-            concurrency,
-            extraction_timeout_secs: Some(self.extraction_timeout_secs),
+            extraction_timeout_secs: self.extraction_timeout_secs,
             security_limits: Some(security_limits),
             // Markdown keeps headings, tables and fences in the content, so the splitter cuts at
             // them and PDF chunks get a section (benchmarks/retrieval/PROBES.md).
@@ -186,6 +179,8 @@ impl DocConfig {
             model: self.ner.model.clone(),
             llm: None,
             custom_labels: self.ner.custom_labels.clone(),
+            acceleration: None,
+            cache_dir: None,
         })
     }
 }

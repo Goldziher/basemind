@@ -27,7 +27,7 @@ enumset = "1.1"
 fxhash = "0.2"
 itertools = "0.16"
 lsp-positions = { package = "basemind-lsp-positions", version = "0.35.0", path = "../lsp-positions" }
-smallvec = { version = "1.16", features = ["union"] }
+smallvec = "2.0"
 thiserror = "2"
 
 [dev-dependencies]

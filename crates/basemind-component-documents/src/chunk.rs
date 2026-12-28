@@ -593,8 +593,7 @@ fn is_distinctive(line: &str) -> bool {
 /// Whether chunks of `mime` are Markdown text, in which an entity or a backslash escape can stand
 /// in prose. Mirrors the core's MIME grouping for the formats this component covers.
 fn decodes_entities(mime: &str) -> bool {
-    let mime = mime.split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
-    !(mime.starts_with("text/") && !mime.contains("markdown") && !mime.contains("mdx"))
+    !matches!(super::group(mime), "text" | "other")
 }
 
 /// `text` with HTML entities decoded outside code: fenced blocks, indented code and inline code

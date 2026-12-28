@@ -28,10 +28,10 @@ toml = "1.2"
 # ~keep rust-analyzer's library crates are published weekly as 0.0.N with no compatibility promise:
 # ~keep every one is pinned to the same exact release, and the API they expose is used only in
 # ~keep `src/rust_analyzer.rs`.
-ra_ap_ide = { version = "=0.0.370", optional = true }
-ra_ap_load-cargo = { version = "=0.0.370", optional = true }
-ra_ap_project_model = { version = "=0.0.370", optional = true }
-ra_ap_vfs = { version = "=0.0.370", optional = true }
+ra_ap_ide = { version = "=0.0.374", optional = true }
+ra_ap_load-cargo = { version = "=0.0.374", optional = true }
+ra_ap_project_model = { version = "=0.0.374", optional = true }
+ra_ap_vfs = { version = "=0.0.374", optional = true }
 
 [dev-dependencies]
 tempfile = "3"

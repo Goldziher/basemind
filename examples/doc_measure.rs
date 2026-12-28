@@ -247,7 +247,7 @@ fn probe(path: &Path, mime: &str, format: &str, pages: &str) {
             insert_page_markers: false,
             ..Default::default()
         }),
-        extraction_timeout_secs: Some(3600),
+        extraction_timeout_secs: 3600,
         ..Default::default()
     };
     let mut input = ExtractInput::from_uri(path.to_string_lossy().into_owned());
@@ -270,7 +270,7 @@ fn probe(path: &Path, mime: &str, format: &str, pages: &str) {
     let source = std::fs::read(path).expect("read source");
     let source = String::from_utf8_lossy(&source);
     let content = &result.content;
-    let chunks = result.chunks.unwrap_or_default();
+    let chunks = result.chunks;
     let count = |keep: &dyn Fn(&xberg::types::Chunk) -> bool| chunks.iter().filter(|c| keep(c)).count();
     let mut kinds: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
     let (mut entity_chunks, mut in_source, mut not_in_source) = (0, 0, 0);

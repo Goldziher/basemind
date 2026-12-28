@@ -272,12 +272,13 @@ pub(crate) fn chunk_document(
             from_source: true,
         });
     }
-    let inputs: Vec<super::text::ChunkInput<'_>> = match result.chunks.as_deref() {
-        Some(chunks) if !linear => chunks.iter().map(super::text::ChunkInput::of_xberg).collect(),
-        _ => crate::extract::doc_guard::linear_chunk_spans(&content, config.max_characters, config.overlap)
+    let inputs: Vec<super::text::ChunkInput<'_>> = if !linear && !result.chunks.is_empty() {
+        result.chunks.iter().map(super::text::ChunkInput::of_xberg).collect()
+    } else {
+        crate::extract::doc_guard::linear_chunk_spans(&content, config.max_characters, config.overlap)
             .into_iter()
             .map(|(start, end)| super::text::ChunkInput::of_span(&content, start, end))
-            .collect(),
+            .collect()
     };
     budget.check()?;
     let embed = embed && inputs.len() <= config.max_chunks_per_document;

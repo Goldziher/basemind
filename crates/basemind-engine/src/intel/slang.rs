@@ -44,7 +44,7 @@ const MAX_REFERENCES: usize = 500_000;
 
 /// The cache stamp of a file resolved by Slang; a file resolved by tree-sitter carries `0`. Bump it
 /// with the exact `slang_solidity` version pinned in `Cargo.toml`.
-const ENGINE_STAMP: u32 = 1;
+const ENGINE_STAMP: u32 = 2;
 
 /// The terminals an `import` path is written as.
 const PATH_LITERALS: [TerminalKind; 2] = [

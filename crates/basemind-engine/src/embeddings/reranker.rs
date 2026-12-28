@@ -57,7 +57,7 @@ impl Reranker for XbergReranker {
         };
         let documents: Vec<String> = docs.iter().map(|doc| (*doc).to_string()).collect();
         super::rerank_tracked(&self.preset, || {
-            xberg::rerank(query.to_string(), documents, &config).map_err(anyhow::Error::from)
+            xberg::rerank(query.to_string(), &documents, &config).map_err(anyhow::Error::from)
         })
         .map(|scored| scored.into_iter().map(|result| (result.index, result.score)).collect())
         .map_err(|error| {

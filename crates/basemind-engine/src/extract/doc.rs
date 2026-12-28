@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use xberg::core::config::ExtractionConfig;
-use xberg::{ExtractInput, extract};
+use xberg::{ExtractInput, ExtractOptions, extract_with_options};
 
 use super::doc_guard::{self, DeadlineError};
 pub(crate) use super::doc_record::admit_to_phase;
@@ -122,13 +122,25 @@ fn run_guarded(
     let mut input = ExtractInput::from_uri(path.to_string_lossy().into_owned());
     input.mime_type = mime_type.map(str::to_string);
     let runtime = extraction_runtime()?;
+    let max_threads = crate::embeddings::resolve_embed_threads(config.embed_max_threads);
+    let options = ExtractOptions::new().with_max_threads(max_threads);
     let ledger = doc_guard::AbandonedThreads::global();
     let stall = doc_guard::stall_ticket(path);
     doc_guard::run_with_deadline(ledger, config.max_abandoned_extractions, budget, move || {
         if let Some(released) = stall.map(doc_guard::wait_out) {
             return Err(released.into());
         }
-        runtime.block_on(extract(input, &krz_config))
+        // The global OCR admission limit follows the first thread budget, with xberg's memory clamp.
+        static CONFIGURE_RUNTIME: std::sync::Once = std::sync::Once::new();
+        CONFIGURE_RUNTIME.call_once(|| {
+            if let Err(error) = xberg::configure_runtime(&xberg::ConcurrencyConfig {
+                max_threads: Some(max_threads),
+                max_concurrent_ocr: None,
+            }) {
+                tracing::warn!(%error, "xberg's runtime was already configured. Applying the extraction thread limit per call.");
+            }
+        });
+        runtime.block_on(extract_with_options(input, &krz_config, &options))
     })
     .map_err(|error| match error {
         DeadlineError::Elapsed => {
@@ -316,16 +328,16 @@ pub(crate) fn extract_unembedded(
     let metadata = metadata_pairs(&result.metadata);
     let processing_warnings = warning_lines(&result.processing_warnings);
 
-    let keywords = keyword_rows(result.extracted_keywords.unwrap_or_default());
+    let keywords = keyword_rows(result.extracted_keywords);
 
-    let mut entities = entity_rows(result.entities.unwrap_or_default());
+    let mut entities = entity_rows(result.entities);
     if chunked.from_source {
         source::place_entities(&chunked.content, &mut entities);
     }
 
     let summary = result.summary.map(summary_row);
 
-    let language_confidences = map_language_confidences(result.detected_language_confidences.unwrap_or_default());
+    let language_confidences = map_language_confidences(result.detected_language_confidences);
 
     let doc = FileMapDoc {
         config_digest: String::new(),
@@ -333,7 +345,7 @@ pub(crate) fn extract_unembedded(
         mime_type: result.mime_type.into_owned(),
         content: chunked.content,
         metadata,
-        detected_languages: result.detected_languages.unwrap_or_default(),
+        detected_languages: result.detected_languages,
         chunks,
         embedding_model: String::new(),
         embedding_dim: 0,
@@ -590,7 +602,7 @@ mod tests {
             !xberg.use_cache,
             "basemind's content-addressed blob cache is the only extraction cache"
         );
-        assert_eq!(xberg.extraction_timeout_secs, Some(42));
+        assert_eq!(xberg.extraction_timeout_secs, 42);
         assert_eq!(security.max_pages, Some(37));
         assert_eq!(chunking.chunker_type, ChunkerType::Markdown);
     }

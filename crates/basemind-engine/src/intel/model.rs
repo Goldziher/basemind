@@ -169,7 +169,9 @@ pub use crate::extract::SCHEMA_VER;
 /// - 66: Kotlin files with a wildcard import (`import a.b.*`) and Rust files with a glob `use` (`use a::b::*;`)
 ///   record the module and the uses no definition binds, so a use binds to the one top-level declaration of that
 ///   name in the module's files.
-pub const RESOLVE_EPOCH: u16 = 66;
+/// - 67: oxc 0.164 changes the JS/TS parser and semantic analysis used to build module and binding facts.
+///   Dart local bindings and Starlark imports follow the updated language-pack grammars.
+pub const RESOLVE_EPOCH: u16 = 67;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
