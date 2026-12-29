@@ -234,7 +234,12 @@ pub(crate) fn store_error(error: &crate::store::StoreError) -> EngineError {
             EngineError::Busy("the file map was rewritten while it was read; retry the call".to_string())
         }
         StoreError::NewerSchema { .. } => EngineError::Unavailable(error.to_string()),
-        StoreError::ViewNotScanned { .. } => EngineError::IndexUnavailable(error.to_string()),
+        StoreError::ViewNotScanned { .. } | StoreError::RevisionViewUnowned { .. } => {
+            EngineError::IndexUnavailable(error.to_string())
+        }
+        StoreError::RevisionViewConflict { .. } | StoreError::RevisionViewRequiresRevision { .. } => {
+            EngineError::InvalidArgument(error.to_string())
+        }
         StoreError::Index(index) => index_error(index),
         StoreError::Encode(_) | StoreError::BlobTooLarge | StoreError::Compression(_) => {
             EngineError::Internal(error.to_string())

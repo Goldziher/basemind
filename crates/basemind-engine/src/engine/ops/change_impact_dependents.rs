@@ -15,7 +15,7 @@ use crate::engine::error::EngineError;
 use crate::engine::files::IndexedFiles;
 use crate::engine::import_graph::{Direction, Tiers, WalkLimits, import_graph};
 use crate::engine::refs::calls::{index_for_refs, run_find_callers};
-use crate::engine::rev_source::{ContentSource, RevSource};
+use crate::engine::rev_source::{ContentSource, RevSource, RevisionRead};
 use crate::engine::types::change_impact::{ChangeImpact, DependentCaller, SymbolDependents};
 use crate::engine::types::refs::{FindCallersParams, ResolutionFilter};
 use crate::engine::workspace::{OpenOptions, Workspace};
@@ -48,6 +48,17 @@ const DIRTY_NOTE: &str = "the working tree is dirty; dependents are read from th
 struct SideIndex<'a> {
     workspace: IndexWorkspace<'a>,
     revision: String,
+    certificate: Option<RevisionRead>,
+    no_import_edges: bool,
+}
+
+impl SideIndex<'_> {
+    fn verify(&self) -> Result<(), EngineError> {
+        if let Some(certificate) = &self.certificate {
+            certificate.verify(&self.workspace.get().store_read(), "code impact")?;
+        }
+        Ok(())
+    }
 }
 
 /// The current workspace when its index already holds the revision, else one opened on a revision
@@ -75,7 +86,6 @@ pub(super) fn attach_dependents(ws: &Workspace, base: &str, head: &str, tiers: T
     let mut head_index: Option<Option<SideIndex<'_>>> = None;
     let mut base_index: Option<Option<SideIndex<'_>>> = None;
     let mut missing: AHashSet<&'static str> = AHashSet::new();
-    let mut no_edges_noted: AHashSet<String> = AHashSet::new();
     let mut noted: AHashSet<String> = AHashSet::new();
     let mut listed = 0;
     for symbol in &mut out.symbols {
@@ -108,7 +118,7 @@ pub(super) fn attach_dependents(ws: &Workspace, base: &str, head: &str, tiers: T
         } else {
             base_index.get_or_insert_with(|| resolve_index(ws, sha))
         };
-        let Some(index) = index.as_ref() else {
+        let Some(index) = index.as_mut() else {
             if missing.insert(side) {
                 out.notes.push(format!(
                     "dependents of {side} symbols were not read: no index holds revision {sha}; run \
@@ -118,25 +128,9 @@ pub(super) fn attach_dependents(ws: &Workspace, base: &str, head: &str, tiers: T
             }
             continue;
         };
-        match dependents_of(
-            index.workspace.get(),
-            &path,
-            &symbol.name,
-            &(symbol.kind),
-            line,
-            tiers,
-            &roles,
-            index.revision.clone(),
-            side,
-        ) {
+        match dependents_of(index, &path, &symbol.name, &symbol.kind, line, tiers, &roles, side) {
             Ok((found, no_edges)) => {
-                if no_edges && no_edges_noted.insert(index.revision.clone()) {
-                    out.notes.push(format!(
-                        "importers of symbols at {} are not listed: that index holds call sites but no resolved \
-                         import edges",
-                        index.revision
-                    ));
-                }
+                index.no_import_edges |= no_edges;
                 symbol.dependents = Some(found);
             }
             Err(error) => {
@@ -147,6 +141,31 @@ pub(super) fn attach_dependents(ws: &Workspace, base: &str, head: &str, tiers: T
             }
         }
         listed += 1;
+    }
+    let mut no_edges_noted = AHashSet::new();
+    for (side, index) in [("head", head_index.flatten()), ("base", base_index.flatten())] {
+        let Some(index) = index else {
+            continue;
+        };
+        if let Err(error) = index.verify() {
+            for symbol in &mut out.symbols {
+                if symbol
+                    .dependents
+                    .as_ref()
+                    .is_some_and(|dependents| dependents.side == side)
+                {
+                    symbol.dependents = None;
+                }
+            }
+            out.notes
+                .push(format!("dependents of {side} symbols were not returned: {error}"));
+        } else if index.no_import_edges && no_edges_noted.insert(index.revision.clone()) {
+            out.notes.push(format!(
+                "importers of symbols at {} are not listed: that index holds call sites but no resolved \
+                 import edges",
+                index.revision
+            ));
+        }
     }
     if is_dirty(ws) && noted.insert(DIRTY_NOTE.to_string()) {
         out.notes.push(DIRTY_NOTE.to_string());
@@ -164,6 +183,8 @@ fn resolve_index<'a>(ws: &'a Workspace, sha: &str) -> Option<SideIndex<'a>> {
         return Some(SideIndex {
             workspace: IndexWorkspace::Current(ws),
             revision: commit,
+            certificate: RevisionRead::capture(&store, "code impact").ok()?,
+            no_import_edges: false,
         });
     }
     let view = view_name_for_rev(short(sha));
@@ -172,6 +193,7 @@ fn resolve_index<'a>(ws: &'a Workspace, sha: &str) -> Option<SideIndex<'a>> {
     if commit != sha {
         return None;
     }
+    let certificate = RevisionRead::capture(&store, "code impact").ok()?;
     let workspace = Workspace::new(
         store,
         ws.root.clone(),
@@ -188,11 +210,18 @@ fn resolve_index<'a>(ws: &'a Workspace, sha: &str) -> Option<SideIndex<'a>> {
     Some(SideIndex {
         workspace: IndexWorkspace::Revision(Box::new(workspace)),
         revision: commit,
+        certificate,
+        no_import_edges: false,
     })
 }
 
 /// The commit an index holds and whether the work tree differed from it at scan time.
 fn provenance_revision(store: &Store) -> Option<(String, bool)> {
+    if store.view.starts_with("rev-") {
+        return crate::scanner_source::certified_view_revision(store)
+            .ok()?
+            .map(|revision| (revision.to_owned(), false));
+    }
     let revision = store.index.provenance.as_ref()?.revision.as_ref()?;
     Some((revision.commit.clone()?, revision.dirty))
 }
@@ -217,17 +246,19 @@ fn is_dirty(ws: &Workspace) -> bool {
     reason = "one symbol's place, its revision and its classifiers"
 )]
 fn dependents_of(
-    ws: &Workspace,
+    index: &SideIndex<'_>,
     path: &RelPath,
     name: &str,
     kind: &str,
     line: u32,
     tiers: Tiers,
     roles: &PathRoles,
-    revision: String,
     side: &'static str,
 ) -> Result<(SymbolDependents, bool), EngineError> {
-    let (mut callers, scanned_more) = callers_of(ws, path, name, kind, line, &revision)?;
+    index.verify()?;
+    let ws = index.workspace.get();
+    let (mut callers, scanned_more) = callers_of(ws, path, name, kind, line, &index.revision)?;
+
     callers.sort_unstable_by(|a, b| a.path.cmp(&b.path).then(a.line.cmp(&b.line)));
     callers.dedup();
     let callers_truncated = scanned_more || callers.len() > CALLERS_MAX;
@@ -247,10 +278,11 @@ fn dependents_of(
     tests.sort_unstable();
     tests.dedup();
 
+    index.verify()?;
     Ok((
         SymbolDependents {
             side: (side).to_string(),
-            revision,
+            revision: index.revision.clone(),
             callers,
             importers,
             tests,

@@ -761,13 +761,15 @@ fn open_store_for_write(
     what: &str,
     holder: LockHolder,
 ) -> Result<Store> {
-    Store::open_with_identity(root, view, holder, identity.clone()).map_err(|err| {
-        if err.is_lock_contention() {
-            anyhow::Error::new(err).context(basemind::store::LOCK_CONTENTION_HELP.to_string())
-        } else {
-            anyhow::Error::new(err).context(format!("open store ({what})"))
-        }
-    })
+    Store::open_with_identity(root, view, holder, identity.clone()).map_err(|err| writer_open_error(err, what))
+}
+
+fn writer_open_error(err: basemind::store::StoreError, what: &str) -> anyhow::Error {
+    if err.is_lock_contention() {
+        anyhow::Error::new(err).context(basemind::store::LOCK_CONTENTION_HELP.to_string())
+    } else {
+        anyhow::Error::new(err).context(format!("open store ({what})"))
+    }
 }
 
 /// Pre-flight the store write lock before a CLI `scan` / `rescan`. When a live basemind process

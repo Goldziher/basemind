@@ -132,7 +132,7 @@ fn preflight_persists_the_emptied_file_map_of_an_index_it_rebuilds_in_place() {
 
     let mut in_place = Store::open_read_only(root, VIEW_WORKING).expect("open read-only");
     assert_eq!(in_place.index.files.len(), 1);
-    let _owed = preflight(&mut in_place).expect("preflight");
+    let _owed = preflight(&mut in_place, &ScanSource::WorkingTree).expect("preflight");
 
     let on_disk = crate::store::read_index(&view_dir).expect("read").expect("a file map");
     assert!(on_disk.files.is_empty(), "no file map vouches for the emptied index");

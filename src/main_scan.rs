@@ -451,7 +451,9 @@ pub(super) fn cmd_scan(
         let sha = repo.resolve_rev(rev_spec).context("resolve rev")?;
         let short = &sha[..7.min(sha.len())];
         let view = basemind::store::view_name_for_rev(short);
-        let mut store = open_store_for_write(root, &identity, &view, "rev", LockHolder::Scan)?;
+        let mut store =
+            Store::open_revision_with_lock(root, &view, identity, basemind::store::SharedLock::default(), &sha)
+                .map_err(|err| writer_open_error(err, "rev"))?;
         render::render_scan_header(&mut out, &format!("rev {short}"), verbosity);
         let report = scan_streaming(
             output,

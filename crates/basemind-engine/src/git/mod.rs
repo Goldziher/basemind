@@ -36,6 +36,8 @@ pub use provider::{BlameOpts, TreeEntry};
 pub use remote::{normalize_remote_url, path_scope_key, scope_key};
 pub use stats::FileStat;
 pub use tracked::TrackedFiles;
+#[cfg(test)]
+pub(crate) use tree_entries::tests::cancel_after_first_header;
 pub use worktree::{BranchInfo, WorktreeInfo};
 
 use std::path::{Path, PathBuf};

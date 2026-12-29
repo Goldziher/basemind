@@ -290,7 +290,7 @@ impl Default for OpenOptions {
 impl Workspace {
     /// Open or create everything a workspace needs under `engine`, and settle the boot scan: run it
     /// when [`WorkspaceSpec::run_boot_scan`] is set. [`Workspace::open_with_plan`] returns the scan
-    /// still owed instead.
+    /// still owed instead. Revision views open read-only; index a revision from the working workspace.
     ///
     /// # Errors
     ///
@@ -307,7 +307,7 @@ impl Workspace {
             source: WorkspaceSource::Path(root),
             view,
             config,
-            options,
+            mut options,
             hooks,
             workspace_id,
             group_id,
@@ -315,6 +315,10 @@ impl Workspace {
             blob_store,
             run_boot_scan,
         } = spec;
+        if view.starts_with("rev-") {
+            options.read_only = true;
+            options.forwards_writes = false;
+        }
         require_process_home(engine)?;
         let config = resolve_config(&root, config)?;
         let identity = StoreIdentity::resolve(&root, workspace_id, group_id);

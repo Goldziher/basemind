@@ -125,3 +125,40 @@ fn isolated_git_home() -> &'static std::path::Path {
     })
     .path()
 }
+
+#[cfg(test)]
+pub(crate) mod git_fixture {
+    use std::path::Path;
+
+    /// Run `git args` in `root` with the host's configuration out of the way.
+    pub(crate) fn git(root: &Path, args: &[&str]) {
+        let output = super::git_command()
+            .args(args)
+            .current_dir(root)
+            .output()
+            .unwrap_or_else(|error| panic!("run git {args:?}: {error}"));
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    /// Write `files` under `root` and commit them with `message`.
+    pub(crate) fn commit(root: &Path, files: &[(&str, &[u8])], message: &str) {
+        for (rel, bytes) in files {
+            let file = root.join(rel);
+            std::fs::create_dir_all(file.parent().expect("parent")).expect("mkdir");
+            std::fs::write(file, bytes).expect("write");
+        }
+        git(root, &["add", "-A"]);
+        git(root, &["commit", "-q", "-m", message]);
+    }
+
+    /// A fresh repository in a directory of its own, with no commit.
+    pub(crate) fn empty_repo() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().expect("tempdir");
+        git(dir.path(), &["init", "-q", "-b", "main"]);
+        dir
+    }
+}

@@ -439,8 +439,8 @@ fn staged_and_rev_scans_do_not_sweep_grep_bloom_rows() {
     assert!(planted(&staged), "a staged scan must not sweep");
     drop(staged);
 
+    // Both views share the group index. Keep the existing row as the revision scan control. ~keep
     let mut rev = Store::open(root, &rev_view).unwrap();
-    plant(&rev);
     scan(
         root,
         &mut rev,

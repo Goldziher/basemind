@@ -372,3 +372,116 @@ fn a_custom_tree_cannot_index_a_path_outside_its_scope() {
     assert!(store.lookup(&parent).is_none(), "a `..` entry is skipped");
     assert_eq!(tree.reads(), vec!["src/a.rs".to_string()], "neither is read");
 }
+
+#[test]
+fn a_wide_revision_list_stops_at_its_deadline() {
+    use std::time::{Duration, Instant};
+
+    let scratch = tempfile::tempdir().expect("tempdir");
+    let root = scratch.path();
+    git(root, &["init", "-q", "-b", "main"]);
+    git(root, &["config", "commit.gpgsign", "false"]);
+    let files = 8_000;
+    for index in 0..files {
+        std::fs::write(root.join(format!("file-{index:04}.txt")), "body\n").unwrap();
+    }
+    git(root, &["add", "."]);
+    git(root, &["commit", "-qm", "wide tree"]);
+    let repo = Arc::new(Repo::discover(root).expect("repo"));
+    assert_eq!(repo.list_paths_rev("HEAD").expect("fixture inventory").len(), files);
+    let source = GitTreeSource::new(repo, "HEAD").expect("source");
+    let deadline = Instant::now() + Duration::from_millis(12);
+    let control = CallControl::new().with_deadline(deadline);
+    let result = source.list(&control);
+    match result {
+        Err(SourceError::Cancelled) => assert!(control.is_stopped()),
+        Ok(list) => {
+            assert_eq!(list.len(), files);
+            assert!(Instant::now() < deadline, "the inventory finished after its deadline");
+        }
+        Err(error) => panic!("inventory failed unexpectedly: {error}"),
+    }
+    let listed = source.list(&CallControl::new()).expect("list without a deadline");
+    assert!(
+        listed
+            .iter()
+            .zip(0..files)
+            .all(|(entry, index)| { entry.path == RelPath::from(format!("file-{index:04}.txt")) && entry.size == 5 })
+    );
+    assert_eq!(listed.len(), files);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_revision_inventory_keeps_breadth_first_blob_and_symlink_order() {
+    use std::os::unix::fs::symlink;
+
+    let scratch = tempfile::tempdir().expect("tempdir");
+    let root = scratch.path();
+    git(root, &["init", "-q", "-b", "main"]);
+    git(root, &["config", "commit.gpgsign", "false"]);
+    std::fs::create_dir(root.join("nested")).unwrap();
+    std::fs::write(root.join("nested/run.sh"), "exit 0\n").unwrap();
+    std::fs::write(root.join("plain.txt"), "plain\n").unwrap();
+    #[cfg(target_os = "linux")]
+    {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+        std::fs::write(root.join(OsStr::from_bytes(b"non-utf8-\xff")), "ignored\n").unwrap();
+    }
+    symlink("plain.txt", root.join("link")).unwrap();
+    git(root, &["add", "."]);
+    git(root, &["update-index", "--chmod=+x", "nested/run.sh"]);
+    git(root, &["commit", "-qm", "mixed tree"]);
+    let repo = Arc::new(Repo::discover(root).expect("repo"));
+    let id = repo.resolve_rev("HEAD").expect("first commit");
+    git(
+        root,
+        &["update-index", "--add", "--cacheinfo", &format!("160000,{id},gitlink")],
+    );
+    git(root, &["commit", "-qm", "add gitlink"]);
+    let source = GitTreeSource::new(repo.clone(), "HEAD").expect("source");
+    let expected = vec!["link", "plain.txt", "nested/run.sh"];
+    assert_eq!(repo.list_paths_rev(source.sha()).unwrap(), expected);
+    let listed = source.list(&control()).expect("list");
+    assert_eq!(
+        listed
+            .into_iter()
+            .map(|entry| (entry.path, entry.size))
+            .collect::<Vec<_>>(),
+        vec![
+            (RelPath::from("link"), 9),
+            (RelPath::from("plain.txt"), 6),
+            (RelPath::from("nested/run.sh"), 7)
+        ]
+    );
+}
+
+#[test]
+fn a_revision_inventory_refuses_a_malformed_tree_component() {
+    use std::{io::Write, process::Stdio};
+
+    let scratch = tempfile::tempdir().expect("tempdir");
+    let root = scratch.path();
+    git(root, &["init", "-q", "-b", "main"]);
+    git(root, &["config", "commit.gpgsign", "false"]);
+    std::fs::write(root.join("valid.txt"), "contents").unwrap();
+    git(root, &["add", "."]);
+    git(root, &["commit", "-qm", "valid"]);
+    let repo = Arc::new(Repo::discover(root).expect("repo"));
+    let blob = gix::ObjectId::from_hex(repo.resolve_rev("HEAD:valid.txt").unwrap().as_bytes()).unwrap();
+    let mut child = crate::testing::git_command()
+        .current_dir(root)
+        .args(["hash-object", "--literally", "-t", "tree", "-w", "--stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("write malformed tree");
+    let mut raw = b"100644 missing/leaf.txt\0".to_vec();
+    raw.extend_from_slice(blob.as_bytes());
+    child.stdin.take().unwrap().write_all(&raw).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    let tree = String::from_utf8(output.stdout).unwrap();
+    let source = GitTreeSource::new(repo, tree.trim()).unwrap();
+    assert!(matches!(source.list(&control()), Err(SourceError::Other(_))));
+}

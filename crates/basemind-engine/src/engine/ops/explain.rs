@@ -19,6 +19,7 @@ use crate::engine::call_control::CallControl;
 use crate::engine::error::EngineError;
 use crate::engine::files::{indexed_file, not_indexed_in};
 use crate::engine::freshness;
+use crate::engine::rev_source::RevSource;
 use crate::engine::timing::elapsed_us;
 use crate::engine::tokens::bytes_to_tokens;
 use crate::engine::types::explain::{ExplainParams, ExplainResponse, TruncatedSection};
@@ -64,11 +65,12 @@ enum Target {
     Name(String),
 }
 
-/// An indexed file as it is now: its outline and bytes, re-extracted when it changed since the scan.
+/// The indexed file's content, or its current working-tree content when that view changed.
 struct Loaded {
     l1: std::sync::Arc<FileMapL1>,
     bytes: Vec<u8>,
     stale: bool,
+    revision: bool,
     language: String,
 }
 
@@ -242,18 +244,31 @@ pub(super) fn kinds_named(ws: &Workspace, name: &str) -> Option<Vec<crate::extra
     pick::kinds_named(ws, name)
 }
 
-/// `path` as it is now.
+/// `path` at the certified revision, or from the checkout for the working and staged views.
 fn load(ws: &Workspace, path: &RelPath) -> Result<Loaded, EngineError> {
-    let (indexed, entry, file) = {
-        let store = ws.store_read();
-        let not_indexed = || not_indexed_in(&store, &ws.root, "code explain", path);
-        let l1 = crate::query::file_outline(&store, path).map_err(|_| not_indexed())?;
-        let entry = store.lookup(path).cloned().ok_or_else(not_indexed)?;
-        (l1, entry, indexed_file(ws, &store, "code explain", path)?)
+    let revision = RevSource::of(ws, "code explain")?;
+    let store = ws.store_read();
+    let not_indexed = || not_indexed_in(&store, &ws.root, "code explain", path);
+    let indexed = crate::query::file_outline(&store, path).map_err(|_| not_indexed())?;
+    let entry = store.lookup(path).cloned().ok_or_else(not_indexed)?;
+    let live = if let Some(revision) = &revision {
+        drop(store);
+        let bytes = revision.load("code explain", path)?;
+        let live = freshness::indexed_bytes((&entry).into(), bytes);
+        if !live.fresh {
+            return Err(EngineError::index_unavailable(format!(
+                "`code explain`: `{path}` in this view does not match the indexed content. Rescan this view and retry."
+            )));
+        }
+        live
+    } else {
+        let file = indexed_file(ws, &store, "code explain", path)?;
+        drop(store);
+        let max_bytes = ws.config.scan.max_file_bytes;
+        freshness::load(&file, (&entry).into(), max_bytes)
+            .map_err(|reason| freshness::unloadable("code explain", path, reason, max_bytes))?
     };
-    let max_bytes = ws.config.scan.max_file_bytes;
-    let live = freshness::load(&file, (&entry).into(), max_bytes)
-        .map_err(|reason| freshness::unloadable("code explain", path, reason, max_bytes))?;
+
     let l1 = if live.fresh {
         std::sync::Arc::new(indexed)
     } else {
@@ -263,6 +278,7 @@ fn load(ws: &Workspace, path: &RelPath) -> Result<Loaded, EngineError> {
         l1,
         bytes: live.bytes,
         stale: !live.fresh,
+        revision: revision.is_some(),
         language: entry.language,
     })
 }
@@ -270,7 +286,8 @@ fn load(ws: &Workspace, path: &RelPath) -> Result<Loaded, EngineError> {
 /// The calls and doc comments of `loaded`, extracted from its current bytes when it is stale. `None`
 /// when the language has no call extraction.
 fn calls_and_docs(ws: &Workspace, path: &RelPath, loaded: &Loaded) -> Option<crate::extract::FileMapL2> {
-    if !loaded.stale {
+    // The lazy L2 loader reads the checkout on a cache miss. Revision calls use verified bytes.
+    if !loaded.stale && !loaded.revision {
         let store = ws.store_read();
         if let Ok(l2) = crate::query::file_outline_l2(&store, path, &ws.root) {
             return Some(l2);

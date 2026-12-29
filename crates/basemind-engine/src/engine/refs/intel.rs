@@ -13,7 +13,8 @@
 
 use crate::engine::error::EngineError;
 use crate::engine::files::{IndexedFiles, indexed_file, not_indexed_in};
-use crate::engine::freshness::load_fresh;
+use crate::engine::freshness::{IndexedStamp, indexed_bytes, load_fresh};
+use crate::engine::rev_source::RevSource;
 use crate::engine::types::refs::{DefinitionLocation, GotoDefinitionParams, GotoDefinitionResponse};
 use crate::engine::workspace::Workspace;
 use crate::intel::model::{DegradedReason, ResolveEngine, ResolvedEdge};
@@ -35,14 +36,20 @@ pub(crate) fn run_goto_definition(
     params: GotoDefinitionParams,
 ) -> Result<GotoDefinitionResponse, EngineError> {
     let max_bytes = ws.config.scan.max_file_bytes;
+    let content = RevSource::of(ws, "code_refs")?;
     // The index is consulted before the file is read, so a path that is not indexed cannot be
     // probed for existence or contents through the errors below.
     let store = ws.store_read();
     let Some(entry) = store.lookup(&params.path) else {
         return Err(not_indexed_in(&store, &ws.root, "code_refs", &params.path));
     };
-    let file = indexed_file(ws, &store, "code_refs", &params.path)?;
-    let source = load_fresh("code_refs", &params.path, &file, entry.into(), max_bytes)?;
+    let source = match &content {
+        Some(content) => load_revision_source(content, &params.path, entry.into())?,
+        None => {
+            let file = indexed_file(ws, &store, "code_refs", &params.path)?;
+            load_fresh("code_refs", &params.path, &file, entry.into(), max_bytes)?
+        }
+    };
     let column = match params.column {
         Some(column) => column,
         None => column_of(&source, &params.path, params.line, &params.name)?,
@@ -75,7 +82,9 @@ pub(crate) fn run_goto_definition(
     } = crate::engine::definition::definition_of_use(&store, &params.path, pos, intra_def);
 
     let definition = match resolved {
-        Some((def_path, def_start)) => definition_location(ws, &store, &params.path, &source, def_path, def_start)?,
+        Some((def_path, def_start)) => {
+            definition_location(ws, &store, content.as_ref(), &params.path, &source, def_path, def_start)?
+        }
         None => None,
     };
 
@@ -102,6 +111,21 @@ pub(crate) fn run_goto_definition(
         ambiguous: Vec::new(),
         notes: Vec::new(),
     })
+}
+
+/// Load the view's bounded source and verify the exact bytes named by the index's offsets.
+pub(super) fn load_revision_source(
+    content: &RevSource,
+    path: &RelPath,
+    stamp: IndexedStamp<'_>,
+) -> Result<Vec<u8>, EngineError> {
+    let live = indexed_bytes(stamp, content.load("code_refs", path)?);
+    if !live.fresh {
+        return Err(EngineError::index_unavailable(format!(
+            "`code_refs`: `{path}` in this view does not match the indexed content. Rescan this view and retry."
+        )));
+    }
+    Ok(live.bytes)
 }
 
 /// What to report when a file has no resolution blob. The scan writes one only for a file that
@@ -201,6 +225,7 @@ fn column_of(source: &[u8], path: &RelPath, line: u32, name: &str) -> Result<u32
 fn definition_location(
     ws: &Workspace,
     store: &crate::store::Store,
+    content: Option<&RevSource>,
     query_path: &RelPath,
     query_source: &[u8],
     def_path: RelPath,
@@ -221,15 +246,24 @@ fn definition_location(
     if &def_path == query_path {
         return Ok(Some(located(query_source, def_path)));
     }
-    let target = store.lookup(&def_path).and_then(|entry| {
-        let file = IndexedFiles::of(ws).indexed_path(&def_path)?;
-        Some((file, entry))
-    });
-    let Some((file, entry)) = target else {
+    let Some(entry) = store.lookup(&def_path) else {
         return Ok(None);
     };
-    let max_bytes = ws.config.scan.max_file_bytes;
-    let def_source = load_fresh("code_refs", &def_path, &file, entry.into(), max_bytes)?;
+    let def_source = match content {
+        Some(content) => load_revision_source(content, &def_path, entry.into())?,
+        None => {
+            let Some(file) = IndexedFiles::of(ws).indexed_path(&def_path) else {
+                return Ok(None);
+            };
+            load_fresh(
+                "code_refs",
+                &def_path,
+                &file,
+                entry.into(),
+                ws.config.scan.max_file_bytes,
+            )?
+        }
+    };
     Ok(Some(located(&def_source, def_path)))
 }
 

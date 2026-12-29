@@ -27,6 +27,7 @@ use parking_lot::Mutex;
 
 use crate::engine::content_pools::{GraphKey, GraphPool, KeyedFile, graph_key};
 use crate::engine::error::EngineError;
+use crate::engine::rev_source::{RevisionRead, read_query_index};
 use crate::engine::workspace::Workspace;
 use crate::index::keys::{EdgeKinds, FileEdge, FileEdges};
 use crate::index::view::IndexView;
@@ -783,8 +784,14 @@ impl GraphCache {
 /// Takes the store read lock while building, so the caller must not hold it.
 pub(crate) fn import_graph(ws: &Workspace) -> Result<Arc<ImportGraph>, EngineError> {
     let generation = ws.cache_generation.load(Ordering::Acquire);
-    ws.import_graph
-        .get_or_build(generation, || build_from(&ws.store_read(), ws.shared_graphs()))
+    let revision = RevisionRead::capture(&ws.store_read(), "import graph")?;
+    let graph = ws
+        .import_graph
+        .get_or_build(generation, || build_from(&ws.store_read(), ws.shared_graphs()))?;
+    if let Some(revision) = revision {
+        revision.verify(&ws.store_read(), "import graph")?;
+    }
+    Ok(graph)
 }
 
 /// [`import_graph`] for a caller that already holds the store read lock (`index_status`), which
@@ -792,8 +799,14 @@ pub(crate) fn import_graph(ws: &Workspace) -> Result<Arc<ImportGraph>, EngineErr
 /// would hold that build back until this caller lets go.
 pub(crate) fn import_graph_held(ws: &Workspace, store: &crate::store::Store) -> Result<Arc<ImportGraph>, EngineError> {
     let generation = ws.cache_generation.load(Ordering::Acquire);
-    ws.import_graph
-        .get_or_build_alone(generation, || build_from(store, ws.shared_graphs()))
+    let revision = RevisionRead::capture(store, "import graph")?;
+    let graph = ws
+        .import_graph
+        .get_or_build_alone(generation, || build_from(store, ws.shared_graphs()))?;
+    if let Some(revision) = revision {
+        revision.verify(store, "import graph")?;
+    }
+    Ok(graph)
 }
 
 /// The graph of `store`'s view: the one `shared` holds for the same content when a host shares
@@ -856,7 +869,7 @@ fn has_resolver(_language: &str) -> bool {
 
 /// The index view the graph reads, or the error naming the fix when this session holds none.
 fn index_view(store: &crate::store::Store) -> Result<Arc<dyn IndexView>, EngineError> {
-    if let Some(view) = store.read_index_view() {
+    if let Some(view) = read_query_index(store, "import graph")? {
         return Ok(view);
     }
     if store.rescan_owed() {

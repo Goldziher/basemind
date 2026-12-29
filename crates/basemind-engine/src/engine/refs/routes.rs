@@ -16,13 +16,15 @@
 //! request, its row is `ambiguous`: two services may expose one path, and the path alone cannot tell
 //! which one answers. URLs built from variables never became call rows, so they are out of reach.
 
-use super::calls::index_for_refs;
+use super::calls::index_for_code_refs;
 use super::calls_scan::{CallScanPage, Kept, SCAN_KEYS_EXAMINED_MAX, scan_calls_where};
+use super::intel::load_revision_source;
 pub(crate) use super::route_table::{RouteDef, Routes};
 use crate::engine::MapCache;
 use crate::engine::error::EngineError;
 use crate::engine::files::{indexed_file, not_indexed_in};
 use crate::engine::freshness::load_fresh;
+use crate::engine::rev_source::RevSource;
 use crate::engine::scope::ChangeScope;
 use crate::engine::types::refs::{DefinitionLocation, GotoDefinitionResponse, ReferenceHit, Resolution};
 use crate::engine::workspace::Workspace;
@@ -389,8 +391,8 @@ const FILE_REQUESTS_MAX: usize = 1_000;
 
 /// `code_refs` relation `definition` for an HTTP request: the route the call named `call` on
 /// `line` of `path` reaches. The call must be on that line; the column plays no part, since the
-/// line and the name pick the call. The line is a line of the indexed file, so a file edited since
-/// the scan is refused, as for any other reference.
+/// line and the name pick the call. The line is a line of the indexed file, so the view's source
+/// must match the indexed bytes.
 ///
 /// The calls come from the callee scan, not the file's call rows: a request and the chained call
 /// around it (`client.get(..).send()`) start at one byte, and the file's rows keep one call per
@@ -405,14 +407,20 @@ pub(crate) fn run_route_definition(
     ws.wait_map_ready();
     let cache = ws.cache.load_full();
     let name = call.name();
+    let content = RevSource::of(ws, "code_refs")?;
     let site = {
         let store = ws.store_read();
         let Some(entry) = store.lookup(&path) else {
             return Err(not_indexed_in(&store, &ws.root, "code_refs", &path));
         };
-        let file = indexed_file(ws, &store, "code_refs", &path)?;
-        load_fresh("code_refs", &path, &file, entry.into(), ws.config.scan.max_file_bytes)?;
-        let idx = index_for_refs(&store)?;
+        match &content {
+            Some(content) => load_revision_source(content, &path, entry.into())?,
+            None => {
+                let file = indexed_file(ws, &store, "code_refs", &path)?;
+                load_fresh("code_refs", &path, &file, entry.into(), ws.config.scan.max_file_bytes)?
+            }
+        };
+        let idx = index_for_code_refs(&store)?;
         let exact = scan_calls_where(
             &*idx,
             &name,

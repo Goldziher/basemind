@@ -5,38 +5,7 @@ use std::sync::Arc;
 
 use super::{RevReadError, RevSource};
 use crate::path::RelPath;
-
-/// Run `git args` in `root` with the host's configuration out of the way.
-pub(crate) fn git(root: &Path, args: &[&str]) {
-    let output = crate::testing::git_command()
-        .args(args)
-        .current_dir(root)
-        .output()
-        .unwrap_or_else(|error| panic!("run git {args:?}: {error}"));
-    assert!(
-        output.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
-
-/// Write `files` under `root` and commit them with `message`.
-pub(crate) fn commit(root: &Path, files: &[(&str, &[u8])], message: &str) {
-    for (rel, bytes) in files {
-        let file = root.join(rel);
-        std::fs::create_dir_all(file.parent().expect("parent")).expect("mkdir");
-        std::fs::write(file, bytes).expect("write");
-    }
-    git(root, &["add", "-A"]);
-    git(root, &["commit", "-q", "-m", message]);
-}
-
-/// A fresh repository in a directory of its own, with no commit.
-pub(crate) fn empty_repo() -> tempfile::TempDir {
-    let dir = tempfile::tempdir().expect("tempdir");
-    git(dir.path(), &["init", "-q", "-b", "main"]);
-    dir
-}
+pub(crate) use crate::testing::git_fixture::{commit, empty_repo, git};
 
 fn source_at(root: &Path, rev: &str, max_bytes: u64) -> RevSource {
     let repo = crate::git::Repo::discover(root).expect("repo");

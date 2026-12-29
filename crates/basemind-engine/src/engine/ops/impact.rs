@@ -9,6 +9,7 @@ use crate::engine::call_control::CallControl;
 use crate::engine::error::EngineError;
 use crate::engine::freshness;
 use crate::engine::import_graph::{DEPTH_MAX, Direction, ImportGraph, NodeId, Tiers, WalkLimits, import_graph};
+use crate::engine::rev_source::{RevisionRead, read_query_index};
 use crate::engine::scope::{ChangeSpec, change_scope};
 use crate::engine::timing::elapsed_us;
 use crate::engine::types::code::kind_to_str;
@@ -54,6 +55,7 @@ impl Workspace {
         if p.depth.is_some_and(|depth| depth == 0 || depth > DEPTH_MAX) {
             return Err(shape(&format!("`depth` is 1 to {DEPTH_MAX}")));
         }
+        let revision = RevisionRead::capture(&self.store_read(), "code impact")?;
         let id_pin = pin_from_symbol_id(self, &mut p)?;
         let limits = WalkLimits::new(p.depth);
         let tiers = tiers(p.include_type_imports, p.include_module_decls, true);
@@ -91,6 +93,9 @@ impl Workspace {
         impact_order::finish(&mut response, &crate::config::PathRoles::from_scan(&self.config.scan));
         response.notice = self.lifecycle_notice();
         response.elapsed_us = elapsed_us(started);
+        if let Some(revision) = revision {
+            revision.verify(&self.store_read(), "code impact")?;
+        }
         Ok(response)
     }
 }
@@ -211,7 +216,7 @@ fn file_target(ws: &Workspace, path: RelPath) -> Result<Targets, EngineError> {
 /// Every file defining `name`, exactly, or only the definition `pin` names.
 fn symbol_target(ws: &Workspace, name: &str, pin: Option<&Pin>) -> Result<Targets, EngineError> {
     let store = ws.store_read();
-    let Some(view) = store.read_index_view() else {
+    let Some(view) = read_query_index(&store, "code impact")? else {
         drop(store);
         return Err(index_not_ready(ws, "code impact").unwrap_or_else(|| {
             EngineError::busy("the symbol lookup needs the index, which another basemind process holds: retry")

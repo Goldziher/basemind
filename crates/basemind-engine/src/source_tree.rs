@@ -55,7 +55,7 @@ impl From<GitError> for SourceError {
 }
 
 /// `Err(Cancelled)` once the caller's control is stopped, so a tree stops between files.
-fn check(control: &CallControl) -> Result<(), SourceError> {
+pub(crate) fn check(control: &CallControl) -> Result<(), SourceError> {
     if control.is_stopped() {
         Err(SourceError::Cancelled)
     } else {
@@ -338,25 +338,7 @@ impl SourceTree for GitTreeSource {
     }
 
     fn list(&self, control: &CallControl) -> Result<Vec<SourceEntry>, SourceError> {
-        check(control)?;
-        let paths = self.repo.list_paths_rev(&self.sha)?;
-        let sizes = self.repo.rev_blob_sizes(&self.sha, paths.iter().map(String::as_str))?;
-        if sizes.len() != paths.len() {
-            return Err(SourceError::Other(format!(
-                "the tree of {} lists {} files but {} have a readable header",
-                self.sha,
-                paths.len(),
-                sizes.len()
-            )));
-        }
-        Ok(paths
-            .into_iter()
-            .zip(sizes)
-            .map(|(path, size)| SourceEntry {
-                path: RelPath::from(path),
-                size,
-            })
-            .collect())
+        self.repo.revision_tree_entries(&self.sha, control)
     }
 
     fn read(&self, rel: &RelPath, max: u64, control: &CallControl) -> Result<Option<Vec<u8>>, SourceError> {

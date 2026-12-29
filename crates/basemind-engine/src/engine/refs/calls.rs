@@ -17,6 +17,7 @@ use crate::engine::error::EngineError;
 use crate::engine::files::{IndexedFiles, Unreadable, not_indexed_in, outside_repository};
 use crate::engine::freshness;
 use crate::engine::ops::{SEARCH_LIMIT_DEFAULT, search_limit};
+use crate::engine::rev_source::{certified_revision, read_query_index};
 use crate::engine::types::code::{kind_to_str, parse_kind};
 use crate::engine::types::refs::{
     DefinitionView, FindCallersParams, FindCallersResponse, FindReferencesParams, FindReferencesResponse, ReferenceHit,
@@ -24,36 +25,40 @@ use crate::engine::types::refs::{
 };
 use crate::engine::types::{LifecycleNotice, SCAN_CAP};
 use crate::index::view::IndexView;
+use crate::store::Store;
 
-/// The index `store` reads, for a `code_refs` relation that scans it (call sites, callers,
-/// implementations); otherwise the refusal naming the fix. A session holds no index when another
-/// process holds it and no daemon serves this one (a CLI command or a second `serve` beside a
-/// writer), or when the index must be rebuilt. The first is marked busy, so the CLI exits `3`. A
-/// daemon-hosted session finds none while the daemon reopens a poisoned handle or after it evicted
-/// the workspace; that too is busy, and a rescan opens the workspace again.
-pub(crate) fn index_for_refs(store: &crate::store::Store) -> Result<std::sync::Arc<dyn IndexView>, EngineError> {
-    if let Some(idx) = store.read_index_view() {
-        return Ok(idx);
-    }
+/// The index a change-impact caller already holds, or the reason it is unavailable.
+pub(crate) fn index_for_refs(store: &Store) -> Result<std::sync::Arc<dyn IndexView>, EngineError> {
+    certified_revision(store, "code_refs")?;
+    store.read_index_view().ok_or_else(|| missing_refs_index(store))
+}
+
+/// Acquire a temporary read-only lease for public `code_refs` on a certified revision.
+pub(crate) fn index_for_code_refs(store: &Store) -> Result<std::sync::Arc<dyn IndexView>, EngineError> {
+    read_query_index(store, "code_refs")?.ok_or_else(|| missing_refs_index(store))
+}
+
+/// A hosted session may briefly lose its index while the daemon reopens it or evicts the workspace.
+fn missing_refs_index(store: &Store) -> EngineError {
     if store.index_source.is_some() {
-        return Err(EngineError::busy(
+        return EngineError::busy(
             "`code_refs`: the daemon released this workspace's index (it is reopening it, or evicted the \
              workspace): retry, or run `index_rescan` to open it again",
-        ));
+        );
     }
     if store.rescan_owed() {
-        return Err(EngineError::index_unavailable(
+        return EngineError::index_unavailable(
             "`code_refs`: the index of this workspace must be rebuilt: run `basemind scan` (MCP: `index_rescan`)",
-        ));
+        );
     }
     #[cfg(all(feature = "comms", any(unix, windows)))]
     let fix = "start the daemon (`basemind comms start`), which then serves the index to every session, or stop \
                the process that holds the lock, then retry";
     #[cfg(not(all(feature = "comms", any(unix, windows))))]
     let fix = "stop the process that holds the lock, then retry";
-    Err(EngineError::busy(format!(
+    EngineError::busy(format!(
         "`code_refs`: another basemind process holds this workspace's index and no daemon serves it: {fix}"
-    )))
+    ))
 }
 
 /// Point-lookup a `Call` value in the index by `(content, start_byte)` and return its

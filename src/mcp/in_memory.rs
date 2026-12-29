@@ -109,10 +109,14 @@ async fn serve_in_memory_configured(
     // Mirror the old in-process `serve` fallback: hold the write lock when free, else open read-only
     // so a SECOND in-memory server on the same repo (e.g. a lean vs full comparison in one test
     // process) still reads the shared index instead of hard-failing on lock contention.
-    let (store, read_only) = match Store::open_with_holder(root, view, LockHolder::Serve) {
-        Ok(store) => (store, false),
-        Err(error) if error.is_lock_contention() => (Store::open_read_only(root, view)?, true),
-        Err(error) => return Err(anyhow::Error::new(error).context("open store")),
+    let (store, read_only) = if view.starts_with("rev-") {
+        (Store::open_read_only(root, view)?, true)
+    } else {
+        match Store::open_with_holder(root, view, LockHolder::Serve) {
+            Ok(store) => (store, false),
+            Err(error) if error.is_lock_contention() => (Store::open_read_only(root, view)?, true),
+            Err(error) => return Err(anyhow::Error::new(error).context("open store")),
+        }
     };
     let (config, repo, git_cache) = build_support_bits(root)?;
     let options = ServerOptions {

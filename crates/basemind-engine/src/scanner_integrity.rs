@@ -15,10 +15,10 @@ use crate::store::{ScanHealth, Store, StoreError};
 /// full-disk latch from an earlier pass (the space check after the walk, [`ensure_scan_space`],
 /// decides whether it is cured), refuse a poisoned handle outright, empty an index that is behind
 /// its file map so the pass rebuilds it, and open the pass's rows ([`open_full_pass`]).
-pub(crate) fn preflight(store: &mut Store) -> Result<UnlistedRows, ScanError> {
+pub(crate) fn preflight(store: &mut Store, source: &ScanSource) -> Result<UnlistedRows, ScanError> {
+    claim_writer(store, source)?;
     crate::scan_evidence::settle_dead_hosts();
     store.retry_vector_store();
-    claim_writer(store)?;
     if let Some(db) = store.index_db.as_ref() {
         db.clear_recoverable_fault();
         if let Some(reason) = db.fatal_fault() {
@@ -115,15 +115,16 @@ fn purge_unlisted_rows(store: &Store, db: &IndexDb) -> Result<(), ScanError> {
 /// The index handle a read-only open took stamps, migrates and sweeps nothing, so a store that just
 /// took the lock drops it and opens the index as a writer does. While a reader still holds a clone
 /// of that handle fjall's lock cannot be taken again, so the scan writes through the handle it has.
-pub(crate) fn claim_writer(store: &mut Store) -> Result<(), ScanError> {
+pub(crate) fn claim_writer(store: &mut Store, source: &ScanSource) -> Result<(), ScanError> {
+    let revision = source.revision_for_view(&store.view)?;
     if store.take_writer_lock()? {
         let on_disk = crate::store_pending::PendingVectors::load(&store.view_dir);
         store.pending_vectors.absorb(on_disk);
-        if store.index_db.as_ref().is_some_and(IndexDb::is_sole_handle) {
+        if revision.is_some() || store.index_db.as_ref().is_some_and(IndexDb::is_sole_handle) {
             store.index_db = None;
         }
     }
-    store.open_index_owed_to_scan()?;
+    store.open_index_owed_to_scan(revision)?;
     Ok(())
 }
 

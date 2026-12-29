@@ -36,6 +36,7 @@ mod enabled {
     use crate::engine::ranked::{
         RANKED_DEPTH, RANKED_FETCH, RANKED_LIMIT_DEFAULT, page_ranked, ranked_offset, ranked_retrieval,
     };
+    use crate::engine::rev_source::RevisionRead;
     use crate::engine::scope::ChangeScope;
     use crate::engine::timing::elapsed_us;
     use crate::engine::types::search::{
@@ -63,6 +64,7 @@ mod enabled {
                 ));
             }
             let started = std::time::Instant::now();
+            let revision = RevisionRead::capture(&self.store_read(), "code_search")?;
             let generation = self.index_generation.load(Ordering::Relaxed);
             let offset = ranked_offset("code_search", p.cursor.as_ref(), generation)?;
             let limit = p.limit.unwrap_or(RANKED_LIMIT_DEFAULT);
@@ -133,6 +135,10 @@ mod enabled {
                 self.token_estimate(),
             );
             ranking.hits = page.hits;
+            if let Some(revision) = revision {
+                revision.verify(&self.store_read(), "code_search")?;
+            }
+
             Ok(CodeSearchPage {
                 ranking,
                 scope_files: scope.as_ref().map(ChangeScope::len),

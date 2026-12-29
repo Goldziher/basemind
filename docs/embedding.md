@@ -48,8 +48,15 @@ store write lock while it runs, so reads block, and it returns the scan's `ScanR
 `EngineError::Unavailable` when the workspace is read-only, hosted by a daemon or not in a git repository, and
 with `EngineError::InvalidArgument` when the revision does not resolve.
 
-Without it, `change_impact` still answers, but its `notes` say `dependents of base symbols were not read: no
-index holds revision <sha>`; index the revision and ask again.
+Use `Workspace::index_revision_with_cancel(rev, &cancel)` with a `basemind_engine::api::ScanCancel`
+when the host needs to cancel a revision scan. Cancellation is cooperative while waiting for the
+store write lock, during inventory, and between files. An active extraction finishes before the scan
+checks the token again. Before the stale-file purge begins, cancellation returns `EngineError::Cancelled`.
+Once the purge starts, the scan finishes publication and returns its actual outcome.
+
+If no index holds the requested revision, `change_impact` still answers and records this in `notes` as
+`dependents of base symbols were not read: no index holds revision <sha>`. Index the revision and retry to include
+those dependents.
 
 ## Identity
 

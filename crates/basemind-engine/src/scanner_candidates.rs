@@ -21,6 +21,7 @@ use crate::config::root_guard::{self, RootRefusal};
 use crate::path::RelPath;
 use crate::scanner::{ScanCancel, ScanError, ScanSource};
 use crate::scanner_filter::{Filters, ignore_walk_builder};
+use crate::source_tree::SourceError;
 
 /// Candidate-count threshold above which the walk emits a visibility warning. Pure observability —
 /// not a bound — so a large-but-legal scan is visible in the logs before it becomes a problem.
@@ -719,10 +720,13 @@ pub(crate) fn candidates_for_source(
     filters: &Filters,
     source: &ScanSource,
     cancel: &ScanCancel,
-) -> Result<Candidates, ScanError> {
-    let (raw, listed, sizes) = match source {
+) -> Result<Option<Candidates>, ScanError> {
+    let revision = matches!(source, ScanSource::Rev { .. });
+    let cancelled = || revision && cancel.is_cancelled();
+    let (mut keys, listed, sizes) = match source {
         ScanSource::WorkingTree => {
-            let walked = walk_candidates(root, config, filters, cancel)?;
+            let mut walked = walk_candidates(root, config, filters, cancel)?;
+            walked.keys.extend(filters.attach_dep_docs(root, config));
             (walked.keys, walked.listed, AHashMap::new())
         }
         _ => {
@@ -730,12 +734,26 @@ pub(crate) fn candidates_for_source(
             let tree = source
                 .tree()
                 .ok_or_else(|| ScanError::Source("the scan source lists no tree".to_string()))?;
-            let entries = tree
-                .list(&control)
-                .map_err(|error| ScanError::Source(error.to_string()))?;
+            let entries = match tree.list(&control) {
+                Ok(entries) => entries,
+                Err(SourceError::Cancelled) if revision => return Ok(None),
+                Err(error) => return Err(ScanError::Source(error.to_string())),
+            };
+            #[cfg(test)]
+            walk_tests::AFTER_LIST.with(|hook| {
+                if let Some(after_list) = hook.take() {
+                    after_list(&entries, cancel);
+                }
+            });
+            if cancelled() {
+                return Ok(None);
+            }
             let mut paths = Vec::with_capacity(entries.len());
             let mut sizes = AHashMap::with_capacity(entries.len());
             for entry in entries {
+                if cancelled() {
+                    return Ok(None);
+                }
                 // A tree the host supplies is untrusted input: an absolute, empty or `..` path would
                 // otherwise reach `IndexedFiles::indexed_path`, which reads an absolute key as a
                 // trusted extra-root file. Only a plain relative path inside the tree is a candidate.
@@ -745,32 +763,31 @@ pub(crate) fn candidates_for_source(
                 let Some(path) = entry.path.as_str() else {
                     continue;
                 };
-                paths.push(path.to_string());
+                if filters.allows(path) && !path.starts_with(crate::config::BASEMIND_DIR) {
+                    paths.push(path.to_string());
+                }
                 sizes.insert(entry.path, entry.size);
             }
             (paths, Vec::new(), sizes)
         }
     };
-    let mut keys: Vec<String> = match source {
-        ScanSource::WorkingTree => {
-            let mut walked = raw;
-            walked.extend(filters.attach_dep_docs(root, config));
-            walked
-        }
-        _ => raw
-            .into_iter()
-            .filter(|rel| filters.allows(rel))
-            .filter(|rel| !rel.starts_with(crate::config::BASEMIND_DIR))
-            .collect(),
-    };
+    if cancelled() {
+        return Ok(None);
+    }
     keys.sort();
+    if cancelled() {
+        return Ok(None);
+    }
     keys.dedup();
-    Ok(Candidates {
+    if cancelled() {
+        return Ok(None);
+    }
+    Ok(Some(Candidates {
         keys,
         listed,
         sizes,
         skipped_non_utf8: 0,
-    })
+    }))
 }
 
 #[cfg(test)]

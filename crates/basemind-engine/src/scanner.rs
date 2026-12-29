@@ -540,7 +540,7 @@ pub(crate) fn scan_with_observer_capped_with_sink(
     let _memory_log = source_root
         .as_deref()
         .map(|root| crate::scan_evidence::MemoryLog::start(root, phase_peaks.clone()));
-    let unlisted = preflight(store)?;
+    let unlisted = preflight(store, &source)?;
     let seed = matches!(source, ScanSource::WorkingTree)
         .then(|| crate::store_seed::donor_files(store, root, config))
         .flatten();
@@ -566,7 +566,12 @@ pub(crate) fn scan_with_observer_capped_with_sink(
         .flatten();
     filters.seed = seed.filter(|_| filters.checkout.is_some());
     advance(&mut breadcrumb, &mut phase_span, &phase_peaks, PHASE_CANDIDATES, None);
-    let walked = candidates_for_source(root, config, &filters, &source, cancel)?;
+    let Some(walked) = candidates_for_source(root, config, &filters, &source, cancel)? else {
+        return Ok(ScanReport {
+            cancelled: true,
+            ..ScanReport::default()
+        });
+    };
     let crate::scanner_candidates::Candidates {
         keys: candidates,
         listed,
@@ -687,6 +692,9 @@ pub(crate) fn scan_with_observer_capped_with_sink(
     }
 
     advance(&mut breadcrumb, &mut phase_span, &phase_peaks, PHASE_PURGE, None);
+    // A revision finished its cancellable work before this purge. Always finish publishing its
+    // file map and rows once the purge starts, so a late cancellation cannot retract coverage. ~keep
+    let revision_commit = matches!(source, ScanSource::Rev { .. });
     // The walk saw every list-only file of a whole working-tree pass, so its set replaces the
     // recorded one: a deleted or newly indexed file leaves it. A staged or revision pass has no
     // stat to record and leaves the working view's set alone.
@@ -800,7 +808,7 @@ pub(crate) fn scan_with_observer_capped_with_sink(
     // is durable but before the resolve pass (which can run for minutes on a large repo). The ~keep
     // batch flushes still run — the completed files' entries are already recorded, and dropping ~keep
     // their rows would leave them tracked-but-rowless (blob-sourced, no inference; bounded). ~keep
-    if cancel.is_cancelled() {
+    if !revision_commit && cancel.is_cancelled() {
         report.cancelled = true;
         flush_vector_lanes(
             store,
@@ -914,7 +922,7 @@ pub(crate) fn scan_with_observer_capped_with_sink(
     // A token tripped during the resolve pass (a client waits for the workspace) ends the pass as
     // soon as the deletions are flushed: the resolve it did not finish is still owed, and the pass
     // that runs next takes it up from the per-file cache. The vector backlog is not worked off here.
-    let yielded = cancel.is_cancelled();
+    let yielded = !revision_commit && cancel.is_cancelled();
     let requeue = if yielded { REQUEUE_PER_INCREMENTAL } else { REQUEUE_ALL };
     flush_vector_lanes(store, config, &filters, &scope, doc_batches, code_batches, requeue)?;
     run_optional_lane(LANE_CODE_REMOVALS, || {
@@ -945,6 +953,9 @@ pub(crate) fn scan_with_observer_capped_with_sink(
         crate::scan_evidence::blobs_verified(&store.basemind_dir);
     }
     settle_embed_progress(store, config, &filters, &source);
+    if !report.cap_hit && !report.cancelled {
+        source.finish_revision_view(store)?;
+    }
     phase_peaks.sample_now();
     report.phase_peaks = phase_peaks.snapshot();
     report.file_map_bytes_written = store.file_map_bytes_written() - file_map_before;

@@ -8,7 +8,7 @@
 
 use std::path::Path;
 
-use super::{HashRefs, Index, KeyOrder, LockHolder, Store, StoreError};
+use super::{HashRefs, Index, KeyOrder, LockHolder, Store, StoreError, ViewOnOpen};
 use crate::index::IndexDb;
 
 /// Why a whole-tree pass is owed: each is a state an incremental pass does not repair.
@@ -54,8 +54,9 @@ pub(crate) fn open_index_for_writer(
     view_dir: &Path,
     index: &mut Index,
     holder: LockHolder,
+    unowned_revision: bool,
 ) -> Result<(IndexDb, bool, bool), StoreError> {
-    super::group::open_index_for_writer(root, identity, view, view_dir, index, holder)
+    super::group::open_index_for_writer(root, identity, view, view_dir, index, holder, unowned_revision)
 }
 
 /// Remove the file map of a view written for an earlier blob store layout, or one of this version
@@ -100,6 +101,74 @@ impl Index {
 }
 
 impl Store {
+    pub(super) fn flush_sealing(&mut self, ends_rows_pass: bool, delta: bool) -> Result<(), StoreError> {
+        crate::scanner_source::fence_revision_flush(self)?;
+        self.pending_vectors.persist(&self.view_dir)?;
+        if let Some(db) = self.index_db.as_ref() {
+            self.index.generation = db.seal_scan(self.index.generation)?;
+        }
+        self.file_map.write(&self.view_dir, &self.index, delta)?;
+        // The record ends only once the map that lists the pass's rows is written: a stop between the
+        // seal and the map write must leave it open, so the next pass looks for the unlisted rows. A
+        // failed map write returns above with the record still open.
+        if ends_rows_pass && let Some(db) = self.index_db.as_ref() {
+            db.end_empty_rows_pass()?;
+        }
+        crate::cache_activity::note_write();
+        self.publish_live_keys();
+        Ok(())
+    }
+
+    /// Open a view (`working`, `staged`, or `rev-<sha7>`). A revision view defers writer recovery
+    /// until a scan supplies and validates its full revision ID.
+    pub fn open(root: &Path, view: &str) -> Result<Self, StoreError> {
+        Self::open_with_holder(root, view, LockHolder::Maintenance)
+    }
+
+    /// Like [`Store::open`] but records which command (`serve` / `watch` / `scan` / `rescan`)
+    /// is taking the lock, so a concurrent acquirer's contention error names the live holder.
+    pub fn open_with_holder(root: &Path, view: &str, holder: LockHolder) -> Result<Self, StoreError> {
+        Self::open_with_identity(root, view, holder, super::StoreIdentity::from_root(root))
+    }
+
+    /// [`Store::open_with_holder`] under a host-supplied `identity`: the cache directory, the lock,
+    /// `status.json`, the group index and the memory store are named by it, not by `root`. The same
+    /// identity opened at two paths reuses one index; two identities at one path never share rows.
+    pub fn open_with_identity(
+        root: &Path,
+        view: &str,
+        holder: LockHolder,
+        identity: super::StoreIdentity,
+    ) -> Result<Self, StoreError> {
+        Self::open_with_lock(root, view, holder, identity, super::SharedLock::default())
+    }
+
+    /// [`Store::open_with_identity`] taking the workspace lock through `lock`: acquired once at open,
+    /// or when a revision view starts a scan, and released when the store drops. A lock that refuses
+    /// fails the open with the store-busy error ([`StoreError::Locked`]).
+    pub fn open_with_lock(
+        root: &Path,
+        view: &str,
+        holder: LockHolder,
+        identity: super::StoreIdentity,
+        lock: super::SharedLock,
+    ) -> Result<Self, StoreError> {
+        Self::open_with_expected_revision(root, view, holder, identity, lock, None)
+    }
+
+    internal_method!(
+        /// Open a revision writer as `revision`, checking ownership before recovering its cache.
+        fn open_revision_with_lock(
+            root: &Path,
+            view: &str,
+            identity: crate::store::StoreIdentity,
+            lock: crate::store::SharedLock,
+            revision: &str,
+        ) -> Result<Self, StoreError> {
+            Self::open_with_expected_revision(root, view, LockHolder::Scan, identity, lock, Some(revision))
+        }
+    );
+
     /// Delete the per-view index of an older release that the writer open found and adopted the
     /// notes of. A scan calls it once its free-space check has passed: the open must not, or a
     /// refused scan would leave no usable index under either release (issue #438). A no-op without
@@ -185,30 +254,60 @@ impl Store {
     /// The open may wipe and rewrite, so it runs under the workspace lock a writer open holds. A
     /// store opened read-only has none: it is taken here and kept, and the scan is refused with
     /// [`StoreError::Locked`] while another process holds it.
-    pub(crate) fn open_index_owed_to_scan(&mut self) -> Result<(), StoreError> {
-        if self.index_db.is_some() {
-            return Ok(());
+    pub(crate) fn open_index_owed_to_scan(&mut self, revision: Option<&str>) -> Result<(), StoreError> {
+        if revision.is_none() && self.view.starts_with("rev-") {
+            return Err(StoreError::RevisionViewRequiresRevision {
+                view: self.view.clone(),
+            });
         }
         self.take_writer_lock()?;
+        let scoped = revision
+            .map(|revision| {
+                let on_open = super::file_map::view_on_open(&self.view_dir);
+                let unowned =
+                    crate::scanner_source::check_revision_open(&self.view, &self.view_dir, revision, &on_open)?;
+                Ok::<_, StoreError>((on_open, unowned))
+            })
+            .transpose()?;
+        if let Some(db) = self.index_db.as_ref() {
+            if let (Some((on_open, unowned)), Some(revision)) = (scoped, revision) {
+                if let ViewOnOpen::Refuse(error) = on_open {
+                    return Err(error);
+                }
+                if unowned
+                    && db
+                        .group
+                        .as_ref()
+                        .is_none_or(|view| view.group.view_has_rows(view.view_id))
+                {
+                    return Err(StoreError::RevisionViewUnowned {
+                        view: self.view.clone(),
+                    });
+                }
+                crate::scanner_source::claim_revision_owner(self, revision)?;
+            }
+            return Ok(());
+        }
+        let (on_open, unowned_revision) =
+            scoped.unwrap_or_else(|| (super::file_map::view_on_open(&self.view_dir), false));
         self.ensure_dirs()?;
-        let mut index = match super::read_index(&self.view_dir) {
-            Ok(Some(index)) => index,
-            Ok(None) => Index::empty(),
-            Err(StoreError::SchemaMismatch { .. }) => {
+        if revision.is_some() && !unowned_revision && !matches!(&on_open, ViewOnOpen::Refuse(_)) {
+            crate::scanner_source::mark_revision_in_progress(&self.view_dir)?;
+        }
+        let mut index = match on_open {
+            ViewOnOpen::Keep(index) => *index,
+            ViewOnOpen::Absent => Index::empty(),
+            ViewOnOpen::OlderSchema { .. } => {
                 self.reset_stale_schema = true;
                 super::wipe_view(&self.view_dir)?;
                 Index::empty()
             }
-            Err(
-                error @ (StoreError::StaleBlobLayout { .. }
-                | StoreError::Decode(_)
-                | StoreError::UnreadableFileMap { .. }),
-            ) => {
+            ViewOnOpen::Discard(error) => {
                 self.reset_stale_schema = true;
                 discard_view_of_a_stale_layout(&self.view_dir, &error)?;
                 Index::empty()
             }
-            Err(error) => return Err(error),
+            ViewOnOpen::Refuse(error) => return Err(error),
         };
         let (index_db, rebuild_needed, legacy_adopted) = open_index_for_writer(
             &self.root,
@@ -217,6 +316,7 @@ impl Store {
             &self.view_dir,
             &mut index,
             super::LockHolder::Rescan,
+            unowned_revision,
         )?;
         self.index = index;
         self.file_map.force_full();
@@ -225,6 +325,9 @@ impl Store {
         self.hash_refs = HashRefs::of(&self.index.files);
         self.key_order = KeyOrder::of(&self.index);
         self.index_db = Some(index_db);
+        if let Some(revision) = revision {
+            crate::scanner_source::claim_revision_owner(self, revision)?;
+        }
         self.flush()
     }
 

@@ -16,6 +16,7 @@ use crate::engine::changed::admits;
 use crate::engine::cursor::Cursor;
 use crate::engine::error::EngineError;
 use crate::engine::filters::{Filters, Tally, grep_selects_no_file, language_of_doc, parse_path, selects_no_file};
+use crate::engine::rev_source::RevSource;
 use crate::engine::scope::ChangeScope;
 use crate::engine::types::files::{
     FileHit, FileList, FilesResponse, FindFilesParams, FindFilesToolParams, IndexedFilter, ListFilesParams, ListedFile,
@@ -47,6 +48,8 @@ impl Workspace {
                 "`find_files`: `min_lines` must be at least 1; omit it to list files of any size.",
             ));
         }
+        let snapshot = self.store_read().revision_snapshot;
+        let revision = RevSource::of(self, "find_files")?;
         let scope = crate::engine::changed::resolve(self, "find_files", p.changed.as_deref())?;
         let mut response = self.find_files_in(p, scope.as_ref())?;
         response.scope_importers_unknown = scope
@@ -54,6 +57,17 @@ impl Workspace {
             .map(|scope| scope.importers_unknown().to_vec())
             .unwrap_or_default();
         response.scope_files = scope.map(|scope| scope.len());
+        if let Some(revision) = revision {
+            let store = self.store_read();
+            if store.revision_snapshot != snapshot
+                || crate::scanner_source::certified_view_revision(&store)? != Some(revision.revision())
+            {
+                return Err(EngineError::index_unavailable(format!(
+                    "`find_files`: view `{}` changed during the search; reopen it after the revision scan completes.",
+                    store.view
+                )));
+            }
+        }
         Ok(response)
     }
 
@@ -128,24 +142,27 @@ pub struct TrackedCache {
 ///
 /// The stamp joins the cursor's snapshot ([`snapshot`]), so a page asked for after `git add` or
 /// `git rm` changed the listing is refused as stale instead of skipping or repeating rows.
-fn unindexed_tracked(ws: &Workspace, cache: &MapCache, generation: u32) -> (Arc<Vec<RelPath>>, u32) {
+fn unindexed_tracked(
+    ws: &Workspace,
+    cache: &MapCache,
+    generation: u32,
+) -> Result<(Arc<Vec<RelPath>>, u32), EngineError> {
     let Some(repo) = ws.repo.as_ref() else {
-        return (Arc::default(), 0);
+        return Ok((Arc::default(), 0));
     };
     if !repo.origin_is_workdir() {
-        return (Arc::default(), 0);
+        return Ok((Arc::default(), 0));
     }
-    let view = ws.store_read().view.clone();
-    if let Some(short) = view.strip_prefix("rev-") {
-        return unindexed_in_revision(cache, repo, short);
+    if let Some(revision) = RevSource::of(ws, "find_files")? {
+        return unindexed_in_revision(cache, repo, revision.revision());
     }
     let mut held = ws.tracked.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let fresh = repo.tracked_files_since(held.tracked.checksum.as_ref());
     match fresh {
         Ok(Some(tracked)) => held.tracked = tracked,
-        Ok(None) if held.generation == generation => return (Arc::clone(&held.unindexed), stamp(&held.tracked)),
+        Ok(None) if held.generation == generation => return Ok((Arc::clone(&held.unindexed), stamp(&held.tracked))),
         Ok(None) => {}
-        Err(_) => return (Arc::default(), 0),
+        Err(_) => return Ok((Arc::default(), 0)),
     }
     let unindexed: Vec<RelPath> = held
         .tracked
@@ -156,19 +173,18 @@ fn unindexed_tracked(ws: &Workspace, cache: &MapCache, generation: u32) -> (Arc<
         .collect();
     held.generation = generation;
     held.unindexed = Arc::new(unindexed);
-    (Arc::clone(&held.unindexed), stamp(&held.tracked))
+    Ok((Arc::clone(&held.unindexed), stamp(&held.tracked)))
 }
 
 /// [`unindexed_tracked`] for a revision view: the files of the revision's own tree, not of today's git
 /// index, that the view holds nowhere. The stamp is the start of the commit id.
-fn unindexed_in_revision(cache: &MapCache, repo: &crate::git::Repo, short: &str) -> (Arc<Vec<RelPath>>, u32) {
-    let Ok(sha) = repo.resolve_rev(short) else {
-        return (Arc::default(), 0);
-    };
-    let Ok(paths) = repo.list_paths_rev(&sha) else {
-        return (Arc::default(), 0);
-    };
-    let mut unindexed: Vec<RelPath> = paths
+fn unindexed_in_revision(
+    cache: &MapCache,
+    repo: &crate::git::Repo,
+    sha: &str,
+) -> Result<(Arc<Vec<RelPath>>, u32), EngineError> {
+    let mut unindexed: Vec<RelPath> = repo
+        .list_paths_rev(sha)?
         .into_iter()
         .map(RelPath::from)
         .filter(|path| !cache.contains(path) && !cache.contains_doc(path) && cache.listed_entry(path).is_none())
@@ -178,7 +194,7 @@ fn unindexed_in_revision(cache: &MapCache, repo: &crate::git::Repo, short: &str)
         .get(..8)
         .and_then(|head| u32::from_str_radix(head, 16).ok())
         .unwrap_or(0);
-    (Arc::new(unindexed), stamp)
+    Ok((Arc::new(unindexed), stamp))
 }
 
 /// The first four bytes of the git index checksum; `0` when the index has none.
@@ -208,7 +224,7 @@ fn run_list_files(
     let cache = ws.cache.load_full();
     let generation = ws.cache_generation.load(Ordering::Relaxed);
     let (tracked, stamp) = if lang_filter.is_none() {
-        unindexed_tracked(ws, &cache, generation)
+        unindexed_tracked(ws, &cache, generation)?
     } else {
         (Arc::default(), 0)
     };
@@ -368,7 +384,7 @@ fn run_find_files(
     let cache = ws.cache.load_full();
     let generation = ws.cache_generation.load(Ordering::Relaxed);
     let (tracked, stamp) = if lang_filter.is_none() {
-        unindexed_tracked(ws, &cache, generation)
+        unindexed_tracked(ws, &cache, generation)?
     } else {
         (Arc::default(), 0)
     };
@@ -666,6 +682,65 @@ fn rank_and_cut(scored: &mut Vec<(u32, &RelPath)>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn revision_workspace() -> (tempfile::TempDir, Workspace) {
+        use crate::api::{Engine, EngineConfig, WorkspaceSpec};
+        use crate::engine::rev_source::tests::{commit, empty_repo};
+
+        let root = empty_repo();
+        commit(root.path(), &[("lib.rs", b"fn fixture() {}\n")], "first");
+        let engine = Engine::new(EngineConfig::clone(&crate::config::engine::current())).unwrap();
+        Workspace::open(&engine, WorkspaceSpec::path(root.path()))
+            .unwrap()
+            .index_revision("HEAD")
+            .unwrap();
+        let repo = crate::git::Repo::discover(root.path()).unwrap();
+        let sha = repo.resolve_rev("HEAD").unwrap();
+        let view = crate::store::view_name_for_rev(&sha[..7]);
+        let reader = Workspace::open(&engine, WorkspaceSpec::path(root.path()).view(&view)).unwrap();
+        (root, reader)
+    }
+
+    #[test]
+    fn a_revision_fence_during_tracked_inventory_refuses_list_and_fuzzy_results() {
+        let (_root, reader) = revision_workspace();
+        assert!(RevSource::of(&reader, "find_files").unwrap().is_some());
+        crate::scanner_source::mark_revision_in_progress(&reader.store_read().view_dir).unwrap();
+
+        for request in ["{}", r#"{"query":"missing"}"#] {
+            let result = reader.find_files_in(serde_json::from_str(request).unwrap(), None);
+            assert!(matches!(result, Err(EngineError::IndexUnavailable(_))), "{request}");
+        }
+    }
+
+    #[test]
+    fn a_revision_fence_during_budgeting_refuses_the_completed_page() {
+        #[derive(Debug)]
+        struct Fence(std::path::PathBuf);
+
+        impl crate::api::TokenEstimate for Fence {
+            fn estimate_bytes(&self, bytes: u64) -> u64 {
+                crate::scanner_source::mark_revision_in_progress(&self.0).unwrap();
+                bytes
+            }
+        }
+
+        for request in ["{}", r#"{"query":"lib"}"#, r#"{"min_lines":1}"#] {
+            let (_root, reader) = revision_workspace();
+            let parse = || serde_json::from_str(request).unwrap();
+            assert!(!reader.find_files(parse()).unwrap().files.rows.is_empty(), "{request}");
+            let view = reader.store_read().view_dir.clone();
+            assert!(reader.set_token_estimate(Arc::new(Fence(view))));
+
+            let result = reader.find_files(parse());
+            assert!(
+                crate::scanner_source::revision_snapshot(&reader.store_read().view_dir)
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(matches!(result, Err(EngineError::IndexUnavailable(_))), "{request}");
+        }
+    }
 
     #[test]
     fn list_limit_under_cap_is_not_clamped() {

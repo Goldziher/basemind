@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 use crate::engine::error::EngineError;
 use crate::engine::pick::line_span;
+use crate::engine::rev_source::{RevisionRead, read_query_index};
 use crate::engine::types::code::kind_to_str;
 use crate::engine::types::explain::{ExplainCommit, ExplainDefinition, ExplainIndirectCaller, ExplainResponse};
 use crate::engine::types::git::GitLogResult;
@@ -446,7 +447,9 @@ pub(in crate::engine::ops) fn callees_of(
     name: &str,
     line: u32,
 ) -> Result<Vec<Callee>, String> {
+    let revision = RevisionRead::capture(&ws.store_read(), "code explain").map_err(|error| error.to_string())?;
     let moved = || format!("`{path}` changed since the scan and no longer holds `{name}` at line {line}: rescan");
+
     let chosen = match super::pick::symbol_named_at(ws, path.clone(), name, line) {
         Ok(chosen) => chosen,
         Err(_) if load(ws, path).is_ok_and(|loaded| loaded.stale) => return Err(moved()),
@@ -457,9 +460,8 @@ pub(in crate::engine::ops) fn callees_of(
         return Err(moved());
     }
     let l2 = calls_and_docs(ws, path, loaded).ok_or_else(|| format!("no call extraction for {}", loaded.language))?;
-    let view = ws
-        .store_read()
-        .read_index_view()
+    let view = read_query_index(&ws.store_read(), "code explain")
+        .map_err(|error| error.to_string())?
         .ok_or_else(|| "the index is held by another basemind process: retry".to_string())?;
     let bindings = crate::intel::resolve::supports(&loaded.language) && !loaded.stale;
     let mut seen = AHashSet::new();
@@ -490,6 +492,11 @@ pub(in crate::engine::ops) fn callees_of(
                 site_line: line_of_byte(&loaded.bytes, site.start_byte),
             });
         }
+    }
+    if let Some(revision) = revision {
+        revision
+            .verify(&ws.store_read(), "code explain")
+            .map_err(|error| error.to_string())?;
     }
     Ok(callees)
 }

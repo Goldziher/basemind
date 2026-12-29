@@ -12,6 +12,7 @@
 use ahash::AHashSet;
 
 use super::filters::Filters;
+use super::rev_source::read_query_index;
 use super::scope::ChangeScope;
 use super::types::refs::{CodeRefsParams, CodeRefsResult};
 use super::types::search::{CodeSearchHit, CodeSearchRanking, HitEvidence, LaneUnavailable};
@@ -409,7 +410,7 @@ fn fjall_lanes(
 ) -> Result<LaneOutcome, EngineError> {
     let rescan_owed = {
         let store = ws.store_read();
-        if let Some(db) = store.read_index_view() {
+        if let Some(db) = read_query_index(&store, "code_search")? {
             let ranked = match within {
                 Some(allow) => bm25_search_within(&*db, query, limit, allow),
                 None => bm25_search(&*db, query, limit),

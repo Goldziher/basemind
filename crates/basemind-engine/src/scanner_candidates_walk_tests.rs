@@ -7,6 +7,34 @@ use super::*;
 use crate::config::ConfigV1;
 use crate::scanner::{EmbedMode, ScanSource, scan};
 use crate::store::{Store, VIEW_WORKING, init_isolated_cache};
+use crate::testing::git_fixture::{commit, empty_repo};
+
+type AfterList = fn(&[crate::source_tree::SourceEntry], &ScanCancel);
+
+thread_local! {
+    pub(super) static AFTER_LIST: std::cell::Cell<Option<AfterList>> = const { std::cell::Cell::new(None) };
+}
+
+#[test]
+fn a_revision_candidate_walk_can_stop_after_inventory_completes() {
+    let fixture = empty_repo();
+    let root = fixture.path();
+    commit(root, &[("lib.rs", b"fn fixture() {}\n")], "revision");
+    let repo = std::sync::Arc::new(crate::git::Repo::discover(root).unwrap());
+    let sha = repo.resolve_rev("HEAD").unwrap();
+    let config = Config::with_defaults();
+    let filters = filters_for(&config);
+    let cancel = ScanCancel::new();
+    AFTER_LIST.set(Some(|entries, cancel| {
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].path.as_str(), Some("lib.rs"));
+        cancel.cancel();
+    }));
+    let candidates = candidates_for_source(root, &config, &filters, &ScanSource::Rev { repo, sha }, &cancel)
+        .expect("walk revision candidates");
+    assert!(cancel.is_cancelled(), "the inventory hook must trip the token");
+    assert!(candidates.is_none(), "projected the inventory after cancellation");
+}
 
 fn filters_for(config: &Config) -> Filters {
     Filters::build(config, Vec::new(), crate::scan_retrieval::Retrieval::none()).expect("filters")
