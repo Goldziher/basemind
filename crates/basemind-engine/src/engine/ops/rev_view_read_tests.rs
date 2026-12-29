@@ -229,6 +229,133 @@ fn find_files_in_a_revision_view_lists_the_revisions_tree_not_the_git_index() {
     );
 }
 
+#[test]
+fn code_refs_reads_a_certified_revision_without_retaining_a_query_lease() {
+    use crate::api::{Engine, EngineConfig, WorkspaceSpec};
+    use crate::engine::error::EngineError;
+    use crate::engine::types::refs::CodeRefsResult;
+
+    init_isolated_cache();
+    let repo = empty_repo();
+    let root = repo.path();
+    const CALL_PREFIX: &str = "pub fn caller() { /*é*/ ";
+    commit(
+        root,
+        &[(
+            FILE,
+            format!("pub fn alpha() {{}}\n{CALL_PREFIX}alpha(); }}\n").as_bytes(),
+        )],
+        "indexed call",
+    );
+    let engine = Engine::new(EngineConfig::clone(&crate::config::engine::current())).unwrap();
+    let revision = crate::git::Repo::discover(root).unwrap().resolve_rev("HEAD").unwrap();
+    let view = view_name_for_rev(&revision[..7]);
+    let scan = || {
+        Workspace::open(&engine, WorkspaceSpec::path(root))
+            .unwrap()
+            .index_revision(&revision)
+            .unwrap();
+    };
+    scan();
+    std::fs::write(root.join(FILE), "pub fn replacement() {}\n").unwrap();
+
+    let open = || Workspace::open(&engine, WorkspaceSpec::path(root).view(&view)).unwrap();
+    let query = |reader: &Workspace| reader.code_refs(serde_json::from_str(r#"{"name":"alpha"}"#).unwrap());
+    let assert_call = |reader| {
+        let CodeRefsResult::References(answer) = query(reader).expect("query the certified revision") else {
+            panic!("expected references");
+        };
+        let hits: Vec<_> = answer
+            .hits
+            .iter()
+            .map(|hit| (hit.path.as_str(), hit.line, hit.stale))
+            .collect();
+        assert_eq!(hits, [(Some(FILE), 2, false)]);
+    };
+    let reader = open();
+    assert!(reader.store_read().read_index_view().is_none());
+    assert!(matches!(
+        crate::engine::refs::calls::index_for_refs(&reader.store_read()),
+        Err(EngineError::Busy(_))
+    ));
+    assert_call(&reader);
+    let CodeRefsResult::References(answer) = reader
+        .code_refs(serde_json::from_str(r#"{"name":"alpha","encoding":"utf16"}"#).unwrap())
+        .expect("encode columns from the committed bytes")
+    else {
+        panic!("expected references");
+    };
+    assert_eq!(answer.hits.len(), 1);
+    assert_eq!(answer.hits[0].column as usize, CALL_PREFIX.encode_utf16().count());
+    let CodeRefsResult::Callers(answer) = reader
+        .code_refs(serde_json::from_value(serde_json::json!({"name": "alpha", "path": FILE})).unwrap())
+        .expect("query callers using the committed definition")
+    else {
+        panic!("expected callers");
+    };
+    let hits: Vec<_> = answer
+        .hits
+        .iter()
+        .map(|hit| (hit.path.as_str(), hit.line, hit.stale))
+        .collect();
+    assert_eq!(hits, [(Some(FILE), 2, false)]);
+    assert!(reader.store_read().read_index_view().is_none());
+
+    crate::scanner_source::mark_revision_in_progress(&reader.store_read().view_dir).unwrap();
+    assert!(matches!(query(&reader), Err(EngineError::IndexUnavailable(_))));
+    scan();
+    assert!(matches!(query(&reader), Err(EngineError::IndexUnavailable(_))));
+    assert_call(&open());
+}
+
+#[test]
+fn code_refs_reads_a_certified_http_route_definition() {
+    use crate::api::{Engine, EngineConfig, WorkspaceSpec};
+    use crate::engine::types::refs::{CodeRefsResult, Resolution};
+
+    init_isolated_cache();
+    let repo = empty_repo();
+    let root = repo.path();
+    commit(
+        root,
+        &[
+            (
+                "server.rs",
+                b"pub fn app() -> Router {\n    Router::new().route(\"/users/{id}\", get(show_user))\n}\n",
+            ),
+            (
+                "client.rs",
+                b"pub async fn call() {\n    reqwest::get(\"https://example.invalid/users/42\").await;\n}\n",
+            ),
+        ],
+        "indexed route",
+    );
+    let engine = Engine::new(EngineConfig::clone(&crate::config::engine::current())).unwrap();
+    let revision = crate::git::Repo::discover(root).unwrap().resolve_rev("HEAD").unwrap();
+    Workspace::open(&engine, WorkspaceSpec::path(root))
+        .unwrap()
+        .index_revision(&revision)
+        .unwrap();
+    let view = view_name_for_rev(&revision[..7]);
+    let reader = Workspace::open(&engine, WorkspaceSpec::path(root).view(&view)).unwrap();
+    assert!(reader.store_read().read_index_view().is_none());
+
+    let CodeRefsResult::Definition(answer) = reader
+        .code_refs(
+            serde_json::from_str(r#"{"name":"GET /users/42","relation":"definition","path":"client.rs","line":2}"#)
+                .unwrap(),
+        )
+        .expect("query the certified HTTP route")
+    else {
+        panic!("expected a route definition");
+    };
+    let definition = answer.definition.expect("the committed route");
+    assert_eq!(definition.path.as_str(), Some("server.rs"));
+    assert_eq!(definition.line, 2);
+    assert_eq!(answer.resolution, Some(Resolution::PathMatch));
+    assert!(reader.store_read().read_index_view().is_none());
+}
+
 /// A workspace over the staged view: the git index holds `STAGED`, the working tree `V2`.
 fn staged_view() -> (tempfile::TempDir, Workspace) {
     init_isolated_cache();

@@ -16,7 +16,7 @@
 //! request, its row is `ambiguous`: two services may expose one path, and the path alone cannot tell
 //! which one answers. URLs built from variables never became call rows, so they are out of reach.
 
-use super::calls::index_for_refs;
+use super::calls::index_for_code_refs;
 use super::calls_scan::{CallScanPage, Kept, SCAN_KEYS_EXAMINED_MAX, scan_calls_where};
 pub(crate) use super::route_table::{RouteDef, Routes};
 use crate::engine::MapCache;
@@ -412,7 +412,7 @@ pub(crate) fn run_route_definition(
         };
         let file = indexed_file(ws, &store, "code_refs", &path)?;
         load_fresh("code_refs", &path, &file, entry.into(), ws.config.scan.max_file_bytes)?;
-        let idx = index_for_refs(&store)?;
+        let idx = index_for_code_refs(&store)?;
         let exact = scan_calls_where(
             &*idx,
             &name,

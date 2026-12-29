@@ -10,12 +10,15 @@ use crate::engine::cursor::Cursor;
 use crate::engine::error::EngineError;
 use crate::engine::files::IndexedFiles;
 use crate::engine::positions::utf16_column;
-use crate::engine::refs::calls::{index_for_refs, run_find_callers, run_find_references};
+use crate::engine::refs::calls::{
+    certified_refs_revision, index_for_code_refs, revision_unavailable, run_find_callers, run_find_references,
+};
 use crate::engine::refs::graph::{GraphPage, run_cycles, run_graph_importers};
 use crate::engine::refs::impls::run_find_implementations;
 use crate::engine::refs::intel::run_goto_definition;
 use crate::engine::refs::matching::Matching;
 use crate::engine::refs::routes::{Endpoint, run_route_definition};
+use crate::engine::rev_source::ContentSource;
 use crate::engine::stale::flag_listed;
 use crate::engine::types::code::{Encoding, SymbolSpan};
 use crate::engine::types::refs::{
@@ -85,7 +88,18 @@ impl Workspace {
     /// before any index read, and again before the lookup the relation runs.
     pub fn code_refs_until(&self, p: CodeRefsParams, control: &CallControl) -> Result<CodeRefsResult, EngineError> {
         control.check()?;
-        code_refs(self, p, control)
+        let revision = {
+            let store = self.store_read();
+            certified_refs_revision(&store)?.map(|revision| (revision.to_owned(), store.revision_snapshot))
+        };
+        let answer = code_refs(self, p, control)?;
+        if let Some((revision, snapshot)) = revision {
+            let store = self.store_read();
+            if store.revision_snapshot != snapshot || certified_refs_revision(&store)? != Some(revision.as_str()) {
+                return Err(revision_unavailable(&store));
+            }
+        }
+        Ok(answer)
     }
 }
 
@@ -210,7 +224,7 @@ fn code_refs(ws: &Workspace, mut p: CodeRefsParams, control: &CallControl) -> Re
                 None => None,
             };
             ws.wait_map_ready();
-            let idx = index_for_refs(&ws.store_read())?;
+            let idx = index_for_code_refs(&ws.store_read())?;
             let cache = ws.cache.load_full();
             run_find_implementations(
                 &*idx,
@@ -275,7 +289,7 @@ fn code_refs(ws: &Workspace, mut p: CodeRefsParams, control: &CallControl) -> Re
         }
         Relation::Cycles => unreachable!("answered above"),
     }?;
-    finish_answer(ws, encoding, &mut answer);
+    finish_answer(ws, encoding, &mut answer)?;
     Ok(answer)
 }
 
@@ -318,11 +332,12 @@ fn run_call_sites(
         }
         None => {
             ws.wait_map_ready();
-            let idx = index_for_refs(&ws.store_read())?;
+            let content = ContentSource::of(ws, "code_refs")?;
+            let idx = index_for_code_refs(&ws.store_read())?;
             let cache = ws.cache.load_full();
             let references = run_find_references(
                 &*idx,
-                IndexedFiles::of(ws),
+                IndexedFiles::of(ws).at_content(content.as_ref()),
                 &cache,
                 FindReferencesParams {
                     name: p.name,
@@ -355,11 +370,18 @@ fn run_call_sites(
 
 /// Fill `symbol_id`, `qualified_name` and `span` on the rows that name a definition, then write every
 /// column the answer carries in `encoding`'s unit.
-fn finish_answer(ws: &Workspace, encoding: Encoding, answer: &mut CodeRefsResult) {
+fn finish_answer(ws: &Workspace, encoding: Encoding, answer: &mut CodeRefsResult) -> Result<(), EngineError> {
     enrich_rows(ws, answer);
     if encoding != Encoding::Utf8 {
-        encode_columns(ws, answer);
+        let revision_view = ws.store_read().view().starts_with("rev-");
+        let content = if revision_view {
+            ContentSource::of(ws, "code_refs")?
+        } else {
+            None
+        };
+        encode_columns(ws, content.as_ref(), answer);
     }
+    Ok(())
 }
 
 /// Add the stable identity to the definition rows that were resolved from a byte offset: the
@@ -473,14 +495,16 @@ fn enrich_implementation(ws: &Workspace, hit: &mut ImplementationHit) {
 /// still knows about it, and `stale` makes the answer say so.
 struct Sources<'a> {
     ws: &'a Workspace,
+    content: Option<&'a ContentSource>,
     loaded: ahash::AHashMap<RelPath, Option<Vec<u8>>>,
     stale: bool,
 }
 
 impl<'a> Sources<'a> {
-    fn new(ws: &'a Workspace) -> Self {
+    fn new(ws: &'a Workspace, content: Option<&'a ContentSource>) -> Self {
         Self {
             ws,
+            content,
             loaded: ahash::AHashMap::new(),
             stale: false,
         }
@@ -488,7 +512,10 @@ impl<'a> Sources<'a> {
 
     fn source(&mut self, path: &RelPath) -> Option<&[u8]> {
         if !self.loaded.contains_key(path) {
-            let loaded = read_indexed_source(self.ws, path);
+            let loaded = match self.content {
+                Some(content) => content.read(path).ok(),
+                None => read_indexed_source(self.ws, path),
+            };
             if loaded.is_none() {
                 self.stale = true;
             }
@@ -512,8 +539,8 @@ const STALE_ENCODING_NOTE: &str = "`encoding` did not apply to rows in files edi
      their byte column";
 
 /// Write every column of `answer` in UTF-16 code units.
-fn encode_columns(ws: &Workspace, answer: &mut CodeRefsResult) {
-    let mut sources = Sources::new(ws);
+fn encode_columns(ws: &Workspace, content: Option<&ContentSource>, answer: &mut CodeRefsResult) {
+    let mut sources = Sources::new(ws, content);
     match answer {
         CodeRefsResult::References(response) => encode_hits(&mut sources, &mut response.hits),
         CodeRefsResult::Callers(response) => {
@@ -613,13 +640,19 @@ fn encode_span(sources: &mut Sources<'_>, path: &RelPath, span: &mut SymbolSpan)
 /// store ([`run_find_callers`]).
 fn run_callers(ws: &Workspace, params: FindCallersParams) -> Result<FindCallersResponse, EngineError> {
     ws.wait_map_ready();
+    let content = ContentSource::of(ws, "code_refs")?;
     let cache = ws.cache.load_full();
     let mut callers = {
         let store = ws.store_read();
-        let idx = index_for_refs(&store)?;
-        run_find_callers(&store, &*idx, IndexedFiles::of(ws), &cache, params, || {
-            ws.lifecycle_notice()
-        })?
+        let idx = index_for_code_refs(&store)?;
+        run_find_callers(
+            &store,
+            &*idx,
+            IndexedFiles::of(ws).at_content(content.as_ref()),
+            &cache,
+            params,
+            || ws.lifecycle_notice(),
+        )?
     };
     flag_listed(ws, &cache, &mut callers.hits);
     Ok(callers)

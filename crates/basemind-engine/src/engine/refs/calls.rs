@@ -24,6 +24,23 @@ use crate::engine::types::refs::{
 };
 use crate::engine::types::{LifecycleNotice, SCAN_CAP};
 use crate::index::view::IndexView;
+use crate::store::Store;
+
+pub(crate) fn certified_refs_revision(store: &Store) -> Result<Option<&str>, EngineError> {
+    if !store.view().starts_with("rev-") {
+        return Ok(None);
+    }
+    crate::scanner_source::certified_view_revision(store)?
+        .map(Some)
+        .ok_or_else(|| revision_unavailable(store))
+}
+
+pub(crate) fn revision_unavailable(store: &Store) -> EngineError {
+    EngineError::index_unavailable(format!(
+        "`code_refs`: view `{}` has no verified completed revision for this reader; scan the revision and reopen it.",
+        store.view()
+    ))
+}
 
 /// The index `store` reads, for a `code_refs` relation that scans it (call sites, callers,
 /// implementations); otherwise the refusal naming the fix. A session holds no index when another
@@ -31,7 +48,17 @@ use crate::index::view::IndexView;
 /// writer), or when the index must be rebuilt. The first is marked busy, so the CLI exits `3`. A
 /// daemon-hosted session finds none while the daemon reopens a poisoned handle or after it evicted
 /// the workspace; that too is busy, and a rescan opens the workspace again.
-pub(crate) fn index_for_refs(store: &crate::store::Store) -> Result<std::sync::Arc<dyn IndexView>, EngineError> {
+pub(crate) fn index_for_refs(store: &Store) -> Result<std::sync::Arc<dyn IndexView>, EngineError> {
+    certified_refs_revision(store)?;
+    refs_index(store, None)
+}
+
+/// Acquire a temporary read-only lease for public `code_refs` on a certified revision.
+pub(crate) fn index_for_code_refs(store: &Store) -> Result<std::sync::Arc<dyn IndexView>, EngineError> {
+    refs_index(store, certified_refs_revision(store)?)
+}
+
+fn refs_index(store: &Store, revision: Option<&str>) -> Result<std::sync::Arc<dyn IndexView>, EngineError> {
     if let Some(idx) = store.read_index_view() {
         return Ok(idx);
     }
@@ -40,6 +67,18 @@ pub(crate) fn index_for_refs(store: &crate::store::Store) -> Result<std::sync::A
             "`code_refs`: the daemon released this workspace's index (it is reopening it, or evicted the \
              workspace): retry, or run `index_rescan` to open it again",
         ));
+    }
+    if let Some(revision) = revision {
+        if !store.data_root.same_home(&crate::data_root::DataRoot::current()) {
+            return Err(revision_unavailable(store));
+        }
+        let query = Store::open_for_query_with_identity(store.root(), store.view(), store.identity.clone())?;
+        if store.revision_snapshot != query.revision_snapshot || certified_refs_revision(&query)? != Some(revision) {
+            return Err(revision_unavailable(store));
+        }
+        if let Some(idx) = query.read_index_view() {
+            return Ok(idx);
+        }
     }
     if store.rescan_owed() {
         return Err(EngineError::index_unavailable(
