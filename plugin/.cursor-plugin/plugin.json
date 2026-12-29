@@ -18,6 +18,7 @@
     "code-map",
     "tree-sitter"
   ],
+  "logo": "assets/basemind-logo.png",
   "skills": "./skills/",
   "hooks": "./hooks/hooks.json",
   "mcpServers": {
