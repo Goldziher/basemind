@@ -37,12 +37,16 @@ fn comms_dir() -> PathBuf {
 
 /// Build a tiny repo with a couple of Rust files and an initial commit, then scan it.
 fn build_and_scan() -> TempDir {
+    build_and_scan_with_source(b"pub fn alpha() {}\npub struct Beta { x: i32 }\n")
+}
+
+fn build_and_scan_with_source(source: &[u8]) -> TempDir {
     basemind::store::init_isolated_cache();
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path();
     git(root, &["init", "-q"]);
     git(root, &["config", "commit.gpgsign", "false"]);
-    std::fs::write(root.join("a.rs"), b"pub fn alpha() {}\npub struct Beta { x: i32 }\n").unwrap();
+    std::fs::write(root.join("a.rs"), source).unwrap();
     std::fs::write(root.join("c.rs"), b"pub fn caller() { alpha(); alpha(); }\n").unwrap();
     git(root, &["add", "-A"]);
     git(root, &["commit", "-qm", "init"]);
@@ -492,7 +496,8 @@ fn a_scan_under_a_caller_supplied_id_indexes_that_workspace_only() {
 /// words are pinned at the engine level; here only that it names a rescan.
 #[test]
 fn a_damaged_blob_is_repaired_by_a_rescan_that_names_the_file() {
-    let dir = build_and_scan();
+    // Distinct source bytes give the damaged blob a key no other fixture reads. ~keep
+    let dir = build_and_scan_with_source(b"pub fn alpha() {}\npub struct RepairFixture { x: i32 }\n");
     let root = dir.path();
     let (hash, path) = {
         let store = basemind::store::Store::open(root, basemind::store::VIEW_WORKING).expect("open store");

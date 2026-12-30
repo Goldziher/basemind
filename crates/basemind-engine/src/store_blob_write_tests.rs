@@ -282,10 +282,21 @@ fn a_chunk_peek_of_a_blob_in_place_makes_no_layout_probe() {
 /// The scanner's cold per-blob sequence (is it present, then write it) makes at most two
 /// filesystem probes per blob and creates each blob once.
 #[test]
+#[expect(deprecated, reason = "the fixture must also set the store's native namespace path")]
 fn a_cold_write_of_distinct_blobs_makes_at_most_two_probes_each() {
     const BLOBS: usize = 24;
     let tmp = tempfile::tempdir().unwrap();
-    let store = open_store(tmp.path());
+    let mut store = open_store(tmp.path());
+    // Other tests seed displaced blobs in the process-wide namespace. ~keep
+    let namespace = tmp.path().join("cold-blobs");
+    std::fs::create_dir(&namespace).expect("create the cold blob namespace");
+    store.blobs = std::sync::Arc::new(crate::store_blob_backend::FsBlobStore::new(namespace.clone()));
+    store.blob_presence = crate::store_blob_presence::BlobPresence::shared(&namespace);
+    store.blobs_dir = namespace;
+    assert!(
+        !store.blobs_injected,
+        "the fixture uses the native filesystem presence path"
+    );
     let hashes: Vec<String> = (0..BLOBS).map(|n| hash_hex(&format!("f{n:03}"))).collect();
 
     let (_, calls) = crate::fs_call_stats::isolated::measure(|| {

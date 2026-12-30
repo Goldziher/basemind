@@ -11,7 +11,7 @@ use std::path::Path;
 
 use basemind::config::ConfigV1;
 use basemind::git::Repo;
-use basemind::index::view::IndexView;
+use basemind::index::view::{IndexView, Part};
 use basemind::scanner::{ScanSource, scan};
 use basemind::store::{Store, VIEW_STAGED, VIEW_WORKING};
 use tempfile::TempDir;
@@ -410,10 +410,23 @@ fn staged_and_rev_scans_do_not_sweep_grep_bloom_rows() {
     let head_sha = repo.resolve_rev("HEAD").unwrap();
     let rev_view = format!("rev-{}", &head_sha[..7]);
 
-    let plant = |store: &Store| {
-        let mut writer = store.index_db.as_ref().expect("index").writer();
-        writer.upsert_grep_bloom("orphan", basemind::index::grep_bloom::build_row(b"held by no file"));
-        writer.commit().expect("commit");
+    let revision = ScanSource::Rev {
+        repo: repo.clone(),
+        sha: head_sha,
+    };
+    let scan_view = |store: &mut Store, source| {
+        let report = scan(
+            root,
+            store,
+            &cfg,
+            source,
+            basemind::scanner::EmbedMode::Inline,
+            basemind::retrieval_wiring::backend(),
+        )
+        .expect("scan view");
+        assert_eq!(report.stats.scanned, 1, "the pass examined the fixture file");
+        assert!(!report.cancelled && !report.cap_hit, "the pass finished");
+        assert!(store.lookup("a.rs").is_some(), "the fixture file is indexed");
     };
     let planted = |store: &Store| {
         store
@@ -421,39 +434,39 @@ fn staged_and_rev_scans_do_not_sweep_grep_bloom_rows() {
             .as_ref()
             .expect("index")
             .view()
-            .grep_bloom_row("orphan")
+            .get(Part::GrepBloom, b"orphan")
+            .expect("read orphan bloom row")
             .is_some()
     };
 
+    let mut rev = Store::open(root, &rev_view).unwrap();
+    scan_view(&mut rev, revision.clone());
+    drop(rev);
+
+    // Publish a working file map that does not hold the seeded row, making it eligible for a sweep. ~keep
+    {
+        let mut working = Store::open(root, VIEW_WORKING).unwrap();
+        let mut writer = working.index_db.as_ref().expect("index").writer();
+        writer.upsert_grep_bloom("orphan", basemind::index::grep_bloom::build_row(b"held by no file"));
+        writer.commit().expect("commit");
+        working.flush().expect("publish the working file map");
+        assert!(planted(&working), "the orphan row is present before any test pass");
+    }
+
     let mut staged = Store::open(root, VIEW_STAGED).unwrap();
-    plant(&staged);
-    scan(
-        root,
-        &mut staged,
-        &cfg,
-        ScanSource::Staged(repo.clone()),
-        basemind::scanner::EmbedMode::Inline,
-        basemind::retrieval_wiring::backend(),
-    )
-    .unwrap();
+    assert!(planted(&staged), "the staged view sees the seeded row");
+    scan_view(&mut staged, ScanSource::Staged(repo));
     assert!(planted(&staged), "a staged scan must not sweep");
     drop(staged);
 
     let mut rev = Store::open(root, &rev_view).unwrap();
-    plant(&rev);
-    scan(
-        root,
-        &mut rev,
-        &cfg,
-        ScanSource::Rev {
-            repo: repo.clone(),
-            sha: head_sha,
-        },
-        basemind::scanner::EmbedMode::Inline,
-        basemind::retrieval_wiring::backend(),
-    )
-    .unwrap();
+    scan_view(&mut rev, revision);
     assert!(planted(&rev), "a rev scan must not sweep");
+    drop(rev);
+
+    let mut working = Store::open(root, VIEW_WORKING).unwrap();
+    scan_view(&mut working, ScanSource::WorkingTree);
+    assert!(!planted(&working), "a working-tree scan sweeps the same orphan row");
 }
 
 /// A commit the history walk cannot read ends the walk with an error. Dropped, it ended the history
