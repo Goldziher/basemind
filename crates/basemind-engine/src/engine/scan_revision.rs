@@ -56,8 +56,9 @@ impl Workspace {
 
     /// Index a revision with cooperative cancellation during inventory and scanning.
     ///
-    /// Cancellation is checked between files, not within a file's extraction. Once the stale-file
-    /// purge starts, the scan finishes publishing the revision and returns its actual outcome.
+    /// The scanner checks cancellation between files and at progress callbacks during the native
+    /// Tree-sitter parse. Later extraction work can finish before the next check. Once the stale-file
+    /// purge starts, the scan finishes publication and returns its actual outcome.
     ///
     /// # Errors
     ///
@@ -140,6 +141,57 @@ mod tests {
     use super::*;
     use crate::api::{ConfigSource, Engine, EngineConfig, WorkspaceSpec};
     use crate::engine::rev_source::tests::{commit, empty_repo};
+
+    #[test]
+    fn a_cancelled_parse_leaves_no_file_result_blob_or_rows() {
+        use crate::config::ConfigV1;
+        use crate::engine::pools::{self, EnginePools};
+        use crate::index::view::IndexView;
+        use crate::lang::{install_cancellation_witness, take_cancellation_witness};
+        use crate::scanner::{CollectObserver, EmbedMode, ScanSource, scan_with_observer};
+        use crate::store::{Store, VIEW_WORKING, init_isolated_cache};
+        use std::sync::Arc;
+
+        init_isolated_cache();
+        let repo = tempfile::tempdir().expect("repo");
+        let root = repo.path();
+        let status = crate::testing::git_command()
+            .args(["init", "--quiet"])
+            .current_dir(root)
+            .status()
+            .expect("init");
+        assert!(status.success());
+        let source: String = (0..256).map(|i| format!("fn interrupted_{i}() {{}}\n")).collect();
+        std::fs::write(root.join("interrupted.rs"), &source).expect("source");
+        let hash = crate::hashing::hex(&crate::hashing::hash_bytes(source.as_bytes()));
+        let engine_pools = Arc::new(EnginePools::new(Some(1), None, None, None, Default::default()));
+        let pool = engine_pools.scan_pool(1).expect("scan pool");
+        let _entered = pools::enter(&engine_pools);
+        let mut store = Store::open(root, VIEW_WORKING).expect("store");
+        let config = ConfigV1::with_defaults();
+        let cancel = ScanCancel::new();
+        let mut observer = CollectObserver::new();
+        pool.install(|| install_cancellation_witness(cancel.clone(), source.len()));
+        let report = scan_with_observer(
+            root,
+            &mut store,
+            &config,
+            ScanSource::WorkingTree,
+            EmbedMode::Deferred,
+            &cancel,
+            &mut observer,
+            crate::scan_retrieval::Retrieval::none(),
+        );
+        let byte = pool
+            .install(take_cancellation_witness)
+            .expect("the scan reached the file's active parser");
+        assert!((1..source.len()).contains(&byte));
+        assert!(report.expect("scan reports cancellation").cancelled);
+        assert!(observer.results().is_empty());
+        assert!(store.lookup("interrupted.rs").is_none());
+        assert!(store.read_l1_by_hex(&hash).expect("blob check").is_none());
+        assert!(store.index_view().expect("index").symbols_index_is_empty());
+    }
 
     fn fixture() -> (tempfile::TempDir, Workspace) {
         let repo = empty_repo();

@@ -285,7 +285,7 @@ pub struct WorkspacePool {
     /// The host's drain token, shared so a hosted session's rescan ([`Self::hosted_rescan`])
     /// cancels on drain exactly like the socket path does. The host adopts this token ([`Self::scan_cancel`])
     /// rather than holding a separate one, so `begin_drain` trips a single flag that every scan
-    /// path — socket or hosted — observes at per-file granularity.
+    /// path checks before files and during the native Tree-sitter parse.
     scan_cancel: ScanCancel,
     /// Where this pool's scans and evictions report: the engine's sink when the host installs one,
     /// else the process default.
@@ -403,10 +403,10 @@ impl WorkspacePool {
     /// so this embed write must be owned here (a `Deferred`-only daemon would leave `search_documents`
     /// permanently empty for repo documents).
     ///
-    /// `cancel` is the host's drain token: a draining daemon trips it so a mid-flight scan stops
-    /// at per-file granularity instead of pinning the runtime shutdown. The returned `bool` reports
-    /// whether the pass was cancelled — the host's dispatch layer must surface a cancelled partial
-    /// pass as an error, never as a completed rescan.
+    /// `cancel` is the host's drain token. A draining daemon trips it to stop a scan between files
+    /// or during its native Tree-sitter parse. Later extraction work can finish before the next
+    /// check. The returned `bool` reports cancellation. The host's dispatch layer must surface
+    /// a cancelled partial pass as an error.
     pub fn rescan(
         &self,
         target: impl Into<WorkspaceTarget>,

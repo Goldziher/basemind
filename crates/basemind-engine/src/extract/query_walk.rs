@@ -1,9 +1,8 @@
 //! Bounded walks of a compiled extraction query over a parsed tree.
 //!
-//! The parse is bounded by the parse timeout, but a tree that parsed in time can still make the
-//! query walk run for a long time (deeply nested machine-generated code, a minified bundle within
-//! `max_file_bytes`), on a scan worker that checks for cancellation only between files. Every walk
-//! is bounded in time by the same timeout, and in memory by a cap on in-progress matches.
+//! The scanner's native file parse checks the scan token and its timeout. Query walks can still take
+//! time on trees from deeply nested generated code or minified bundles within `max_file_bytes`.
+//! Each walk has its own timer, set to the configured parse timeout, and caps in-progress matches.
 
 use std::cell::RefCell;
 use std::ops::ControlFlow;

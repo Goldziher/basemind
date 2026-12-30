@@ -95,11 +95,14 @@ mod symbol_test_marker_tests;
 mod test_marker;
 mod visibility;
 
+use std::ops::ControlFlow;
+
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tree_sitter::Query;
 
-use crate::lang::{LangError, LangId, ParseOutcome, parse_with_default_timeout, with_parser};
+use crate::call_control::CallControl;
+use crate::lang::{LangError, LangId, ParseOutcome, parse_bounded, parse_timeout, with_parser};
 
 use l1::extract_l1_from_tree;
 use l2::extract_l2_from_tree;
@@ -128,15 +131,31 @@ pub fn extract_l1_l2(
     source: &[u8],
     eager_l2: bool,
 ) -> Result<(FileMapL1, Option<FileMapL2>), ExtractError> {
+    extract_l1_l2_controlled(lang, source, eager_l2, None)?.ok_or(ExtractError::ParseFailure)
+}
+
+type FileMaps = (FileMapL1, Option<FileMapL2>);
+
+/// `None` means the file's parse was stopped by the caller.
+pub(crate) fn extract_l1_l2_controlled(
+    lang: LangId,
+    source: &[u8],
+    eager_l2: bool,
+    control: Option<&CallControl>,
+) -> Result<Option<FileMaps>, ExtractError> {
+    if control.is_some_and(CallControl::is_stopped) {
+        return Ok(None);
+    }
     let text = crate::source_text::as_text(source);
     let source = text.as_bytes();
-    let outcome = with_parser(lang, |p| parse_with_default_timeout(p, source))?;
+    let timeout = parse_timeout();
+    let ControlFlow::Continue(outcome) = with_parser(lang, |p| parse_bounded(p, source, timeout, control))? else {
+        return Ok(None);
+    };
     let tree = match outcome {
         ParseOutcome::Ok(t) => t,
         ParseOutcome::Failed => return Err(ExtractError::ParseFailure),
-        ParseOutcome::TimedOut => {
-            return Err(ExtractError::ParseTimeout(crate::lang::parse_timeout()));
-        }
+        ParseOutcome::TimedOut => return Err(ExtractError::ParseTimeout(timeout)),
     };
     let bodies = rust_macro_items::MacroBodies::collect(lang, tree.root_node(), source)?;
     let l1 = extract_l1_from_tree(lang, &tree, source, &bodies)?;
@@ -146,7 +165,7 @@ pub fn extract_l1_l2(
         Some(Err(timeout @ ExtractError::ParseTimeout(_))) => return Err(timeout),
         Some(Err(_)) | None => None,
     };
-    Ok((l1, l2))
+    Ok(Some((l1, l2)))
 }
 
 /// Bumped any time the FileMap layout changes in an incompatible way OR the on-disk
