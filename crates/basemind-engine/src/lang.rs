@@ -8,6 +8,7 @@ use ahash::{AHashMap, AHashSet};
 use thiserror::Error;
 use tree_sitter::{Language, ParseOptions, Parser, Query, Tree};
 
+use crate::call_control::CallControl;
 use crate::once_map::OnceMap;
 
 /// Hard ceiling on a single tree-sitter parse. Defends against pathological inputs that
@@ -296,14 +297,36 @@ thread_local! {
 /// progress-callback-driven cancellation — this helper reinstates the ergonomics. Uses a
 /// monotonic clock so it's robust against wall-clock jumps.
 pub fn parse_timed(parser: &mut Parser, source: &[u8], timeout: Duration) -> ParseOutcome {
+    match parse_bounded(parser, source, timeout, None) {
+        ControlFlow::Continue(outcome) => outcome,
+        ControlFlow::Break(()) => ParseOutcome::Failed,
+    }
+}
+
+/// Parse until the timeout or call control stops the parser.
+pub(crate) fn parse_bounded(
+    parser: &mut Parser,
+    source: &[u8],
+    timeout: Duration,
+    control: Option<&CallControl>,
+) -> ControlFlow<(), ParseOutcome> {
+    if control.is_some_and(CallControl::is_stopped) {
+        return ControlFlow::Break(());
+    }
     #[cfg(test)]
     PARSE_CALLS.with(|calls| calls.set(calls.get() + 1));
     let started = Instant::now();
     let mut timed_out = false;
+    let mut stopped = false;
     let len = source.len();
     let mut input = |i: usize, _| -> &[u8] { if i < len { &source[i..] } else { &[] } };
     let mut progress = |_state: &tree_sitter::ParseState| -> ControlFlow<()> {
-        if started.elapsed() > timeout {
+        #[cfg(test)]
+        tests::observe_parse_progress(_state);
+        if control.is_some_and(CallControl::is_stopped) {
+            stopped = true;
+            ControlFlow::Break(())
+        } else if started.elapsed() > timeout {
             timed_out = true;
             ControlFlow::Break(())
         } else {
@@ -317,11 +340,14 @@ pub fn parse_timed(parser: &mut Parser, source: &[u8], timeout: Duration) -> Par
         // the abandoned input onto whatever the pooled parser is handed next.
         parser.reset();
     }
-    match (tree, timed_out) {
+    if stopped {
+        return ControlFlow::Break(());
+    }
+    ControlFlow::Continue(match (tree, timed_out) {
         (Some(t), _) => ParseOutcome::Ok(t),
         (None, true) => ParseOutcome::TimedOut,
         (None, false) => ParseOutcome::Failed,
-    }
+    })
 }
 
 /// Convenience: `parse_timed` with the env-configurable default timeout.
@@ -810,3 +836,6 @@ pub fn get_query(lang: LangId, kind: QueryKind) -> Result<Arc<Query>, LangError>
 #[cfg(test)]
 #[path = "lang_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+pub(crate) use tests::{install_cancellation_witness, take_cancellation_witness};

@@ -1,5 +1,7 @@
 use super::*;
 
+use crate::scanner::ScanCancel;
+
 #[test]
 fn detect_known_extensions() {
     assert_eq!(detect(Path::new("foo.rs")), Some("rust"));
@@ -165,6 +167,71 @@ fn a_timed_out_parse_does_not_leak_into_the_next_parse() {
     })
     .unwrap();
     assert_eq!(after, (fresh, small.len()), "the abandoned parse must not be resumed");
+}
+
+struct CancellationWitness {
+    cancel: ScanCancel,
+    source_len: usize,
+    interior_byte: Option<usize>,
+}
+
+thread_local! {
+    static CANCELLATION_WITNESS: RefCell<Option<CancellationWitness>> = const { RefCell::new(None) };
+}
+
+pub(crate) fn install_cancellation_witness(cancel: ScanCancel, source_len: usize) {
+    CANCELLATION_WITNESS.set(Some(CancellationWitness {
+        cancel,
+        source_len,
+        interior_byte: None,
+    }));
+}
+
+pub(crate) fn take_cancellation_witness() -> Option<usize> {
+    CANCELLATION_WITNESS.take().and_then(|witness| witness.interior_byte)
+}
+
+pub(super) fn observe_parse_progress(state: &tree_sitter::ParseState) {
+    CANCELLATION_WITNESS.with_borrow_mut(|witness| {
+        let Some(witness) = witness else { return };
+        let byte = state.current_byte_offset();
+        if witness.interior_byte.is_none() && (1..witness.source_len).contains(&byte) {
+            witness.interior_byte = Some(byte);
+            witness.cancel.cancel();
+        }
+    });
+}
+
+#[test]
+fn a_parse_stops_at_observed_progress_when_cancelled() {
+    let source: String = (0..20_000).map(|i| format!("fn f{i}() {{ let x = {i}; }}\n")).collect();
+    let next = b"struct Small;\n";
+    let timeout = Duration::from_secs(30);
+    let cancel = ScanCancel::new();
+    let control = CallControl::new().with_cancel(cancel.clone());
+
+    with_parser("rust", |parser| {
+        let ParseOutcome::Ok(before) = parse_timed(parser, next, timeout) else {
+            panic!("the control file must parse");
+        };
+        install_cancellation_witness(cancel.clone(), source.len());
+        let interrupted = parse_bounded(parser, source.as_bytes(), timeout, Some(&control));
+        let byte = take_cancellation_witness().expect("the parser reached an interior byte");
+        assert!((1..source.len()).contains(&byte));
+        assert!(cancel.is_cancelled());
+        assert!(
+            matches!(interrupted, ControlFlow::Break(())),
+            "the parser must stop at cancellation byte {byte}: {interrupted:?}"
+        );
+
+        let ParseOutcome::Ok(after) = parse_timed(parser, next, timeout) else {
+            panic!("the pooled parser must accept a fresh file after cancellation");
+        };
+        assert!(!after.root_node().has_error());
+        assert_eq!(after.root_node().end_byte(), next.len());
+        assert_eq!(after.root_node().to_sexp(), before.root_node().to_sexp());
+    })
+    .expect("rust grammar loads");
 }
 
 #[test]

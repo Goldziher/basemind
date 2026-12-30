@@ -16,7 +16,8 @@ const TOUCHED: &str = "f0.rs";
 /// What the watcher batch saw happen to [`TOUCHED`].
 #[derive(Clone, Copy, Debug)]
 enum Touch {
-    Edited,
+    /// A fixture-specific source comment keeps its hash unique in the shared blob cache.
+    Edited(&'static str),
     Deleted,
 }
 
@@ -80,7 +81,13 @@ fn after_a_preempted_watcher_batch(touch: Touch) -> (tempfile::TempDir, Store, O
     );
 
     match touch {
-        Touch::Edited => std::fs::write(root.join(TOUCHED), b"pub fn f0() -> u32 { 4242 }\n").expect("edit"),
+        Touch::Edited(marker) => {
+            std::fs::write(
+                root.join(TOUCHED),
+                format!("pub fn f0() -> u32 {{ 4242 }}\n// {marker}\n"),
+            )
+            .expect("edit");
+        }
         Touch::Deleted => std::fs::remove_file(root.join(TOUCHED)).expect("delete"),
     }
     let mut observer = StopAfterChange {
@@ -116,7 +123,7 @@ fn after_a_preempted_watcher_batch(touch: Touch) -> (tempfile::TempDir, Store, O
 
 #[test]
 fn a_whole_tree_pass_after_a_preempted_watcher_batch_re_resolves_only_the_owed_path() {
-    for touch in [Touch::Edited, Touch::Deleted] {
+    for touch in [Touch::Edited("owed-resolve-scoped"), Touch::Deleted] {
         let (dir, mut store, hash) = after_a_preempted_watcher_batch(touch);
 
         let verify = whole_tree(dir.path(), &mut store);
@@ -148,7 +155,7 @@ fn a_whole_tree_pass_after_a_preempted_watcher_batch_re_resolves_only_the_owed_p
 
 #[test]
 fn a_mark_of_unknown_extent_still_runs_the_wholesale_pass() {
-    let (dir, mut store, _hash) = after_a_preempted_watcher_batch(Touch::Edited);
+    let (dir, mut store, _hash) = after_a_preempted_watcher_batch(Touch::Edited("owed-resolve-wholesale"));
     store
         .index_db
         .as_ref()

@@ -117,7 +117,7 @@ pub(crate) fn run_candidates(
         n => n.min(pool.current_num_threads()),
     };
     let cap = filters.cap.clone();
-    // One control for the whole chunk: a tripped scan token stops a tree read between files.
+    // One control for tree reads and each file's native parse. ~keep
     let control = crate::call_control::CallControl::new().with_cancel(cancel.clone());
     let tree = source.tree();
     pool.install(crate::spans::carry(|| {
@@ -126,8 +126,8 @@ pub(crate) fn run_candidates(
             workers,
             || WorkerIndexBatch::new(store, cap.clone()),
             |batch, rel| {
-                // Cooperative cancellation, per-file granularity: one relaxed load before each ~keep
-                // candidate. A skipped file emits no FileResult, so the caller can tell a ~keep
+                // Check cancellation before starting each candidate. ~keep
+                // A skipped or interrupted file emits no FileResult, so the caller can tell a ~keep
                 // partial pass apart from a complete one (and must skip its stale purge). ~keep
                 // A fatal index commit failure stops the walk the same way: see `scan_drive`. ~keep
                 // A pass over its workspace byte cap stops here too (ADR-0061). ~keep
@@ -143,7 +143,7 @@ pub(crate) fn run_candidates(
                 }
                 // One file whose extraction panics is reported failed and keeps its prior rows ~keep
                 // (`keeps_prior_entry`); unwinding would fail this scan and every later one. ~keep
-                let result = crate::scanner_lanes::contain_panic(|| {
+                let Some(result) = crate::scanner_lanes::contain_panic(|| {
                     process_file(
                         root,
                         rel,
@@ -160,13 +160,15 @@ pub(crate) fn run_candidates(
                 })
                 .unwrap_or_else(|reason| {
                     tracing::warn!(rel, %reason, "extraction panicked; the file is reported failed");
-                    FileResult::bare(
+                    Some(FileResult::bare(
                         rel.clone(),
                         FileStatus::ExtractFailed {
                             msg: format!("extraction panicked: {reason}"),
                         },
-                    )
-                });
+                    ))
+                }) else {
+                    return false;
+                };
                 batch.push_result(result);
                 true
             },
@@ -271,7 +273,7 @@ pub(crate) fn extraction_sidecars_present(store: &Store, config: &Config, filter
     }
 }
 
-/// Process a single relative path. Returns a `FileResult`; if the file is being
+/// Process a path. A cancelled parse produces no result. If the file is being
 /// updated, the new `FileEntry` is attached via `FileResult::upsert` so the caller
 /// can apply it to the store from the single-threaded apply loop.
 #[allow(clippy::too_many_arguments)]
@@ -287,7 +289,7 @@ fn process_file(
     scope: &str,
     index_batch: &mut WorkerIndexBatch<'_>,
     embed: EmbedMode,
-) -> FileResult {
+) -> Option<FileResult> {
     // The engine's pools and probe are thread-local; a rayon worker starts outside the scope the
     // driving thread entered, so every file re-enters them (ADR-0050 decision 7). ~keep
     let _engine_pools = crate::engine::pools::enter(&filters.pools);
@@ -313,16 +315,20 @@ fn process_file(
         None => {
             #[cfg(all(feature = "documents", feature = "intelligence"))]
             if matches!(source, ScanSource::WorkingTree) {
-                return filters
-                    .retrieval
-                    .documents
-                    .process(root, rel, filters, store, config, scope, embed);
+                return Some(
+                    filters
+                        .retrieval
+                        .documents
+                        .process(root, rel, filters, store, config, scope, embed),
+                );
             }
             #[cfg(not(all(feature = "documents", feature = "intelligence")))]
             if matches!(source, ScanSource::WorkingTree) && crate::scanner_docs_component::lane_active(config, store) {
-                return crate::scanner_docs_component::process_doc(root, rel, filters, store, config, embed);
+                return Some(crate::scanner_docs_component::process_doc(
+                    root, rel, filters, store, config, embed,
+                ));
             }
-            return FileResult::bare(rel.to_string(), FileStatus::SkippedNoLang);
+            return Some(FileResult::bare(rel.to_string(), FileStatus::SkippedNoLang));
         }
     };
 
@@ -330,16 +336,16 @@ fn process_file(
         && let Some(result) = unchanged_file(root, rel, filters, store, config, lang, embed, index_batch)
             .or_else(|| crate::scanner_seed::seeded_file(root, rel, filters, store, config, lang, embed, index_batch))
     {
-        return result;
+        return Some(result);
     }
 
     let (bytes, size_bytes, mtime) = match read_candidate(root, rel, filters, config, tree, control) {
         Ok(triple) => triple,
-        Err(status) => return FileResult::bare(rel.to_string(), status),
+        Err(status) => return Some(FileResult::bare(rel.to_string(), status)),
     };
 
     if looks_binary(&bytes) {
-        return FileResult::bare(rel.to_string(), FileStatus::SkippedBinary);
+        return Some(FileResult::bare(rel.to_string(), FileStatus::SkippedBinary));
     }
 
     // A stamp taken too close to the clock cannot vouch for the bytes just read (see `settled_mtime`).
@@ -390,7 +396,7 @@ fn process_file(
                 });
             }
         }
-        return result;
+        return Some(result);
     }
 
     let want_l2 = filters.eager_l2 && store.index_db.is_some();
@@ -442,18 +448,19 @@ fn process_file(
             if bytes.len() >= LARGE_FILE_ADMIT_BYTES {
                 filters.admit_gate(config.resources.max_footprint_mb).admit();
             }
-            match extract::extract_l1_l2(lang, &bytes, want_l2 || stale_had_l2) {
-                Ok(pair) => pair,
+            match extract::extract_l1_l2_controlled(lang, &bytes, want_l2 || stale_had_l2, Some(control)) {
+                Ok(Some(pair)) => pair,
+                Ok(None) => return None,
                 Err(ExtractError::ParseTimeout(_)) => {
-                    return FileResult::bare(rel.to_string(), FileStatus::ParseTimedOut);
+                    return Some(FileResult::bare(rel.to_string(), FileStatus::ParseTimedOut));
                 }
                 Err(source) => {
-                    return FileResult::bare(
+                    return Some(FileResult::bare(
                         rel.to_string(),
                         FileStatus::ExtractFailed {
                             msg: format_extract_err(&source),
                         },
-                    );
+                    ));
                 }
             }
         }
@@ -467,7 +474,10 @@ fn process_file(
             store.write_filemap_hex(hash_hex_str, &l1, l2.as_ref())
         };
         if let Err(e) = written {
-            return FileResult::bare(rel.to_string(), FileStatus::ExtractFailed { msg: e.to_string() });
+            return Some(FileResult::bare(
+                rel.to_string(),
+                FileStatus::ExtractFailed { msg: e.to_string() },
+            ));
         }
     }
 
@@ -528,7 +538,7 @@ fn process_file(
         git_oid: crate::scanner_checkout::oid_to_record(filters.checkout.as_ref(), root, rel),
         chunk_stamp: crate::scanner_seed::written_stamp(store, config, hash_hex_str),
     };
-    FileResult {
+    Some(FileResult {
         path: rel.to_string(),
         status: FileStatus::Updated {
             had_errors: l1.had_errors,
@@ -541,7 +551,7 @@ fn process_file(
         doc_tombstone: None,
         #[cfg(feature = "code-search")]
         code_batch,
-    }
+    })
 }
 
 #[cfg(test)]

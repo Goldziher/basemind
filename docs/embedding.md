@@ -50,8 +50,9 @@ with `EngineError::InvalidArgument` when the revision does not resolve.
 
 Use `Workspace::index_revision_with_cancel(rev, &cancel)` with a `basemind_engine::api::ScanCancel`
 when the host needs to cancel a revision scan. Cancellation is cooperative while waiting for the
-store write lock, during inventory, and between files. An active extraction finishes before the scan
-checks the token again. Before the stale-file purge begins, cancellation returns `EngineError::Cancelled`.
+store write lock, during inventory, between files, and at progress callbacks during a file's native
+Tree-sitter parse. Later extraction stages such as query walks and nested macro parsing can finish
+before the next check. Cancellation before the stale-file purge returns `EngineError::Cancelled`.
 Once the purge starts, the scan finishes publication and returns its actual outcome.
 
 If no index holds the requested revision, `change_impact` still answers and records this in `notes` as

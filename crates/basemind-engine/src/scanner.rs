@@ -344,10 +344,10 @@ pub enum FileStatus {
 #[derive(Debug, Clone, Default)]
 pub struct ScanReport {
     pub stats: ScanStats,
-    /// True when the scan was interrupted by a [`ScanCancel`] token. The per-file work that
-    /// completed before the trip is committed (blobs, fjall batches, `index.msgpack`); everything
-    /// else — remaining candidates, the stale purge, the resolve/doc lanes — was skipped, so the
-    /// caller must not treat the report as a complete pass.
+    /// True when a [`ScanCancel`] token interrupted the scan. Completed files are committed
+    /// (blobs, fjall batches, `index.msgpack`). When cancellation is detected before the purge,
+    /// the pass leaves entries for unscanned files intact. The caller must treat the report as
+    /// partial.
     pub cancelled: bool,
     /// True when the pass stopped because the workspace's index byte cap would be passed (ADR-0061).
     /// Like [`Self::cancelled`], the completed files are committed and the rest — the stale purge,
@@ -378,12 +378,10 @@ pub struct ScanReport {
 
 /// Cooperative cancellation token for a scan.
 ///
-/// Cancellation is per-file granularity: the scanner checks the token once before each candidate
-/// (one `Relaxed` atomic load — hot-path discipline, no ordering needed because the flag is
-/// monotonic and purely advisory) and again between the durability barrier and the optional
-/// enrichment lanes. A tripped token never tears state: completed files are already committed
-/// per-batch, and the caller returns before the stale purge so unscanned files are not mistaken
-/// for deleted ones. Clone freely — all clones share the flag.
+/// The scanner checks before each candidate and in the native Tree-sitter parse progress callback.
+/// Extraction work after parsing can finish before the scanner checks again. A stop before the
+/// stale-file purge commits completed files and keeps entries for unscanned files. A revision scan
+/// that reaches the purge finishes publication. Clones share the flag.
 ///
 /// A [`child`](Self::child) is cancelled by its own [`cancel`](Self::cancel) or by its parent's, and
 /// cancelling it leaves the parent alone: the scan can stop itself (the footprint hard ceiling)
@@ -400,7 +398,7 @@ impl ScanCancel {
         Self::default()
     }
 
-    /// Trip the token. Idempotent; every in-flight scan sharing it stops at its next check.
+    /// Trip the token for every scan sharing it. Repeated calls leave it tripped.
     pub fn cancel(&self) {
         self.flag.store(true, Ordering::Relaxed);
     }
@@ -454,10 +452,10 @@ pub fn scan(
     scan_with_cancel(root, store, config, source, embed, &ScanCancel::new(), retrieval)
 }
 
-/// [`scan`] with a cooperative [`ScanCancel`] token. A tripped token makes the pass return early
-/// with `report.cancelled == true`: completed files are committed and the code map flushed, but the
-/// stale purge and the resolve/doc lanes are skipped — a partial pass must never treat unscanned
-/// files as deleted.
+/// [`scan`] with a cooperative [`ScanCancel`] token. A stop before the stale-file purge sets
+/// `report.cancelled` and keeps entries for unscanned files. Once file processing has begun,
+/// the scanner commits completed work. A revision scan that starts the purge finishes publication and
+/// returns the actual outcome.
 pub fn scan_with_cancel(
     root: &Path,
     store: &mut Store,
