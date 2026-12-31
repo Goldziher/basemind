@@ -45,8 +45,10 @@ basemind code symbols ExampleService --root "$PWD" --limit 10 --json
 - A scan refuses to start when the volume has less free space than its estimate plus
   `BASEMIND_MIN_FREE_MB` (default 512). The estimate is in [Sizing](#sizing). `BASEMIND_CACHE_BUDGET_MB`
   bounds the cache by eviction; `basemind cache stats` shows what it holds.
-- With `BASEMIND_OFFLINE=1`, grammars and models are never downloaded. Fill their caches first
-  (`docs/network.md`, "Offline mode").
+- With `BASEMIND_OFFLINE=1`, grammars and models are never downloaded. Set `preload = true` in the
+  checkout's `[languages.<name>]` configuration for any additional grammars it needs offline, then
+  run `basemind lang install` on a connected machine. See `docs/network.md` ("Offline mode") for
+  preparing and copying the caches.
 
 ## A container image
 

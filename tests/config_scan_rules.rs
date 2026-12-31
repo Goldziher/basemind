@@ -148,8 +148,8 @@ fn unknown_language_key_is_a_config_error_with_suggestions() {
     let msg = err.to_string();
     assert!(msg.contains("[languages.pythn]"), "{msg}");
     assert!(
-        msg.contains("python") || msg.contains("basemind lang install"),
-        "suggests a near match, or says how to fetch the grammars: {msg}"
+        msg.contains("python") || msg.contains("basemind lang list"),
+        "suggests a near match, or shows how to inspect the grammar cache: {msg}"
     );
 }
 

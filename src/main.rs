@@ -352,8 +352,7 @@ enum LangCmd {
     /// Show installed grammars and where they live.
     #[command(after_long_help = basemind::cli::help::LANG_LIST)]
     List,
-    /// Force-download all supported grammars, plus any `[languages.<name>] preload = true` from
-    /// basemind.toml (no-op if already cached).
+    /// Fetch the bootstrap grammars, TOML and INI, plus preloads from basemind.toml.
     #[command(after_long_help = basemind::cli::help::LANG_INSTALL)]
     Install,
     /// Delete the grammar cache. Next run will redownload.

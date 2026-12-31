@@ -661,8 +661,8 @@ pub struct LanguageConfig {
     #[serde(default)]
     #[schemars(inner(length(min = 1)))]
     pub filenames: Vec<String>,
-    /// Also fetch this grammar in `basemind lang install` (by default only the languages basemind
-    /// ships queries for are pre-fetched; others download on first use).
+    /// Also fetch this grammar in `basemind lang install`, which defaults to the bootstrap
+    /// grammars plus TOML and INI. Other grammars download on first use.
     #[serde(default)]
     pub preload: bool,
 }

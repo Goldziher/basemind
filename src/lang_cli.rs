@@ -79,26 +79,22 @@ pub(crate) fn cmd_lang_list(no_color: bool) -> Result<()> {
 }
 
 pub(crate) fn cmd_lang_install(root: &std::path::Path, verbosity: Verbosity, no_color: bool) -> Result<()> {
-    crate::bootstrap_grammars(&mut render::stdout(no_color), verbosity)?;
-    if verbosity != Verbosity::Quiet {
-        let summary = basemind::lang::ensure_grammars().map_err(|e| anyhow::anyhow!("{e}"))?;
-        if !summary.did_download() {
-            println!("all {} supported grammars already cached", summary.already_cached.len());
-        }
-    }
-    let configured = match basemind::config::load(root) {
+    let summary = basemind::lang::ensure_grammars().map_err(|e| anyhow::anyhow!("grammar bootstrap failed: {e}"))?;
+    let mut additional = match basemind::config::load(root) {
         Ok(config) => basemind::lang_rules::LangRules::preload_names(&config.languages),
         Err(basemind::config::ConfigError::NotFound(_)) => Vec::new(),
         Err(e) => return Err(anyhow::anyhow!(e)),
     };
-    if !configured.is_empty() {
-        let fetched = basemind::lang::ensure_extra_grammars(&configured).map_err(|e| anyhow::anyhow!("{e}"))?;
-        if verbosity != Verbosity::Quiet {
-            if fetched.is_empty() {
-                println!("all {} configured preload grammars already cached", configured.len());
-            } else {
-                println!("fetched configured grammars: {}", fetched.join(", "));
+    additional.extend(["ini", "toml"]);
+    let fetched = basemind::lang::ensure_extra_grammars(&additional).map_err(|e| anyhow::anyhow!("{e}"))?;
+    render::render_grammar_bootstrap(&mut render::stdout(no_color), &summary, verbosity);
+    if verbosity != Verbosity::Quiet {
+        if fetched.is_empty() {
+            if !summary.did_download() {
+                println!("all requested grammars already cached");
             }
+        } else {
+            println!("fetched additional grammars: {}", fetched.join(", "));
         }
     }
     Ok(())
