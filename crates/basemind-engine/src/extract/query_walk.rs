@@ -5,7 +5,9 @@
 //! Each walk has its own timer, set to the configured parse timeout, and caps in-progress matches.
 
 use std::cell::RefCell;
+use std::convert::Infallible;
 use std::ops::ControlFlow;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::time::{Duration, Instant};
 
 use streaming_iterator::StreamingIterator;
@@ -59,11 +61,62 @@ fn walk<'t>(
     root: Node<'t>,
     source: &[u8],
     timeout: Duration,
-    mut on_match: impl FnMut(&QueryMatch<'_, 't>),
+    on_match: impl FnMut(&QueryMatch<'_, 't>),
 ) -> Result<bool, ExtractError> {
+    match walk_with_progress(cursor, query, root, source, timeout, on_match, |_| {
+        ControlFlow::<Infallible>::Continue(())
+    })? {
+        ControlFlow::Continue(dropped) => Ok(dropped),
+        ControlFlow::Break(reason) => match reason {},
+    }
+}
+
+pub(super) fn for_each_match_with_progress<'t, B>(
+    query: &Query,
+    root: Node<'t>,
+    source: &[u8],
+    on_match: impl FnMut(&QueryMatch<'_, 't>),
+    progress: impl FnMut(usize) -> ControlFlow<B>,
+) -> Result<ControlFlow<B, bool>, ExtractError> {
+    QUERY_CURSOR.with(|cell| {
+        walk_with_progress(
+            &mut cell.borrow_mut(),
+            query,
+            root,
+            source,
+            crate::lang::parse_timeout(),
+            on_match,
+            progress,
+        )
+    })
+}
+
+fn walk_with_progress<'t, B>(
+    cursor: &mut QueryCursor,
+    query: &Query,
+    root: Node<'t>,
+    source: &[u8],
+    timeout: Duration,
+    mut on_match: impl FnMut(&QueryMatch<'_, 't>),
+    mut on_progress: impl FnMut(usize) -> ControlFlow<B>,
+) -> Result<ControlFlow<B, bool>, ExtractError> {
     let started = Instant::now();
     let mut timed_out = false;
-    let mut progress = |_: &QueryCursorState| -> ControlFlow<()> {
+    let mut stop = None;
+    let mut panic = None;
+    let mut progress = |state: &QueryCursorState| {
+        // Stop the native cursor before unwinding through Rust. ~keep
+        match catch_unwind(AssertUnwindSafe(|| on_progress(state.current_byte_offset()))) {
+            Ok(ControlFlow::Continue(())) => {}
+            Ok(ControlFlow::Break(reason)) => {
+                stop = Some(reason);
+                return ControlFlow::Break(());
+            }
+            Err(payload) => {
+                panic = Some(payload);
+                return ControlFlow::Break(());
+            }
+        }
         if started.elapsed() > timeout {
             timed_out = true;
             ControlFlow::Break(())
@@ -77,10 +130,16 @@ fn walk<'t>(
         on_match(m);
     }
     drop(matches);
+    if let Some(payload) = panic {
+        resume_unwind(payload);
+    }
+    if let Some(reason) = stop {
+        return Ok(ControlFlow::Break(reason));
+    }
     if timed_out {
         return Err(ExtractError::ParseTimeout(timeout));
     }
-    Ok(cursor.did_exceed_match_limit())
+    Ok(ControlFlow::Continue(cursor.did_exceed_match_limit()))
 }
 
 #[cfg(test)]

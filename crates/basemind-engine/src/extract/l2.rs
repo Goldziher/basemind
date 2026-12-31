@@ -1,3 +1,4 @@
+use std::convert::Infallible;
 use std::ops::ControlFlow;
 
 use tree_sitter::{Node, Query, QueryMatch};
@@ -35,27 +36,68 @@ pub fn extract_l2_with_parse_progress<B>(
     source: &[u8],
     progress: impl FnMut(usize) -> ControlFlow<B>,
 ) -> Result<ControlFlow<B, FileMapL2>, ExtractError> {
+    extract_l2_with_progress(lang, source, progress, |_| ControlFlow::Continue(()))
+}
+
+/// Extract L2 with synchronous progress from the initial syntax parse and the native queries.
+///
+/// Parse offsets refer to the original source. Query progress identifies the active calls or docs
+/// query, including calls inside parsed macro bodies. Small inputs may finish without a callback.
+/// A callback break returns its reason without an L2 map. Keep callbacks short and nonblocking.
+///
+/// # Errors
+/// Returns the same grammar, timeout, and extraction errors as [`extract_l2`].
+///
+/// # Panics
+/// A callback must not reenter its thread's parser pool or query cursor while they are borrowed.
+/// A callback panic resumes unwinding on the Rust side after the native operation stops.
+pub fn extract_l2_with_progress<B>(
+    lang: LangId,
+    source: &[u8],
+    parse_progress: impl FnMut(usize) -> ControlFlow<B>,
+    mut query_progress: impl FnMut(QueryKind) -> ControlFlow<B>,
+) -> Result<ControlFlow<B, FileMapL2>, ExtractError> {
     let text = crate::source_text::as_text(source);
     let source = text.as_bytes();
     let outcome = with_parser(lang, |parser| {
-        parse_with_default_timeout_and_progress(parser, source, progress)
+        parse_with_default_timeout_and_progress(parser, source, parse_progress)
     })?;
-    match outcome {
-        ControlFlow::Break(reason) => Ok(ControlFlow::Break(reason)),
-        ControlFlow::Continue(outcome) => extract_l2_after_parse(lang, source, outcome).map(ControlFlow::Continue),
+    let outcome = match outcome {
+        ControlFlow::Break(reason) => return Ok(ControlFlow::Break(reason)),
+        ControlFlow::Continue(outcome) => outcome,
+    };
+    let tree = parsed_tree(outcome)?;
+    let bodies = MacroBodies::collect(lang, tree.root_node(), source)?;
+    match extract_l2_from_tree_with_progress(lang, &tree, source, &bodies, &mut query_progress) {
+        Ok(map) => Ok(ControlFlow::Continue(map)),
+        Err(QueryStop::Caller(reason)) => Ok(ControlFlow::Break(reason)),
+        Err(QueryStop::Extract(error)) => Err(error),
     }
 }
 
 fn extract_l2_after_parse(lang: LangId, source: &[u8], outcome: ParseOutcome) -> Result<FileMapL2, ExtractError> {
-    let tree = match outcome {
-        ParseOutcome::Ok(t) => t,
-        ParseOutcome::Failed => return Err(ExtractError::ParseFailure),
-        ParseOutcome::TimedOut => {
-            return Err(ExtractError::ParseTimeout(crate::lang::parse_timeout()));
-        }
-    };
+    let tree = parsed_tree(outcome)?;
     let bodies = MacroBodies::collect(lang, tree.root_node(), source)?;
     extract_l2_from_tree(lang, &tree, source, &bodies)
+}
+
+fn parsed_tree(outcome: ParseOutcome) -> Result<tree_sitter::Tree, ExtractError> {
+    match outcome {
+        ParseOutcome::Ok(tree) => Ok(tree),
+        ParseOutcome::Failed => Err(ExtractError::ParseFailure),
+        ParseOutcome::TimedOut => Err(ExtractError::ParseTimeout(crate::lang::parse_timeout())),
+    }
+}
+
+enum QueryStop<B> {
+    Caller(B),
+    Extract(ExtractError),
+}
+
+impl<B> From<ExtractError> for QueryStop<B> {
+    fn from(error: ExtractError) -> Self {
+        Self::Extract(error)
+    }
 }
 
 /// Extract L2 data (calls + docs) from a pre-parsed tree-sitter `Tree`. Separated from
@@ -69,11 +111,27 @@ pub(super) fn extract_l2_from_tree(
     source: &[u8],
     bodies: &MacroBodies,
 ) -> Result<FileMapL2, ExtractError> {
+    match extract_l2_from_tree_with_progress(lang, tree, source, bodies, &mut |_| {
+        ControlFlow::<Infallible>::Continue(())
+    }) {
+        Ok(map) => Ok(map),
+        Err(QueryStop::Extract(error)) => Err(error),
+        Err(QueryStop::Caller(reason)) => match reason {},
+    }
+}
+
+fn extract_l2_from_tree_with_progress<B>(
+    lang: LangId,
+    tree: &tree_sitter::Tree,
+    source: &[u8],
+    bodies: &MacroBodies,
+    progress: &mut impl FnMut(QueryKind) -> ControlFlow<B>,
+) -> Result<FileMapL2, QueryStop<B>> {
     let root = tree.root_node();
 
-    let mut calls = run_calls(lang, root, source, &|at| bodies.covers(at, 0))?;
+    let mut calls = run_calls(lang, root, source, &|at| bodies.covers(at, 0), progress)?;
     bodies.extend_calls(source, &mut calls, |body_root, text, skip| {
-        run_calls(lang, body_root, text, skip)
+        run_calls(lang, body_root, text, skip, progress)
     })?;
     if lang == "markdown" {
         calls.extend(markdown_references(source));
@@ -83,7 +141,7 @@ pub(super) fn extract_l2_from_tree(
         #[cfg(feature = "sql-ast")]
         super::sql_ast::enrich_calls(root, source, &mut calls);
     }
-    let docs = run_docs(lang, root, source)?;
+    let docs = run_docs(lang, root, source, progress)?;
 
     Ok(FileMapL2 {
         schema_ver: SCHEMA_VER,
@@ -94,35 +152,56 @@ pub(super) fn extract_l2_from_tree(
 }
 
 /// The calls under `root`. `skip_lexical(byte)` drops a lexical token-tree match at that byte.
-fn run_calls(
+fn run_calls<B>(
     lang: LangId,
     root: tree_sitter::Node,
     source: &[u8],
     skip_lexical: &dyn Fn(usize) -> bool,
-) -> Result<Vec<Call>, ExtractError> {
-    let Some(q) = try_get_query(lang, QueryKind::Calls)? else {
-        return Ok(Vec::new());
-    };
-    let mut out = Vec::new();
-    super::query_walk::for_each_match(&q, root, source, |m| {
-        if let Some(call) = build_call(&q, m, source, skip_lexical) {
-            out.push(call);
-        }
-    })?;
-    Ok(out)
+    progress: &mut impl FnMut(QueryKind) -> ControlFlow<B>,
+) -> Result<Vec<Call>, QueryStop<B>> {
+    run_query(lang, QueryKind::Calls, root, source, progress, |query, m| {
+        build_call(query, m, source, skip_lexical)
+    })
 }
 
-fn run_docs(lang: LangId, root: tree_sitter::Node, source: &[u8]) -> Result<Vec<DocComment>, ExtractError> {
-    let Some(q) = try_get_query(lang, QueryKind::Docs)? else {
+fn run_docs<B>(
+    lang: LangId,
+    root: tree_sitter::Node,
+    source: &[u8],
+    progress: &mut impl FnMut(QueryKind) -> ControlFlow<B>,
+) -> Result<Vec<DocComment>, QueryStop<B>> {
+    run_query(lang, QueryKind::Docs, root, source, progress, |query, m| {
+        build_doc(query, m, source)
+    })
+}
+
+fn run_query<'tree, B, T>(
+    lang: LangId,
+    kind: QueryKind,
+    root: Node<'tree>,
+    source: &[u8],
+    progress: &mut impl FnMut(QueryKind) -> ControlFlow<B>,
+    mut build: impl FnMut(&Query, &QueryMatch<'_, 'tree>) -> Option<T>,
+) -> Result<Vec<T>, QueryStop<B>> {
+    let Some(q) = try_get_query(lang, kind).map_err(ExtractError::from)? else {
         return Ok(Vec::new());
     };
     let mut out = Vec::new();
-    super::query_walk::for_each_match(&q, root, source, |m| {
-        if let Some(doc) = build_doc(&q, m, source) {
-            out.push(doc);
-        }
-    })?;
-    Ok(out)
+    let walk = super::query_walk::for_each_match_with_progress(
+        &q,
+        root,
+        source,
+        |m| {
+            if let Some(item) = build(&q, m) {
+                out.push(item);
+            }
+        },
+        |_| progress(kind),
+    )?;
+    match walk {
+        ControlFlow::Continue(_) => Ok(out),
+        ControlFlow::Break(reason) => Err(QueryStop::Caller(reason)),
+    }
 }
 
 fn build_call(q: &Query, m: &QueryMatch, source: &[u8], skip_lexical: &dyn Fn(usize) -> bool) -> Option<Call> {
