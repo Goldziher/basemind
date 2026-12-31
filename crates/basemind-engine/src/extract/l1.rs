@@ -1,3 +1,6 @@
+use std::ops::ControlFlow;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+
 use tree_sitter::{Node, Query, QueryMatch};
 
 use super::rust_macro_items::MacroBodies;
@@ -5,7 +8,8 @@ use super::{
     ExtractError, FileMapL1, Implementation, Import, SCHEMA_VER, Symbol, SymbolKind, SymbolScope, capture_name,
 };
 use crate::lang::{
-    CaptureClass, LangId, ParseOutcome, parse_with_default_timeout, try_get_classified_combined_l1_query, with_parser,
+    CaptureClass, LangId, ParseOutcome, parse_bounded_with_progress, parse_timeout, parse_with_default_timeout,
+    try_get_classified_combined_l1_query, with_parser,
 };
 
 /// The L1 outline (symbols, imports, implementations, rationale) of `source`, parsed as
@@ -14,11 +18,79 @@ pub fn extract_l1(lang: LangId, source: &[u8]) -> Result<FileMapL1, ExtractError
     let text = crate::source_text::as_text(source);
     let source = text.as_bytes();
     let outcome = with_parser(lang, |p| parse_with_default_timeout(p, source))?;
+    extract_l1_from_parse(lang, source, outcome)
+}
+
+/// Extract the same outline as [`extract_l1`], with progress from the initial syntax parse.
+///
+/// The callback receives the parser's current byte offset in `source` periodically. Short
+/// parses may complete without a callback. Returning [`ControlFlow::Break`] stops the parse
+/// and yields `Ok(None)` without an outline.
+///
+/// The callback runs synchronously on the calling thread while its parser pool is borrowed.
+/// Keep it short and nonblocking. The parse timeout includes time spent in the callback
+/// and can only be checked after the callback returns.
+///
+/// ```no_run
+/// # #[cfg(not(feature = "unstable-internals"))]
+/// # fn main() {}
+/// # #[cfg(feature = "unstable-internals")]
+/// # fn main() -> Result<(), basemind_engine::extract::ExtractError> {
+/// use std::ops::ControlFlow;
+/// use basemind_engine::extract::l1::extract_l1_with_parse_progress;
+///
+/// let outline = extract_l1_with_parse_progress("rust", b"pub fn run() {}", |_| {
+///     ControlFlow::Continue(())
+/// })?;
+/// assert!(outline.is_some());
+/// # Ok(())
+/// # }
+/// ```
+///
+/// # Errors
+///
+/// Returns the same grammar, timeout, and extraction errors as [`extract_l1`].
+///
+/// # Panics
+///
+/// Calling [`with_parser`] or another API that borrows the same thread's parser pool from the
+/// callback panics, even for a different language. An unwinding callback panic resumes
+/// after the interrupted parser has been reset and the pool borrow has ended.
+pub fn extract_l1_with_parse_progress(
+    lang: LangId,
+    source: &[u8],
+    mut progress: impl FnMut(usize) -> ControlFlow<()>,
+) -> Result<Option<FileMapL1>, ExtractError> {
+    let text = crate::source_text::as_text(source);
+    let source = text.as_bytes();
+    let mut panic = None;
+    let outcome = with_parser(lang, |parser| {
+        parse_bounded_with_progress(parser, source, parse_timeout(), |offset| {
+            // Stop the parse before unwinding so the panic cannot cross tree-sitter's C frames. ~keep
+            match catch_unwind(AssertUnwindSafe(|| progress(offset))) {
+                Ok(flow) => flow.is_break(),
+                Err(payload) => {
+                    panic = Some(payload);
+                    true
+                }
+            }
+        })
+    })?;
+    if let Some(payload) = panic {
+        resume_unwind(payload);
+    }
+    let ControlFlow::Continue(outcome) = outcome else {
+        return Ok(None);
+    };
+    extract_l1_from_parse(lang, source, outcome).map(Some)
+}
+
+fn extract_l1_from_parse(lang: LangId, source: &[u8], outcome: ParseOutcome) -> Result<FileMapL1, ExtractError> {
     let tree = match outcome {
         ParseOutcome::Ok(t) => t,
         ParseOutcome::Failed => return Err(ExtractError::ParseFailure),
         ParseOutcome::TimedOut => {
-            return Err(ExtractError::ParseTimeout(crate::lang::parse_timeout()));
+            return Err(ExtractError::ParseTimeout(parse_timeout()));
         }
     };
     let bodies = MacroBodies::collect(lang, tree.root_node(), source)?;
