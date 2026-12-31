@@ -158,14 +158,9 @@ impl MacroBodies {
     /// Append the calls inside the bodies, in file coordinates. `run_calls(root, text, skip_lexical)`
     /// extracts one tree's calls; `skip_lexical` takes a byte of `text` and says whether a token tree
     /// there belongs to a deeper parsed body.
-    pub(super) fn extend_calls<F>(
-        &self,
-        source: &[u8],
-        out: &mut Vec<Call>,
-        mut run_calls: F,
-    ) -> Result<(), ExtractError>
+    pub(super) fn extend_calls<F, E>(&self, source: &[u8], out: &mut Vec<Call>, mut run_calls: F) -> Result<(), E>
     where
-        F: FnMut(Node, &[u8], &dyn Fn(usize) -> bool) -> Result<Vec<Call>, ExtractError>,
+        F: FnMut(Node, &[u8], &dyn Fn(usize) -> bool) -> Result<Vec<Call>, E>,
     {
         if self.bodies.is_empty() {
             return Ok(());
