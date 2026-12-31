@@ -349,7 +349,7 @@ preload = true             # also fetch the grammar in `basemind lang install`
 | `enabled` | bool | `true` | `false` stops parsing the grammar's files as code; they are handled as if no grammar recognised them and fall through to the document tier, where `[documents] exclude` can drop them. Use it for misdetections such as `.txt` (vimdoc) or `.conf` (nginx). |
 | `extensions` | array of strings | `[]` | Extra suffixes mapped to the grammar: leading dot optional, case-insensitive, compound suffixes like `.html.erb` allowed. |
 | `filenames` | array of strings | `[]` | Exact file names mapped to the grammar. A file name beats an extension. |
-| `preload` | bool | `false` | Also fetch the grammar in `basemind lang install`. By default only the languages basemind ships queries for are pre-fetched; the rest download on first use. |
+| `preload` | bool | `false` | Also fetch the grammar in `basemind lang install`, which defaults to the bootstrap grammars plus TOML and INI. Other grammars download on first use. |
 
 The table key must be a tree-sitter-language-pack grammar name (`basemind lang list` shows them). An
 unknown name is a config error with near-match suggestions. Overrides take precedence over built-in

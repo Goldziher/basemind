@@ -56,6 +56,12 @@ that names it:
   `EngineConfig::models.offline` (and `models.cache_dir`) instead of the environment;
 - `basemind models prefetch` itself is refused while offline, since it exists to download.
 
+On a connected machine, run `basemind lang install` from the checkout you intend to scan. It fetches
+the bootstrap grammars and the TOML and INI grammars used by files such as `pyproject.toml` and
+`setup.cfg`. Other grammars are fetched on first use. To include them in the offline cache ahead of
+time, set `preload = true` under their `[languages.<name>]` entries in `basemind.toml` before running
+`basemind lang install`.
+
 To prepare a machine for offline use, build a bundle on a connected machine and install it there
 (see below), or copy the caches by hand: `~/.cache/basemind/versions/`, the grammar cache that
 `basemind lang list` prints, and the model and tokenizer caches.

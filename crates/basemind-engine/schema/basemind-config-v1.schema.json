@@ -1445,7 +1445,7 @@
           "default": []
         },
         "preload": {
-          "description": "Also fetch this grammar in `basemind lang install` (by default only the languages basemind\nships queries for are pre-fetched; others download on first use).",
+          "description": "Also fetch this grammar in `basemind lang install`, which defaults to the bootstrap\ngrammars plus TOML and INI. Other grammars download on first use.",
           "type": "boolean",
           "default": false
         }

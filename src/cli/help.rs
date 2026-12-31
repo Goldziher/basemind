@@ -580,14 +580,15 @@ Returns: the installed grammars and the directory they live in.
 Example:
   basemind lang list
 
-Next: `basemind lang install` to download the rest.";
+Next: `basemind lang install` to fetch the default grammars and configured preloads.";
 
 /// `basemind lang install`.
 pub const LANG_INSTALL: &str = "\
-When to use: before working offline or in CI, so no grammar downloads on first use.
+When to use: before working offline or in CI. Set `[languages.<name>] preload = true` in
+`basemind.toml` for any other grammars you need before going offline.
 
-Returns: the grammars downloaded: every supported one plus any `[languages.<name>] preload = true`
-of `basemind.toml`; a no-op for those already cached.
+Returns: the downloads for the bootstrap grammars, TOML and INI, and configured preloads.
+Grammars already cached are reused.
 
 Example:
   basemind lang install
