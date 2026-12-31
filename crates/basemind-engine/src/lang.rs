@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::ops::ControlFlow;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::Path;
 use std::sync::{Arc, LazyLock, OnceLock, RwLock};
 use std::time::{Duration, Instant};
@@ -364,6 +365,45 @@ pub(crate) fn parse_bounded_with_progress(
 /// Convenience: `parse_timed` with the env-configurable default timeout.
 pub fn parse_with_default_timeout(parser: &mut Parser, source: &[u8]) -> ParseOutcome {
     parse_timed(parser, source, parse_timeout())
+}
+
+/// Parse raw source with the default timeout and a synchronous progress callback.
+///
+/// The callback receives the current byte offset periodically. Short parses may complete
+/// without invoking it. A callback break takes precedence over checking the timeout and
+/// returns the supplied value without a syntax tree. The interrupted parser is reset.
+/// Keep the callback short and nonblocking. Time spent in it counts toward the timeout,
+/// which can only be checked after the callback returns.
+///
+/// # Panics
+/// If the parser came from [`with_parser`], the callback must not reenter the same thread's
+/// parser pool, even for a different language. An unwinding callback panic resumes only
+/// after the native parse has stopped and the parser has been reset.
+pub fn parse_with_default_timeout_and_progress<B>(
+    parser: &mut Parser,
+    source: &[u8],
+    mut progress: impl FnMut(usize) -> ControlFlow<B>,
+) -> ControlFlow<B, ParseOutcome> {
+    let mut stop = None;
+    let mut panic = None;
+    let outcome = parse_bounded_with_progress(parser, source, parse_timeout(), |offset| {
+        // Stop the native parse before resuming the Rust panic. ~keep
+        match catch_unwind(AssertUnwindSafe(|| progress(offset))) {
+            Ok(ControlFlow::Continue(())) => false,
+            Ok(ControlFlow::Break(reason)) => {
+                stop = Some(reason);
+                true
+            }
+            Err(payload) => {
+                panic = Some(payload);
+                true
+            }
+        }
+    });
+    if let Some(payload) = panic {
+        resume_unwind(payload);
+    }
+    outcome.map_break(|()| stop.expect("callback break recorded its reason"))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
