@@ -1,8 +1,13 @@
+use std::ops::ControlFlow;
+
 use tree_sitter::{Node, Query, QueryMatch};
 
 use super::rust_macro_items::MacroBodies;
 use super::{Call, DocComment, ExtractError, FileMapL2, SCHEMA_VER, capture_name};
-use crate::lang::{LangId, ParseOutcome, QueryKind, parse_with_default_timeout, try_get_query, with_parser};
+use crate::lang::{
+    LangId, ParseOutcome, QueryKind, parse_with_default_timeout, parse_with_default_timeout_and_progress,
+    try_get_query, with_parser,
+};
 
 /// The L2 map (calls and doc comments) of `source`, parsed as [`crate::source_text::as_text`] so a
 /// file that is not UTF-8 is mapped at its own offsets.
@@ -10,6 +15,38 @@ pub fn extract_l2(lang: LangId, source: &[u8]) -> Result<FileMapL2, ExtractError
     let text = crate::source_text::as_text(source);
     let source = text.as_bytes();
     let outcome = with_parser(lang, |p| parse_with_default_timeout(p, source))?;
+    extract_l2_after_parse(lang, source, outcome)
+}
+
+/// Extract L2 with progress from the initial syntax parse at original source byte offsets.
+///
+/// The callback can return a typed stop without an L2 map. Short parses may complete without
+/// invoking it. Macro parsing and query extraction after the initial parse run normally.
+/// The callback runs synchronously. Keep it short and nonblocking.
+///
+/// # Errors
+/// Returns the same grammar, timeout, and extraction errors as [`extract_l2`].
+///
+/// # Panics
+/// The callback must not reenter the same thread's parser pool, even for a different language.
+/// An unwinding callback panic resumes after the interrupted parser has been reset.
+pub fn extract_l2_with_parse_progress<B>(
+    lang: LangId,
+    source: &[u8],
+    progress: impl FnMut(usize) -> ControlFlow<B>,
+) -> Result<ControlFlow<B, FileMapL2>, ExtractError> {
+    let text = crate::source_text::as_text(source);
+    let source = text.as_bytes();
+    let outcome = with_parser(lang, |parser| {
+        parse_with_default_timeout_and_progress(parser, source, progress)
+    })?;
+    match outcome {
+        ControlFlow::Break(reason) => Ok(ControlFlow::Break(reason)),
+        ControlFlow::Continue(outcome) => extract_l2_after_parse(lang, source, outcome).map(ControlFlow::Continue),
+    }
+}
+
+fn extract_l2_after_parse(lang: LangId, source: &[u8], outcome: ParseOutcome) -> Result<FileMapL2, ExtractError> {
     let tree = match outcome {
         ParseOutcome::Ok(t) => t,
         ParseOutcome::Failed => return Err(ExtractError::ParseFailure),
