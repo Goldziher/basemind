@@ -313,6 +313,17 @@ pub(crate) fn parse_bounded(
     if control.is_some_and(CallControl::is_stopped) {
         return ControlFlow::Break(());
     }
+    parse_bounded_with_progress(parser, source, timeout, |_| {
+        control.is_some_and(CallControl::is_stopped)
+    })
+}
+
+pub(crate) fn parse_bounded_with_progress(
+    parser: &mut Parser,
+    source: &[u8],
+    timeout: Duration,
+    mut should_stop: impl FnMut(usize) -> bool,
+) -> ControlFlow<(), ParseOutcome> {
     #[cfg(test)]
     PARSE_CALLS.with(|calls| calls.set(calls.get() + 1));
     let started = Instant::now();
@@ -320,10 +331,10 @@ pub(crate) fn parse_bounded(
     let mut stopped = false;
     let len = source.len();
     let mut input = |i: usize, _| -> &[u8] { if i < len { &source[i..] } else { &[] } };
-    let mut progress = |_state: &tree_sitter::ParseState| -> ControlFlow<()> {
+    let mut progress = |state: &tree_sitter::ParseState| -> ControlFlow<()> {
         #[cfg(test)]
-        tests::observe_parse_progress(_state);
-        if control.is_some_and(CallControl::is_stopped) {
+        tests::observe_parse_progress(state);
+        if should_stop(state.current_byte_offset()) {
             stopped = true;
             ControlFlow::Break(())
         } else if started.elapsed() > timeout {
